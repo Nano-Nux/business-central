@@ -1,7 +1,8 @@
 # Business Central datastore VPS
 
-This bundle runs only PostgreSQL, SeaweedFS, an Nginx file proxy, and a
-Cloudflare Tunnel connector. It is separate from the backend and portal
+This bundle runs only PostgreSQL, an Nginx file server, and a Cloudflare Tunnel
+connector. Nginx stores uploads as plain files; it replaced SeaweedFS, which needed
+more memory than this server has. Some setting names still say `SEAWEEDFS`. It is separate from the backend and portal
 deployments.
 
 All installation commands in this guide are run directly inside the NAT VPS
@@ -12,10 +13,10 @@ GitHub Actions workflow is required.
 The new VPS is:
 
 ```text
-SSH:       root@85.155.184.191 port 2320
+SSH:       root@169.197.141.248 port 2320
 Internal: 10.5.28.147
 OS:       Alpine 3.24.1
-RAM:      256 MB
+RAM:      343 MB
 Disk:     6 GB NVMe; no HDD is attached
 ```
 
@@ -24,13 +25,13 @@ under `/data/business-central-datastore`:
 
 ```text
 /data/business-central-datastore/postgres
-/data/business-central-datastore/seaweedfs
+/data/business-central-datastore/files/objects
 ```
 
 ## Important memory warning
 
-The Compose file sets a hard RAM limit of 80 MB for PostgreSQL and 100 MB for
-SeaweedFS. Those limits are extremely small. PostgreSQL or SeaweedFS can be
+The Compose file sets a hard RAM limit of 80 MB for PostgreSQL. That is
+extremely small. PostgreSQL can be
 OOM-killed during startup, migrations, backups, large uploads, or concurrent
 requests. The services use conservative settings and allow an additional
 amount of swap, but this is suitable only for a very small initial workload.
@@ -44,7 +45,7 @@ appears healthy.
 From your normal SSH terminal, connect to the NAT VPS:
 
 ```sh
-ssh root@85.155.184.191 -p 2320
+ssh root@169.197.141.248 -p 2320
 ```
 
 From this point onward, run every command in this guide on the VPS.
@@ -157,7 +158,7 @@ Create the application and persistent-data directories:
 ```sh
 mkdir -p /opt/business-central-datastore/nginx
 mkdir -p /data/business-central-datastore/postgres
-mkdir -p /data/business-central-datastore/seaweedfs
+mkdir -p /data/business-central-datastore/files
 mkdir -p /data/business-central-datastore/backups
 chmod 700 /data/business-central-datastore
 cd /opt/business-central-datastore
@@ -264,7 +265,7 @@ Use a separate DNS-only record for PostgreSQL:
 ```text
 Type:    A
 Name:    business-central-db
-Target:  85.155.184.191
+Target:  169.197.141.248
 Proxy:   DNS only / grey cloud
 ```
 
@@ -349,7 +350,6 @@ Check container state:
 ```sh
 docker compose ps
 docker compose logs --tail=50 postgres
-docker compose logs --tail=50 seaweedfs
 docker compose logs --tail=50 file-proxy
 docker compose logs --tail=50 cloudflared
 ```
@@ -375,18 +375,17 @@ that still proves the protected filer proxy is reachable.
 Check memory limits:
 
 ```sh
-docker stats --no-stream business-central-postgres business-central-seaweedfs business-central-file-proxy business-central-cloudflared
+docker stats --no-stream business-central-postgres business-central-file-proxy business-central-cloudflared
 ```
 
-The PostgreSQL limit should show `80MiB` and SeaweedFS should show `100MiB`.
-If either container repeatedly restarts, the memory cap is too small for the
+The PostgreSQL limit should show `80MiB` and the file proxy `32MiB`. If either container repeatedly restarts, the memory cap is too small for the
 workload and the VPS should be upgraded.
 
 Confirm that data is being written to the intended disk:
 
 ```sh
 du -sh /data/business-central-datastore/postgres
-du -sh /data/business-central-datastore/seaweedfs
+du -sh /data/business-central-datastore/files
 ```
 
 ## 10. Configure the Render backend
@@ -412,7 +411,7 @@ NEXT_PUBLIC_FILE_SERVER_URL=https://business-central-file.nanonux.com
 
 The backend authorization value must be exactly `Bearer ` followed by the
 same token used by the Nginx filer proxy. This deployment uses a static
-Nginx-validated service token; it is not a native SeaweedFS JWT.
+Nginx-validated service token.
 
 The current backend upload client sends this header to
 `business-central-filer.nanonux.com`. The browser does not receive the
@@ -438,7 +437,6 @@ backend logs in Render and the filer proxy logs on the VPS:
 
 ```sh
 docker compose logs --tail=100 file-proxy
-docker compose logs --tail=100 seaweedfs
 ```
 
 ## 12. Reboot behavior
@@ -453,7 +451,7 @@ reboot
 Reconnect after the VPS returns:
 
 ```sh
-ssh root@85.155.184.191 -p 2320
+ssh root@169.197.141.248 -p 2320
 ```
 
 ```sh
@@ -464,7 +462,7 @@ df -h /data/business-central-datastore
 ```
 
 The containers should restart automatically. Persistent database and
-SeaweedFS data remains under `/data/business-central-datastore`; `docker
+uploaded files remain under `/data/business-central-datastore`; `docker
 compose down` does not remove bind-mounted data. Never run
 `docker compose down -v` as part of routine maintenance.
 
@@ -479,8 +477,8 @@ docker compose exec -T postgres pg_dump -U business_central -d business_central 
 chmod 600 /data/business-central-datastore/backups/business_central.sql
 ```
 
-Copy that dump off the VPS. Also back up the SeaweedFS directory or use a
-SeaweedFS-aware backup process. Test restoring a dump before treating this
+Copy that dump off the VPS. Also copy `files/objects`, which holds the uploaded
+images as plain files. Test restoring a dump before treating this
 single-node server as production storage.
 
 ## 14. Updating the datastore bundle
@@ -498,3 +496,47 @@ docker compose ps
 
 Do not replace `.env` during an update. Persistent data is outside the
 deployment files under `/data/business-central-datastore`.
+
+## 15. Moving from SeaweedFS to Nginx storage
+
+Run each step at a quiet time and one at a time; this server is easily overloaded.
+SeaweedFS data is never changed or deleted by these steps.
+
+1. Deploy the backend version that uploads with `PUT`. It works with both storages.
+   An older backend cannot upload to Nginx.
+2. Back up the database (section 13) and copy the dump off the VPS.
+3. Stop SeaweedFS, so its files are consistent. Images are unavailable from here
+   until step 6, except those cached by Cloudflare:
+
+   ```sh
+   docker stop business-central-seaweedfs
+   ```
+
+4. On your own computer, download its data and export the files. Keep an untouched
+   copy of the download, because the export opens and changes the folder it reads:
+
+   ```sh
+   ssh -p 2320 root@169.197.141.248 "tar -C /data/business-central-datastore/seaweedfs -cf - ." > seaweedfs-backup.tar
+   mkdir seaweedfs-copy && tar -C seaweedfs-copy -xf seaweedfs-backup.tar
+   python3 datastore/export-old-files.py seaweedfs-copy exported-files
+   ```
+
+5. Upload the exported files:
+
+   ```sh
+   tar -C exported-files -cf - . | ssh -p 2320 root@169.197.141.248 "mkdir -p /data/business-central-datastore/files/objects && tar -C /data/business-central-datastore/files/objects -xf - && chown -R 101:101 /data/business-central-datastore/files"
+   ```
+
+6. Update `docker-compose.yml` and `nginx/file-server.conf.template` (keep copies of
+   the old ones), then recreate only the file server:
+
+   ```sh
+   docker compose up -d --no-deps file-proxy
+   ```
+
+7. Open existing images in the portal and upload a new one.
+
+To switch back, restore the two old files and run
+`docker compose up -d seaweedfs file-proxy`. Images uploaded after the switch are
+only in `files/objects`. Remove the old `seaweedfs` folder only when a backup of it
+exists elsewhere and the new storage has worked for some time.

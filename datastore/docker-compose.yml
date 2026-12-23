@@ -60,7 +60,10 @@ services:
     networks:
       - datastore
 
+  # Former file storage, kept only to copy its files out or to switch back. It does
+  # not start with the other services: docker compose --profile old-storage up -d seaweedfs
   seaweedfs:
+    profiles: ["old-storage"]
     image: chrislusf/seaweedfs:4.29
     container_name: business-central-seaweedfs
     restart: unless-stopped
@@ -96,6 +99,7 @@ services:
     networks:
       - datastore
 
+  # Stores and serves files as plain files under DATA_ROOT/files/objects.
   file-proxy:
     image: nginx:1.29-alpine
     container_name: business-central-file-proxy
@@ -105,9 +109,10 @@ services:
     command:
       - sh
       - -c
-      - rm -f /etc/nginx/conf.d/default.conf && envsubst '$${SEAWEEDFS_AUTH_TOKEN}' < /etc/nginx/templates/file-server.conf.template > /etc/nginx/conf.d/file-server.conf && exec nginx -g 'daemon off;'
-    mem_limit: 16m
-    memswap_limit: 32m
+      - mkdir -p /data/objects /data/tmp && chown nginx:nginx /data/objects /data/tmp && rm -f /etc/nginx/conf.d/default.conf && envsubst '$${SEAWEEDFS_AUTH_TOKEN}' < /etc/nginx/templates/file-server.conf.template > /etc/nginx/conf.d/file-server.conf && exec nginx -g 'daemon off;'
+    # Nginx needs only a few MB; the rest lets the system cache recent files.
+    mem_limit: 32m
+    memswap_limit: 48m
     environment:
       SEAWEEDFS_AUTH_TOKEN: ${SEAWEEDFS_AUTH_TOKEN:?set SEAWEEDFS_AUTH_TOKEN in .env}
     ports:
@@ -115,8 +120,7 @@ services:
       - "0.0.0.0:${FILER_PUBLIC_PORT:-5001}:81"
     volumes:
       - ./nginx/file-server.conf.template:/etc/nginx/templates/file-server.conf.template:ro
-    depends_on:
-      - seaweedfs
+      - ${DATA_ROOT:-/data/business-central-datastore}/files:/data
     networks:
       - datastore
 

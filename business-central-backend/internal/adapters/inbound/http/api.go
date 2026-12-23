@@ -22,6 +22,7 @@ import (
 	mediahttp "business-central-backend/internal/media/adapters/inbound/http"
 	operationshttp "business-central-backend/internal/operations/adapters/inbound/http"
 	operationsinbound "business-central-backend/internal/operations/ports/inbound"
+	"business-central-backend/internal/portalbundle"
 	poshttp "business-central-backend/internal/pos/adapters/inbound/http"
 	posinbound "business-central-backend/internal/pos/ports/inbound"
 	receptionisthttp "business-central-backend/internal/receptionist/adapters/inbound/http"
@@ -60,10 +61,12 @@ type API struct {
 }
 
 type Dependencies struct {
-	AI              aiinbound.AIService
-	Authentication  authinbound.Authentication
-	Backup          backupinbound.BackupService
-	BundlesDir      string
+	AI             aiinbound.AIService
+	Authentication authinbound.Authentication
+	Backup         backupinbound.BackupService
+	BundlesDir     string
+	// PortalUpdates is used when BundlesDir holds no update; it may be nil.
+	PortalUpdates   *portalbundle.Filer
 	Catalog         cataloginbound.Catalog
 	Media           *media.Service
 	POS             posinbound.POS
@@ -86,7 +89,7 @@ func NewWithDocs(db *pgxpool.Pool, dependencies Dependencies, docsRoot string) *
 	api := &API{
 		db:              db,
 		auth:            authhttp.NewHandler(dependencies.Authentication).WithRateLimit(dependencies.AuthRateLimit),
-		bundle:          NewBundleHandler(dependencies.BundlesDir),
+		bundle:          NewBundleHandler(dependencies.BundlesDir, dependencies.PortalUpdates),
 		catalog:         cataloghttp.NewHandler(dependencies.Catalog, dependencies.Authentication),
 		media:           mediahttp.NewHandler(dependencies.Media, dependencies.Authentication),
 		pos:             poshttp.NewHandler(dependencies.POS, dependencies.Authentication),
