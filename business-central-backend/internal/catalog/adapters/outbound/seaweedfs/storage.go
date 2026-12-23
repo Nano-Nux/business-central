@@ -1,3 +1,5 @@
+// Package seaweedfs stores uploads with plain HTTP PUT requests. Both the Nginx file
+// server in datastore/ and a SeaweedFS filer accept them.
 package seaweedfs
 
 import (
@@ -5,10 +7,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -41,23 +41,15 @@ func (s *Storage) Store(ctx context.Context, merchantID string, upload media.Upl
 	objectPath := "/media/" + url.PathEscape(merchantID) + "/" + uuid.NewString() + extension
 
 	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	part, err := writer.CreateFormFile("file", filepath.Base(upload.FileName))
-	if err != nil {
-		return "", err
-	}
-	if _, err = io.Copy(part, upload.Content); err != nil {
-		return "", err
-	}
-	if err = writer.Close(); err != nil {
+	if _, err := io.Copy(&body, upload.Content); err != nil {
 		return "", err
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.filerURL+objectPath, &body)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, s.filerURL+objectPath, &body)
 	if err != nil {
 		return "", err
 	}
-	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.Header.Set("Content-Type", upload.ContentType)
 	if s.authorization != "" {
 		request.Header.Set("Authorization", s.authorization)
 	}
@@ -68,7 +60,7 @@ func (s *Storage) Store(ctx context.Context, merchantID string, upload media.Upl
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		return "", fmt.Errorf("SeaweedFS filer returned %s: %s", response.Status, strings.TrimSpace(string(message)))
+		return "", fmt.Errorf("file storage returned %s: %s", response.Status, strings.TrimSpace(string(message)))
 	}
 	// Persist only the object path. The browser-facing file-server base URL is
 	// deployment configuration and must not become part of database records.

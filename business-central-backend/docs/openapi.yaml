@@ -1176,6 +1176,7 @@ paths:
                 required: [data]
                 properties:
                   data: { $ref: '#/components/schemas/PortalBundleVersion' }
+        '503': { description: The file server holding the update is unreachable (BUNDLE_STORAGE_UNAVAILABLE) }
   /api/v1/portal-bundle/download:
     get:
       tags: [Portal Bundle]
@@ -1190,6 +1191,7 @@ paths:
             application/zip:
               schema: { type: string, format: binary }
         '404': { description: Portal bundle file not found }
+        '503': { description: The file server holding the update is unreachable (BUNDLE_STORAGE_UNAVAILABLE) }
   /api/v1/promotions/{id}:
     parameters:
       - { $ref: '#/components/parameters/ResourceID' }

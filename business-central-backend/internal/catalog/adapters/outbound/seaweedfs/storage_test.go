@@ -14,7 +14,7 @@ import (
 func TestStoreUploadsToTenantMediaPath(t *testing.T) {
 	var uploaded string
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodPost {
+		if request.Method != http.MethodPut {
 			t.Fatalf("unexpected method: %s", request.Method)
 		}
 		if !strings.HasPrefix(request.URL.Path, "/media/merchant-1/") || !strings.HasSuffix(request.URL.Path, ".png") {
@@ -23,12 +23,10 @@ func TestStoreUploadsToTenantMediaPath(t *testing.T) {
 		if got := request.Header.Get("Authorization"); got != "Bearer filer-test-token" {
 			t.Fatalf("authorization header = %q", got)
 		}
-		file, _, err := request.FormFile("file")
-		if err != nil {
-			t.Fatal(err)
+		if got := request.Header.Get("Content-Type"); got != "image/png" {
+			t.Fatalf("content type = %q", got)
 		}
-		defer file.Close()
-		contents, _ := io.ReadAll(file)
+		contents, _ := io.ReadAll(request.Body)
 		uploaded = string(contents)
 		response.WriteHeader(http.StatusCreated)
 	}))

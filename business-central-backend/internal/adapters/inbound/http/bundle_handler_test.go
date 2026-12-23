@@ -21,7 +21,7 @@ func TestBundleHandler_VersionAndDownload(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	handler := adapterhttp.NewBundleHandler(tempDir)
+	handler := adapterhttp.NewBundleHandler(tempDir, nil)
 	app := fiber.New()
 	v1 := app.Group("/api/v1")
 	handler.RegisterRoutes(v1)
@@ -87,7 +87,7 @@ func TestBundleHandler_VersionAndDownload(t *testing.T) {
 func TestBundleHandlerReportsArchiveManifest(t *testing.T) {
 	dir := t.TempDir()
 	app := fiber.New()
-	adapterhttp.NewBundleHandler(dir).RegisterRoutes(app.Group("/api/v1"))
+	adapterhttp.NewBundleHandler(dir, nil).RegisterRoutes(app.Group("/api/v1"))
 	publish := func(version string, builtAt int64) {
 		t.Helper()
 		var archive bytes.Buffer

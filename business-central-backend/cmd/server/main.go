@@ -23,6 +23,7 @@ import (
 	"business-central-backend/internal/media"
 	operationspostgres "business-central-backend/internal/operations/adapters/outbound/postgres"
 	operationsapp "business-central-backend/internal/operations/application"
+	"business-central-backend/internal/portalbundle"
 	pospostgres "business-central-backend/internal/pos/adapters/outbound/postgres"
 	posapp "business-central-backend/internal/pos/application"
 	receptionisthttp "business-central-backend/internal/receptionist/adapters/inbound/http"
@@ -118,6 +119,7 @@ func main() {
 		Authentication:  authapp.NewService(authService),
 		Backup:          backupService,
 		BundlesDir:      cfg.PortalBundlesDir,
+		PortalUpdates:   portalbundle.NewFiler(cfg.SeaweedFSFilerURL, cfg.SeaweedFSFilerAuthorization),
 		Catalog:         catalogapp.NewService(catalogpostgres.NewRepository(pool), imageStorage),
 		Media:           media.NewService(imageStorage),
 		POS:             posapp.NewService(pospostgres.NewRepository(pool)),
