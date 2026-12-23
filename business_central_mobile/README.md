@@ -53,8 +53,8 @@ password works for each account that has signed in online on that device since
 its last explicit sign-out. The saved session is encrypted with a key derived
 from the password; see `business-central-portal/lib/device-access.ts`.
 
-Portal changes reach Android users only through an app release: run
-`npm run build:mobile` in the portal before `flutter build`. Versions that
+Run `npm run build:mobile` in the portal before `flutter build`. Later portal
+changes can reach installed apps as [in-app updates](docs/IN_APP_UPDATES.md). Versions that
 opened the hosted portal used separate browser storage, so users must
 synchronize pending changes before upgrading and then sign in again.
 
@@ -85,9 +85,8 @@ status when it has a token; expired or forbidden tokens are left to portal
 sign-in rather than treated as proof of suspension. A previously locked device
 with an expired token still needs a supported reauthentication path.
 
-The native OTA and cloud-backup classes are not wired into ONLINE startup or
-settings. The bundle manager currently checks a version and serves local assets;
-it does not download, verify and atomically install updates with rollback. The
+The native cloud-backup classes are not wired into ONLINE startup or
+settings. The
 cloud prototype exports native SQLite data as plaintext, uses a multipart field
 that does not match the backend, and restores by merging; the hosted portal's
 operational state is not represented by that native snapshot. These prototypes

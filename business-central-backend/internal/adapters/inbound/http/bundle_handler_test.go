@@ -1,6 +1,8 @@
 package http_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
@@ -79,5 +81,56 @@ func TestBundleHandler_VersionAndDownload(t *testing.T) {
 	content, _ := io.ReadAll(resp.Body)
 	if string(content) != string(dummyContent) {
 		t.Errorf("expected %q, got %q", string(dummyContent), string(content))
+	}
+}
+
+func TestBundleHandlerReportsArchiveManifest(t *testing.T) {
+	dir := t.TempDir()
+	app := fiber.New()
+	adapterhttp.NewBundleHandler(dir).RegisterRoutes(app.Group("/api/v1"))
+	publish := func(version string, builtAt int64) {
+		t.Helper()
+		var archive bytes.Buffer
+		writer := zip.NewWriter(&archive)
+		file, err := writer.Create("manifest.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = json.NewEncoder(file).Encode(map[string]any{
+			"version": version, "release": "1.2.0", "built_at": builtAt, "native_api": 1, "notes": "Faster checkout",
+		})
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "portal_bundle.zip"), archive.Bytes(), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() map[string]any {
+		t.Helper()
+		resp, err := app.Test(httptest.NewRequest("GET", "/api/v1/portal-bundle/version", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body.Data
+	}
+
+	publish("first", 100)
+	first := read()
+	if first["version"] != "first" || first["built_at"] != float64(100) || first["native_api"] != float64(1) ||
+		first["release"] != "1.2.0" || first["notes"] != "Faster checkout" {
+		t.Fatalf("unexpected manifest fields: %v", first)
+	}
+	// A replaced file must not be described by the cached checksum.
+	publish("second-version", 200)
+	second := read()
+	if second["version"] != "second-version" || second["sha256"] == first["sha256"] {
+		t.Fatalf("stale bundle description: %v", second)
 	}
 }

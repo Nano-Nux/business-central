@@ -1,12 +1,15 @@
 package http
 
 import (
+	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -14,6 +17,25 @@ import (
 
 type BundleHandler struct {
 	bundlesDir string
+
+	mu     sync.Mutex
+	cached *bundleInfo
+}
+
+// bundleManifest is written into the archive by the portal's build:mobile.
+type bundleManifest struct {
+	Version   string `json:"version"`
+	Release   string `json:"release"`
+	BuiltAt   int64  `json:"built_at"`
+	NativeAPI int    `json:"native_api"`
+	Notes     string `json:"notes"`
+}
+
+type bundleInfo struct {
+	manifest bundleManifest
+	sha256   string
+	size     int64
+	modTime  time.Time
 }
 
 func NewBundleHandler(bundlesDir string) *BundleHandler {
@@ -31,7 +53,7 @@ func (b *BundleHandler) RegisterRoutes(r fiber.Router) {
 
 func (b *BundleHandler) getVersion(c fiber.Ctx) error {
 	bundlePath := filepath.Join(b.bundlesDir, "portal_bundle.zip")
-	info, err := os.Stat(bundlePath)
+	info, err := b.inspect(bundlePath)
 	if err != nil {
 		return c.JSON(map[string]any{
 			"data": map[string]any{
@@ -45,18 +67,62 @@ func (b *BundleHandler) getVersion(c fiber.Ctx) error {
 		})
 	}
 
-	checksum, _ := computeFileSHA256(bundlePath)
-	version := fmt.Sprintf("1.0.%d", info.ModTime().Unix())
 	return c.JSON(map[string]any{
 		"data": map[string]any{
-			"version":      version,
+			"version":      info.manifest.Version,
+			"release":      info.manifest.Release,
+			"built_at":     info.manifest.BuiltAt,
+			"native_api":   info.manifest.NativeAPI,
+			"notes":        info.manifest.Notes,
 			"available":    true,
-			"sha256":       checksum,
-			"size_bytes":   info.Size(),
+			"sha256":       info.sha256,
+			"size_bytes":   info.size,
 			"download_url": "/api/v1/portal-bundle/download",
-			"released_at":  info.ModTime().UTC(),
+			"released_at":  info.modTime.UTC(),
 		},
 	})
+}
+
+// inspect describes the archive. Every app asks on launch, so the checksum is
+// computed once per uploaded file.
+func (b *BundleHandler) inspect(path string) (*bundleInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	stat, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if b.cached != nil && b.cached.size == stat.Size() && b.cached.modTime.Equal(stat.ModTime()) {
+		return b.cached, nil
+	}
+	checksum, err := computeFileSHA256(path)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := readBundleManifest(path)
+	if err != nil || manifest.Version == "" {
+		// Archives without a manifest keep the original version scheme. Apps do
+		// not install them, because their contents cannot be verified.
+		manifest = bundleManifest{Version: fmt.Sprintf("1.0.%d", stat.ModTime().Unix())}
+	}
+	b.cached = &bundleInfo{manifest: manifest, sha256: checksum, size: stat.Size(), modTime: stat.ModTime()}
+	return b.cached, nil
+}
+
+func readBundleManifest(path string) (bundleManifest, error) {
+	var manifest bundleManifest
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return manifest, err
+	}
+	defer archive.Close()
+	file, err := archive.Open("manifest.json")
+	if err != nil {
+		return manifest, err
+	}
+	defer file.Close()
+	err = json.NewDecoder(io.LimitReader(file, 1<<20)).Decode(&manifest)
+	return manifest, err
 }
 
 func (b *BundleHandler) downloadBundle(c fiber.Ctx) error {
