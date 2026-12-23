@@ -27,6 +27,7 @@ import {
   queuePriceListDelete,
   queuePriceListUpdate,
 } from "@/lib/offline-price-lists";
+import { confirmDialog } from "@/components/app-dialogs";
 
 function Prices({ list }: { list: PriceList }) {
   const offline = useOffline();
@@ -146,7 +147,7 @@ function Prices({ list }: { list: PriceList }) {
   }
   async function destroy(item: ProductPrice) {
     if (
-      !confirm(
+      !await confirmDialog(
         `Remove the ${formatMoney(item.amount, list.currency_code)} price for ${variantName(item.variant_id)}?`,
       )
     )
@@ -243,7 +244,7 @@ function Prices({ list }: { list: PriceList }) {
               </div>
               <b>{formatMoney(item.amount, list.currency_code)}</b>
               <div className="row-actions">
-                <button
+                <button type="button"
                   onClick={() => {
                     setSelected(item);
                     setOpen(true);
@@ -251,7 +252,7 @@ function Prices({ list }: { list: PriceList }) {
                 >
                   <Icon name="edit" size={15} />
                 </button>
-                <button className="danger" onClick={() => destroy(item)}>
+                <button type="button" className="danger" onClick={() => destroy(item)}>
                   <Icon name="trash" size={15} />
                 </button>
               </div>
@@ -378,7 +379,7 @@ export function PricingPage() {
     }
   }
   async function destroy(item: PriceList) {
-    if (confirm(`Delete price list ${item.code}?`)) {
+    if (await confirmDialog(`Delete price list ${item.code}?`)) {
       try {
         if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
           throw new Error("Offline storage is required to remove price lists while disconnected.");
@@ -452,7 +453,7 @@ export function PricingPage() {
                 <Badge tone={list.is_default ? "success" : "neutral"}>
                   {list.is_default ? "Default" : "Additional"}
                 </Badge>
-                <button
+                <button type="button"
                   onClick={() => {
                     setEditing(list);
                     setOpen(true);
@@ -460,7 +461,7 @@ export function PricingPage() {
                 >
                   <Icon name="edit" size={15} />
                 </button>
-                <button onClick={() => destroy(list)}>
+                <button type="button" onClick={() => destroy(list)}>
                   <Icon name="trash" size={15} />
                 </button>
               </div>

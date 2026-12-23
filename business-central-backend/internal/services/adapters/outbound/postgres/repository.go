@@ -1059,6 +1059,7 @@ func normalizeRepairWorkItems(x dto.CreateRepairTicketRequest) ([]dto.RepairWork
 			Device:           device,
 			IssueDescription: x.IssueDescription,
 			Issues:           []string{x.IssueDescription},
+			Conditions:       []string{},
 			Note:             x.Note,
 			AdditionalFee:    "0",
 		}}, nil
@@ -1414,7 +1415,7 @@ func (r *Repository) CreateRepairTicket(ctx context.Context, c *authdto.Claims, 
 		if len(workItems) > 1 && (part.WorkItemID == nil || strings.TrimSpace(*part.WorkItemID) == "") {
 			return dto.RepairTicket{}, app.Validation("Every billable part on a multi-device ticket must identify its work item.", map[string]any{"parts": "missing work_item_id"})
 		}
-		key := part.VariantID + ":" + stringValue(part.WorkItemID)
+		key := part.VariantID + ":" + stringValue(part.AssetID) + ":" + stringValue(part.WorkItemID)
 		if seenParts[key] {
 			return dto.RepairTicket{}, app.Validation("The same replacement product can appear only once per work item; set its quantity instead.", map[string]any{"parts": "duplicate variant for work item"})
 		}
@@ -1576,6 +1577,7 @@ func (r *Repository) CreateRepairTicket(ctx context.Context, c *authdto.Claims, 
 				workItemID = nil
 			}
 			created, createErr := r.CreateRepairPart(txCtx, c, dto.RepairPartRequest{
+				AssetID:       part.AssetID,
 				RepairOrderID: repairOrder.ID, WorkItemID: workItemID, VariantID: &variantID, Quantity: part.Quantity,
 				Status: "USED", PromotionID: part.PromotionID,
 			})
@@ -2463,13 +2465,16 @@ func (r *Repository) ListRepairParts(ctx context.Context, c *authdto.Claims, ord
 			w, a = addFilter(w, a, "x."+key+"=$%d", v)
 		}
 	}
-	return listRows(ctx, r.pool, contextPrefix(), "SELECT COUNT(*) FROM repair_order_parts x WHERE "+w, "SELECT x.id,x.merchant_id,x.repair_order_id,x.work_item_id,x.variant_id,x.customer_supplied_part_id,x.quantity,x.unit_price,x.status FROM repair_order_parts x CROSS JOIN ctx WHERE "+w+" ORDER BY x.id", a, q, func(rows pgx.Rows) (dto.RepairPart, error) {
+	return listRows(ctx, r.pool, contextPrefix(), "SELECT COUNT(*) FROM repair_order_parts x WHERE "+w, "SELECT x.id,x.merchant_id,x.repair_order_id,x.work_item_id,x.variant_id,x.customer_supplied_part_id,x.quantity,x.unit_price,x.status,(SELECT line.asset_id::text FROM inventory_movements movement JOIN order_lines line ON line.merchant_id=movement.merchant_id AND line.id=movement.order_line_id WHERE movement.merchant_id=x.merchant_id AND movement.event_key='repair-part:'||x.id::text LIMIT 1) FROM repair_order_parts x CROSS JOIN ctx WHERE "+w+" ORDER BY x.id", a, q, func(rows pgx.Rows) (dto.RepairPart, error) {
 		var v dto.RepairPart
-		err := rows.Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.VariantID, &v.CustomerSuppliedPartID, &v.Quantity, &v.UnitPrice, &v.Status)
+		err := rows.Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.VariantID, &v.CustomerSuppliedPartID, &v.Quantity, &v.UnitPrice, &v.Status, &v.AssetID)
 		return v, err
 	})
 }
 func (r *Repository) CreateRepairPart(ctx context.Context, c *authdto.Claims, x dto.RepairPartRequest) (dto.RepairPart, error) {
+	if x.AssetID != nil && strings.TrimSpace(*x.AssetID) == "" {
+		x.AssetID = nil
+	}
 	if err := required(x.RepairOrderID, x.Quantity); err != nil {
 		return dto.RepairPart{}, err
 	}
@@ -2478,6 +2483,9 @@ func (r *Repository) CreateRepairPart(ctx context.Context, c *authdto.Claims, x 
 	}
 	if x.Status == "" {
 		x.Status = "REQUESTED"
+	}
+	if x.AssetID != nil && x.Status != "USED" {
+		return dto.RepairPart{}, app.Validation("Select a stock asset when consuming the part.", nil)
 	}
 	return writeIdempotent(ctx, r.pool, c, "repair.part", app.IdempotencyKey(ctx), x, func(tx pgx.Tx) (dto.RepairPart, error) {
 		if err := validateRepairWorkItem(tx, ctx, c.MerchantID, x.RepairOrderID, x.WorkItemID); err != nil {
@@ -2493,6 +2501,9 @@ func (r *Repository) CreateRepairPart(ctx context.Context, c *authdto.Claims, x 
 			err := tx.QueryRow(ctx, `SELECT so.id,so.order_id,o.fulfillment_location_id,o.status,p.name||' · '||pv.name,pv.base_unit_id,pv.is_stock_tracked,COALESCE((SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1),0)::text FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id JOIN orders o ON o.merchant_id=so.merchant_id AND o.id=so.order_id JOIN product_variants pv ON pv.merchant_id=ro.merchant_id AND pv.id=$3 JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2 FOR UPDATE OF o`, c.MerchantID, x.RepairOrderID, *x.VariantID).Scan(&serviceOrderID, &orderID, &locationID, &orderStatus, &description, &unitID, &stockTracked, &priceText)
 			if err != nil {
 				return dto.RepairPart{}, app.Validation("The repair, stock location, or product price is unavailable.", nil)
+			}
+			if err = validateRepairStockAsset(ctx, tx, c.MerchantID, *x.VariantID, locationID, x.Quantity, stockTracked, x.AssetID); err != nil {
+				return dto.RepairPart{}, err
 			}
 			price, parseErr := strconv.ParseFloat(priceText, 64)
 			if parseErr != nil || price < 0 {
@@ -2547,7 +2558,7 @@ func (r *Repository) CreateRepairPart(ctx context.Context, c *authdto.Claims, x 
 			if includeTax {
 				partTax = serviceMoney((gross - discount) * taxRate / 100)
 			}
-			if err = tx.QueryRow(ctx, `INSERT INTO order_lines(merchant_id,order_id,line_number,variant_id,unit_id,description,quantity,unit_price,discount_amount,tax_amount,line_total) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, c.MerchantID, orderID, lineNumber, x.VariantID, unitID, description, x.Quantity, priceText, discount, partTax, gross-discount+partTax).Scan(&lineID); err != nil {
+			if err = tx.QueryRow(ctx, `INSERT INTO order_lines(merchant_id,order_id,line_number,variant_id,unit_id,description,quantity,unit_price,discount_amount,tax_amount,line_total,asset_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::uuid) RETURNING id`, c.MerchantID, orderID, lineNumber, x.VariantID, unitID, description, x.Quantity, priceText, discount, partTax, gross-discount+partTax, x.AssetID).Scan(&lineID); err != nil {
 				return dto.RepairPart{}, err
 			}
 			if _, err = tx.Exec(ctx, `INSERT INTO service_order_items(merchant_id,service_order_id,work_item_id,variant_id,description,quantity,unit_price,status) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,$6,$7,'OPEN')`, c.MerchantID, serviceOrderID, x.WorkItemID, x.VariantID, description, x.Quantity, priceText); err != nil {
@@ -2574,12 +2585,20 @@ func (r *Repository) CreateRepairPart(ctx context.Context, c *authdto.Claims, x 
 				if err = advanceCanonicalOrderStatus(ctx, tx, c.MerchantID, orderID, "CONFIRMED"); err != nil {
 					return dto.RepairPart{}, err
 				}
-				if _, err = tx.Exec(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,entered_quantity,order_line_id,event_key) VALUES($1,$2,'SALE',$3,$4,$5,$4,$6,$7)`, c.MerchantID, *x.VariantID, locationID, x.Quantity, unitID, lineID, "repair-part:"+v.ID); err != nil {
+				var movementID string
+				if err = tx.QueryRow(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,entered_quantity,order_line_id,event_key) VALUES($1,$2,'SALE',$3,$4,$5,$4,$6,$7) RETURNING id::text`, c.MerchantID, *x.VariantID, locationID, x.Quantity, unitID, lineID, "repair-part:"+v.ID).Scan(&movementID); err != nil {
 					return dto.RepairPart{}, err
 				}
+				if x.AssetID != nil {
+					if _, err = tx.Exec(ctx, `INSERT INTO inventory_movement_assets(merchant_id,movement_id,asset_id) VALUES($1::uuid,$2::uuid,$3::uuid)`, c.MerchantID, movementID, *x.AssetID); err != nil {
+						return dto.RepairPart{}, err
+					}
+				}
 			}
+			v.AssetID = x.AssetID
 			if err := publishRepairChildChange(ctx, tx, c, "REPAIR_PART", v.ID, x.RepairOrderID, map[string]any{
-				"id": v.ID, "repair_order_id": v.RepairOrderID, "work_item_id": v.WorkItemID,
+				"asset_id": v.AssetID,
+				"id":       v.ID, "repair_order_id": v.RepairOrderID, "work_item_id": v.WorkItemID,
 				"variant_id": v.VariantID, "customer_supplied_part_id": v.CustomerSuppliedPartID,
 				"quantity": v.Quantity, "unit_price": v.UnitPrice, "status": v.Status, "repair_total": v.RepairTotal,
 			}); err != nil {

@@ -21,7 +21,6 @@ import type { Product, Promotion, Variant } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { formatMoney } from "@/lib/currency";
-import { useTranslation } from "@/lib/i18n";
 import {
   queuePromotionCodeCreate,
   queuePromotionCodeDelete,
@@ -31,6 +30,7 @@ import {
   queuePromotionScopeDelete,
   queuePromotionUpdate,
 } from "@/lib/offline-promotions";
+import { confirmDialog } from "@/components/app-dialogs";
 
 type PromotionCode = {
   id: string;
@@ -177,7 +177,7 @@ function PromotionConfiguration({
               <span key={item.id}>
                 {item.product_name}
                 {item.variant_name ? ` Â· ${item.variant_name}` : " Â· All variants"}
-                <button
+                <button type="button"
                   disabled={offline.status === "offline" && !offline.storageAvailable}
                   onClick={async () => {
                     if (
@@ -227,7 +227,7 @@ function PromotionConfiguration({
             {codes.data.map((item) => (
               <span key={item.id}>
                 {item.code} Â· {item.redemption_count} used
-                <button
+                <button type="button"
                   disabled={offline.status === "offline" && !offline.storageAvailable}
                   onClick={async () => {
                     if (
@@ -325,7 +325,7 @@ export function PromotionManager() {
     }
   }
   async function destroy(item: Promotion) {
-    if (confirm(`Delete ${item.name}? Existing redeemed orders remain unchanged.`)) {
+    if (await confirmDialog(`Delete ${item.name}? Existing redeemed orders remain unchanged.`)) {
       try {
         if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
           throw new Error("Offline storage is required to remove promotions while disconnected.");
@@ -421,14 +421,14 @@ export function PromotionManager() {
               <div className="promo-foot">
                 <small>{item.redemption_count} redemptions</small>
                 <div className="row-actions">
-                  <button
+                  <button type="button"
                     title="Products and codes"
                     disabled={offline.status === "offline" && !offline.storageAvailable}
                     onClick={() => setConfiguring(item)}
                   >
                     <Icon name="catalog" size={15} />
                   </button>
-                  <button
+                  <button type="button"
                     title="Edit"
                     disabled={offline.status === "offline" && !offline.storageAvailable}
                     onClick={() => {
@@ -438,7 +438,7 @@ export function PromotionManager() {
                   >
                     <Icon name="edit" size={15} />
                   </button>
-                  <button
+                  <button type="button"
                     className="danger"
                     title="Delete"
                     disabled={offline.status === "offline" && !offline.storageAvailable}

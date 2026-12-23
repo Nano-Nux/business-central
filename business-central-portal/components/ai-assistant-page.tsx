@@ -8,61 +8,8 @@ import { Icon } from "@/components/icons";
 import { Badge } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { AIConversation, AIMessage, AIUsage } from "@/lib/types";
-
-// Defense in depth for server-sanitized responses, including legacy chats.
-function sanitizeAiHtml(raw: string): string {
-  if (!raw) return "";
-  if (typeof window === "undefined") return "";
-  try {
-    const doc = new DOMParser().parseFromString(raw, "text/html");
-    const allowed = new Set([
-      "P",
-      "BR",
-      "STRONG",
-      "B",
-      "EM",
-      "I",
-      "U",
-      "DIV",
-      "SPAN",
-      "TABLE",
-      "THEAD",
-      "TBODY",
-      "TFOOT",
-      "TR",
-      "TH",
-      "TD",
-      "UL",
-      "OL",
-      "LI",
-      "H2",
-      "H3",
-      "H4",
-      "BLOCKQUOTE",
-      "CODE",
-      "PRE",
-      "HR",
-    ]);
-    const classes = new Set(["ai-stat-card", "stat-label", "ai-restriction-box", "ai-error"]);
-    doc
-      .querySelectorAll("script,style,svg,math,iframe,object,embed,form,template,noscript")
-      .forEach((el) => el.remove());
-    doc.body.querySelectorAll("*").forEach((el) => {
-      if (!allowed.has(el.tagName)) {
-        el.replaceWith(...Array.from(el.childNodes));
-        return;
-      }
-      const safeClass = Array.from(el.classList)
-        .filter((c) => classes.has(c))
-        .join(" ");
-      Array.from(el.attributes).forEach((attr) => el.removeAttribute(attr.name));
-      if (safeClass) el.setAttribute("class", safeClass);
-    });
-    return doc.body.innerHTML;
-  } catch {
-    return "";
-  }
-}
+import { confirmDialog, alertDialog } from "@/components/app-dialogs";
+import { escapeHtml, sanitizeAiHtml } from "@/lib/ai-html";
 
 export function AIAssistantPage() {
   const { merchant, user } = useAuth();
@@ -269,7 +216,7 @@ function AIAssistantShopChat() {
   async function handleDeleteConversation(e: React.MouseEvent, conversationId: string) {
     if (!currentShop) return;
     e.stopPropagation();
-    if (!window.confirm("Are you sure you want to delete this conversation?")) return;
+    if (!await confirmDialog("Are you sure you want to delete this conversation?")) return;
     try {
       await api<void>(
         `/ai/conversations/${conversationId}?shop_id=${encodeURIComponent(currentShop!.id)}`,
@@ -281,7 +228,7 @@ function AIAssistantShopChat() {
         setMessages([]);
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Failed to delete conversation.");
+      await alertDialog(err instanceof Error ? err.message : "Failed to delete conversation.");
     }
   }
 
@@ -366,7 +313,7 @@ function AIAssistantShopChat() {
         merchant_id: merchant?.id || "",
         membership_id: "",
         sender_type: "ASSISTANT",
-        content: `<div class="ai-error-box"><p style="color:var(--danger,#ef4444);font-weight:600;">Error: ${errorMsg}</p><p style="font-size:12px;color:var(--muted);">Please ensure your internet connection is stable and try again.</p></div>`,
+        content: `<div class="ai-error"><p><strong>Error: ${escapeHtml(errorMsg)}</strong></p><p class="ai-muted">Please ensure your internet connection is stable and try again.</p></div>`,
         created_at: new Date().toISOString(),
       };
       setMessages((prev) => [
@@ -661,7 +608,7 @@ function AIAssistantShopChat() {
               <small>Business Copilot</small>
             </div>
           </div>
-          <button
+          <button type="button"
             className="action-btn"
             onClick={handleCreateNewChat}
             title="Start new conversation"
@@ -723,7 +670,7 @@ function AIAssistantShopChat() {
                     </small>
                   </div>
                 </div>
-                <button
+                <button type="button"
                   className="conv-delete-btn"
                   onClick={(e) => handleDeleteConversation(e, c.id)}
                   title="Delete conversation"
@@ -827,7 +774,7 @@ function AIAssistantShopChat() {
               </div>
             </div>
 
-            <button className="clear-btn" onClick={handleCreateNewChat}>
+            <button type="button" className="clear-btn" onClick={handleCreateNewChat}>
               + New Chat
             </button>
           </div>
@@ -850,7 +797,7 @@ function AIAssistantShopChat() {
 
               <div className="suggested-prompts-grid">
                 {suggestedPrompts.map((item, idx) => (
-                  <button
+                  <button type="button"
                     key={idx}
                     className="suggested-prompt-card"
                     onClick={() => handleSendMessage(item.prompt)}
@@ -885,7 +832,7 @@ function AIAssistantShopChat() {
                         })}
                       </time>
                       {m.sender_type === "ASSISTANT" && (
-                        <button
+                        <button type="button"
                           className="copy-msg-btn"
                           onClick={() => handleCopy(m.id, m.content)}
                           title="Copy text"
@@ -941,10 +888,10 @@ function AIAssistantShopChat() {
               {voiceInterimText || inputText || "e.g., 'What is the profit of today?'"}
             </p>
             <div className="voice-controls">
-              <button className="btn-cancel" onClick={stopVoiceRecording}>
+              <button type="button" className="btn-cancel" onClick={stopVoiceRecording}>
                 Cancel
               </button>
-              <button
+              <button type="button"
                 className="btn-send-voice"
                 onClick={() => {
                   stopVoiceRecording();
@@ -1733,6 +1680,85 @@ function AIAssistantShopChat() {
 
         .ai-message-html strong {
           color: var(--text-emphasis, #0f172a);
+        }
+
+        .ai-message-html .ai-stat-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+          gap: 0.5rem;
+          margin: 0.5rem 0;
+        }
+        .ai-message-html .ai-stat-grid .ai-stat-card {
+          margin: 0;
+        }
+        .ai-message-html .stat-note {
+          font-size: 11px;
+          color: var(--muted, #64748b);
+          margin-top: 2px;
+        }
+        .ai-message-html .ai-stat-card.ai-positive strong,
+        .ai-message-html td.ai-positive {
+          color: var(--success, #16a34a);
+        }
+        .ai-message-html .ai-stat-card.ai-negative strong,
+        .ai-message-html td.ai-negative {
+          color: var(--danger, #dc2626);
+        }
+        .ai-message-html .ai-badge {
+          display: inline-block;
+          padding: 1px 8px;
+          border-radius: 999px;
+          font-size: 11.5px;
+          font-weight: 600;
+          background: rgba(100, 116, 139, 0.12);
+          color: var(--muted, #475569);
+        }
+        .ai-message-html .ai-badge.ai-positive {
+          background: rgba(22, 163, 74, 0.12);
+          color: var(--success, #15803d);
+        }
+        .ai-message-html .ai-badge.ai-negative {
+          background: rgba(220, 38, 38, 0.12);
+          color: var(--danger, #b91c1c);
+        }
+        .ai-message-html .ai-badge.ai-warning {
+          background: rgba(245, 158, 11, 0.15);
+          color: #b45309;
+        }
+        .ai-message-html .ai-muted {
+          color: var(--muted, #64748b);
+        }
+        .ai-message-html .ai-note {
+          border-left: 3px solid var(--primary, #2563eb);
+          background: rgba(59, 130, 246, 0.06);
+          padding: 8px 12px;
+          border-radius: 6px;
+        }
+        .ai-message-html .ai-error {
+          border-left: 3px solid var(--danger, #ef4444);
+          background: rgba(239, 68, 68, 0.06);
+          padding: 8px 12px;
+          border-radius: 6px;
+        }
+        .ai-message-html .ai-error strong {
+          color: var(--danger, #ef4444);
+        }
+        .ai-message-html :is(th, td).num {
+          text-align: right;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        .ai-message-html caption {
+          caption-side: top;
+          text-align: left;
+          font-weight: 600;
+          padding: 0 0 6px;
+        }
+        .ai-message-html mark {
+          background: rgba(250, 204, 21, 0.35);
+          color: inherit;
+          border-radius: 3px;
+          padding: 0 2px;
         }
 
         .ai-stat-card {

@@ -825,6 +825,12 @@ class SyncEntityVersions extends Table {
   ],
 )
 class AppDatabase extends _$AppDatabase {
+  static AppDatabase? _shared;
+
+  /// The app's only connection to its database file. Separate connections can
+  /// fail with "database is locked", notably while first launch creates tables.
+  static AppDatabase shared() => _shared ??= AppDatabase();
+
   AppDatabase({QueryExecutor? executor, String? encryptionKey})
     : super(executor ?? openDatabaseExecutor(encryptionKey: encryptionKey));
 

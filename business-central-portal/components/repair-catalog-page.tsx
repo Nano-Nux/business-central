@@ -1,5 +1,7 @@
 "use client";
 
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+
 import { FormEvent, useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "./icons";
@@ -25,6 +27,7 @@ import {
   queueRepairServiceDelete,
   queueRepairServiceUpdate,
 } from "@/lib/offline-repair-catalog";
+import { confirmDialog } from "@/components/app-dialogs";
 
 type Service = {
   id: string;
@@ -39,6 +42,7 @@ export function RepairCatalogPage() {
   const { merchant } = useAuth();
   const mini = merchant?.pos_complexity_level === "MINI";
   const offline = useOffline();
+  const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
   const services = useResource<Service>("/services/catalog?page_index=0&page_size=100");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("ALL");
@@ -75,7 +79,9 @@ export function RepairCatalogPage() {
     const code =
       codeValue !== null
         ? String(codeValue).trim()
-        : (editing?.code ? String(editing.code).trim() : "");
+        : editing?.code
+          ? String(editing.code).trim()
+          : "";
     const data: {
       code?: string;
       name: string;
@@ -92,10 +98,10 @@ export function RepairCatalogPage() {
       data.code = code;
     }
     try {
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to save repair services while disconnected.");
       }
-      if (offline.scope && offline.storageAvailable) {
+      if (offline.scope && offline.storageAvailable && !usingFullyOfflineNativeDatabase()) {
         if (editing) await queueRepairServiceUpdate(offline.scope, editing, data);
         else await queueRepairServiceCreate(offline.scope, data);
         if (navigator.onLine) await offline.syncNow();
@@ -109,14 +115,14 @@ export function RepairCatalogPage() {
     }
   }
   async function destroy(item: Service) {
-    if (!window.confirm(`Delete ${item.name}?`)) return;
+    if (!await confirmDialog(`Delete ${item.name}?`)) return;
     try {
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error(
           "Offline storage is required to remove repair services while disconnected.",
         );
       }
-      if (offline.scope && offline.storageAvailable) {
+      if (offline.scope && offline.storageAvailable && !usingFullyOfflineNativeDatabase()) {
         await queueRepairServiceDelete(offline.scope, item);
         if (navigator.onLine) await offline.syncNow();
       } else await remove(`/services/catalog/${item.id}`);
@@ -154,7 +160,7 @@ export function RepairCatalogPage() {
         action={
           <Button
             icon="plus"
-            disabled={offline.status === "offline" && !offline.storageAvailable}
+            disabled={temporarilyOffline && !offline.storageAvailable}
             onClick={() => {
               setEditing(null);
               setOpen(true);
@@ -223,8 +229,8 @@ export function RepairCatalogPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button
-                        disabled={offline.status === "offline" && !offline.storageAvailable}
+                      <button type="button"
+                        disabled={temporarilyOffline && !offline.storageAvailable}
                         onClick={() => {
                           setEditing(item);
                           setOpen(true);
@@ -232,8 +238,8 @@ export function RepairCatalogPage() {
                       >
                         Edit
                       </button>
-                      <button
-                        disabled={offline.status === "offline" && !offline.storageAvailable}
+                      <button type="button"
+                        disabled={temporarilyOffline && !offline.storageAvailable}
                         onClick={() => destroy(item)}
                       >
                         Delete
@@ -286,10 +292,7 @@ export function RepairCatalogPage() {
             <input name="active" type="checkbox" defaultChecked={editing?.is_active ?? true} />
             <span>Active</span>
           </label>
-          <Button
-            type="submit"
-            disabled={offline.status === "offline" && !offline.storageAvailable}
-          >
+          <Button type="submit" disabled={temporarilyOffline && !offline.storageAvailable}>
             Save service
           </Button>
         </Form>

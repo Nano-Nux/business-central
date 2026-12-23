@@ -170,7 +170,7 @@ export default function AIMaintenancePage() {
               This will reset chat history for all merchants. Deletion timestamps are permanently recorded in UTC format.
             </p>
           </div>
-          <button
+          <button type="button"
             className="danger-button"
             style={{ padding: "12px 20px", fontSize: "13px", display: "flex", alignItems: "center", gap: "6px" }}
             onClick={() => setConfirmOpen(true)}
@@ -265,7 +265,7 @@ export default function AIMaintenancePage() {
           <div className="modal" style={{ maxWidth: "480px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <h2 style={{ color: "var(--red)" }}>Confirm AI Data Purge</h2>
-              <button className="close" onClick={() => setConfirmOpen(false)} disabled={purging}>
+              <button type="button" className="close" onClick={() => setConfirmOpen(false)} disabled={purging}>
                 ×
               </button>
             </div>

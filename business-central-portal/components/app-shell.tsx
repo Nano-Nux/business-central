@@ -23,6 +23,7 @@ import { getCanonicalWorkspaceHref, getWorkspaceSourcePath } from "@/lib/workspa
 import { useTranslation } from "@/lib/i18n";
 import { QuickGuideModal } from "./quick-guide-modal";
 import { useResponsiveTables } from "./responsive-tables";
+import { confirmDialog } from "@/components/app-dialogs";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const contentRef = useRef<HTMLElement>(null);
@@ -175,7 +176,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="empty-state">
           <h2>Merchant workspace unavailable</h2>
           <p>Reload the page to retrieve this merchant&apos;s configuration.</p>
-          <button className="button" onClick={() => window.location.reload()}>
+          <button type="button" className="button" onClick={() => window.location.reload()}>
             Reload
           </button>
         </div>
@@ -203,7 +204,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     } catch (error) {
       if (
         error instanceof PendingOfflineChangesError &&
-        window.confirm(`${error.message} Sign out and permanently discard those local changes?`)
+        await confirmDialog(`${error.message} Sign out and permanently discard those local changes?`)
       ) {
         await logout({ discardPending: true });
       }
@@ -347,7 +348,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className={`main-area ${isPos ? "main-area-pos" : ""} ${isAi ? "main-area-ai" : ""}`}
       >
         <header className="topbar">
-          <button
+          <button type="button"
             className="icon-button menu-button"
             onClick={() => setMobileOpen(true)}
             aria-label={t("nav.open_menu", "Open menu")}
@@ -410,7 +411,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
             {offline.status !== "offline" &&
               (offline.pending > 0 || offline.status === "error") && (
-                <button
+                <button type="button"
                   className="sync-now"
                   onClick={() => void offline.syncNow()}
                   disabled={offline.status === "syncing"}
@@ -430,7 +431,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>{language === "my" ? "MM" : language.toUpperCase()}</span>
           </Link>
           <div className="profile-wrap">
-            <button className="profile-button" onClick={() => setProfileOpen((value) => !value)}>
+            <button type="button" className="profile-button" onClick={() => setProfileOpen((value) => !value)}>
               <span className="avatar">{initials}</span>
               <span>
                 <strong>{user.display_name}</strong>
@@ -452,7 +453,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <Icon name="globe" size={17} />
                   {t("settings.language.title", "Language setting")}
                 </Link>
-                <button onClick={() => void signOut()}>
+                <button type="button" onClick={() => void signOut()}>
                   <Icon name="logout" size={17} />
                   {t("nav.sign_out", "Sign out")}
                 </button>

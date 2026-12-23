@@ -1,10 +1,24 @@
 import 'dart:convert';
+import 'dart:async';
 
 import 'package:business_central_mobile/core/database/app_database.dart';
+import 'package:business_central_mobile/core/network/network_boundary.dart';
+import 'package:business_central_mobile/core/security/silent_license_validator.dart';
 import 'package:business_central_mobile/webview/native_storage_bridge.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+
+class PendingLicenseClient implements NetworkClient {
+  final response = Completer<NetworkResponse>();
+  @override
+  Future<NetworkResponse> request({
+    String method = 'GET',
+    String path = '/',
+    Object? body,
+    Map<String, String> headers = const {},
+  }) => response.future;
+}
 
 void main() {
   late AppDatabase database;
@@ -64,6 +78,31 @@ void main() {
     expect(executedScripts.first, contains('visual-clean-theme'));
   });
 
+  test(
+    'offline preference bridge cannot forge native session metadata',
+    () async {
+      bridge.preferenceKeysOnly = true;
+      await bridge.handleMessage(
+        JavaScriptMessage(
+          message: jsonEncode({
+            'id': 'forged',
+            'method': 'set',
+            'payload': {'key': 'local-session:forged', 'value': 'owner'},
+          }),
+        ),
+      );
+      expect(
+        executedScripts.last,
+        contains('only exposes application preferences'),
+      );
+      final metadata = await database.select(database.appMetadata).get();
+      expect(
+        metadata.where((row) => row.key == 'local-session:forged'),
+        isEmpty,
+      );
+    },
+  );
+
   test('removes key from local SQLite via storage bridge', () async {
     // Pre-insert
     await bridge.handleMessage(
@@ -98,6 +137,60 @@ void main() {
     )..where((t) => t.key.equals('bc.theme'))).getSingleOrNull();
     expect(row, isNull);
   });
+
+  test(
+    'logout removes both token keys and discards an in-flight heartbeat',
+    () async {
+      final client = PendingLicenseClient();
+      final validator = SilentLicenseValidator(
+        networkClient: client,
+        database: database,
+      );
+      bridge.attachJavaScriptEvaluator(
+        (script) async => executedScripts.add(script),
+        database: database,
+        licenseValidator: validator,
+      );
+      for (final key in ['access_token', 'bc.access_token']) {
+        await database
+            .into(database.appMetadata)
+            .insert(
+              AppMetadataCompanion.insert(
+                key: key,
+                value: 'old',
+                updatedAt: '2026-01-01T00:00:00Z',
+              ),
+            );
+      }
+      final pending = validator.checkLicense(overrideToken: 'old');
+      await bridge.handleMessage(
+        JavaScriptMessage(
+          message: jsonEncode({
+            'id': 'logout',
+            'method': 'remove',
+            'payload': {'key': 'bc.access_token'},
+          }),
+        ),
+      );
+      client.response.complete(
+        const NetworkResponse(
+          statusCode: 200,
+          data: {
+            'data': {'status': 'SUSPENDED', 'is_active': false},
+          },
+        ),
+      );
+      await pending;
+      final rows = await database.select(database.appMetadata).get();
+      expect(
+        rows.where(
+          (row) => row.key == 'bc.access_token' || row.key == 'access_token',
+        ),
+        isEmpty,
+      );
+      expect(await validator.isLocked(), isFalse);
+    },
+  );
 
   test(
     'stores and gets both bc.theme and bc.layout independently in SQLite',

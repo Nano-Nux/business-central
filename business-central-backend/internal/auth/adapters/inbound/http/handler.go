@@ -10,10 +10,14 @@ import (
 	authdto "business-central-backend/internal/auth/application/dto"
 	"business-central-backend/internal/auth/ports/inbound"
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/limiter"
 	"github.com/jackc/pgx/v5"
 )
 
-type Handler struct{ inbound.Authentication }
+type Handler struct {
+	inbound.Authentication
+	rateLimitPerMinute int
+}
 
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
@@ -23,9 +27,33 @@ func NewHandler(useCases inbound.Authentication) *Handler {
 	return &Handler{Authentication: useCases}
 }
 
+// WithRateLimit caps login and refresh attempts per client IP per minute.
+// Zero disables the limit (used by tests and trusted internal deployments).
+func (h *Handler) WithRateLimit(perMinute int) *Handler {
+	h.rateLimitPerMinute = perMinute
+	return h
+}
+
+func (h *Handler) authLimit(max int) fiber.Handler {
+	if max <= 0 {
+		return func(c fiber.Ctx) error { return c.Next() }
+	}
+	return limiter.New(limiter.Config{
+		Max:        max,
+		Expiration: time.Minute,
+		KeyGenerator: func(c fiber.Ctx) string {
+			return c.Path() + ":" + c.IP()
+		},
+		LimitReached: func(c fiber.Ctx) error {
+			return app.NewError("AUTH_RATE_LIMITED", "Too many sign-in attempts. Please wait a minute and try again.", fiber.StatusTooManyRequests)
+		},
+	})
+}
+
 func (h *Handler) RegisterPublicRoutes(r fiber.Router) {
-	r.Post(LoginRoute, h.login)
-	r.Post(RefreshRoute, h.refresh)
+	r.Post(LoginRoute, h.authLimit(h.rateLimitPerMinute), h.login)
+	// Refresh runs automatically from every open tab, so it gets more headroom.
+	r.Post(RefreshRoute, h.authLimit(h.rateLimitPerMinute*6), h.refresh)
 	r.Get("/currencies", h.listCurrencies)
 	r.Get("/business-types", h.listBusinessTypes)
 }

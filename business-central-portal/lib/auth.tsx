@@ -2,7 +2,16 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, NetworkUnavailableError, post } from "./api";
+import { api, ApiError, NetworkUnavailableError, post } from "./api";
+import {
+  deviceAccessEnabled,
+  forgetDeviceAccess,
+  hasDeviceAccess,
+  openDeviceAccess,
+  revokeDeviceAccess,
+  saveDeviceAccess,
+  updateDeviceAccess,
+} from "./device-access";
 import { setCurrencyDefinitions } from "./currency";
 import type { Currency, Merchant, Session, User } from "./types";
 import {
@@ -13,6 +22,8 @@ import {
   quarantineOfflineScope,
 } from "./offline-db";
 import { nativeStorageBridge } from "./theme-storage";
+import { usingFullyOfflineNativeDatabase } from "./native-database";
+import { createNativeSessionSync } from "./native-session";
 
 export class PendingOfflineChangesError extends Error {
   constructor(public count: number) {
@@ -32,6 +43,43 @@ type AuthValue = {
   logout: (options?: { discardPending?: boolean }) => Promise<void>;
   can: (permission: string) => boolean;
 };
+
+/** Device sign-in applies to the packaged app in ONLINE mode, never the website. */
+function usesDeviceAccess() {
+  return deviceAccessEnabled() && !usingFullyOfflineNativeDatabase();
+}
+
+async function signIn(email: string, password: string, merchantId?: string) {
+  const body = { email, password, merchant_id: merchantId || undefined };
+  if (!usesDeviceAccess()) {
+    return { session: await post<Session>("/auth/login", body), offline: false };
+  }
+  // Shop Wi-Fi often stays up while the internet is down, so do not wait long
+  // when the saved sign-in can be used. Otherwise allow a sleeping server to wake.
+  const saved = await hasDeviceAccess(email).catch(() => false);
+  try {
+    const session = await api<Session>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(saved ? 15_000 : 75_000),
+    });
+    return { session, offline: false };
+  } catch (error) {
+    if (error instanceof NetworkUnavailableError) {
+      const session = await openDeviceAccess(email, password, merchantId);
+      if (session) return { session, offline: true };
+      throw new Error(
+        navigator.onLine
+          ? "Can't reach the Business Central server right now. This email and password don't match an account saved on this device. Check them, or try again later."
+          : "This device is offline. This email and password don't match an account saved on this device. Check them, or connect to the internet and try again.",
+      );
+    }
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      await revokeDeviceAccess(email, password, merchantId).catch(() => undefined);
+    }
+    throw error;
+  }
+}
 
 const AuthContext = createContext<AuthValue | null>(null);
 const STORAGE_KEY = "bc.session";
@@ -56,6 +104,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [merchantLoadedFor, setMerchantLoadedFor] = useState("");
   const [ready, setReady] = useState(false);
   const router = useRouter();
+  const [syncNativeSession] = useState(createNativeSessionSync);
 
   useEffect(() => {
     let active = true;
@@ -151,33 +200,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next = (event as CustomEvent<Session | null>).detail;
       setMerchant((current) => (next && current?.id === next.user.merchant_id ? current : null));
       setSession(next);
-      if (!next) router.replace("/login");
+      if (!next) {
+        if (usesDeviceAccess()) void forgetDeviceAccess().catch(() => undefined);
+        router.replace("/login");
+      }
     };
     window.addEventListener("bc-session", sync);
     return () => window.removeEventListener("bc-session", sync);
   }, [router]);
 
   useEffect(() => {
+    if (!ready) return;
     if (session) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
-      const bridge = nativeStorageBridge();
-      if (bridge) {
-        if (session.access_token) {
-          void bridge.set("bc.access_token", session.access_token);
-        }
-        if (session.user?.merchant_id) {
-          void bridge.set("bc.merchant_id", session.user.merchant_id);
-        }
-      }
+      if (usesDeviceAccess()) void updateDeviceAccess(session).catch(() => undefined);
     }
-  }, [session]);
+    const sync = () => {
+      if (usingFullyOfflineNativeDatabase()) return;
+      const bridge = nativeStorageBridge();
+      if (bridge) void syncNativeSession(bridge, session).catch(() => undefined);
+    };
+    sync();
+    window.addEventListener("business-central-native-storage-ready", sync);
+    return () => window.removeEventListener("business-central-native-storage-ready", sync);
+  }, [ready, session, syncNativeSession]);
 
   const login = useCallback(async (email: string, password: string, merchantId?: string) => {
-    const next = await post<Session>("/auth/login", {
-      email,
-      password,
-      merchant_id: merchantId || undefined,
-    });
+    const { session: next, offline } = await signIn(email, password, merchantId);
     if (next.user.platform_admin)
       throw new Error("Platform administrators should use the admin application.");
     const roleCodes = next.user.roles.map((role) => role.code.toUpperCase());
@@ -186,19 +235,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!roleCodes.some((role) => role === "OWNER" || role === "MERCHANT" || role === "STAFF")) {
       throw new Error("This account does not have a supported merchant or staff role.");
     }
+    if (!offline && usesDeviceAccess()) {
+      await saveDeviceAccess(email, password, next).catch(() => undefined);
+    }
     setMerchant(null);
     setMerchantLoadedFor("");
     setSession(next);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    const bridge = nativeStorageBridge();
-    if (bridge) {
-      if (next.access_token) {
-        void bridge.set("bc.access_token", next.access_token);
-      }
-      if (next.user?.merchant_id) {
-        void bridge.set("bc.merchant_id", next.user.merchant_id);
-      }
-    }
     return next.user;
   }, []);
 
@@ -225,11 +268,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         /* local logout remains available */
       }
       if (scope) await clearOfflineScope(scope).catch(() => undefined);
+      if (usesDeviceAccess()) await forgetDeviceAccess().catch(() => undefined);
       localStorage.removeItem(STORAGE_KEY);
-      const bridge = nativeStorageBridge();
-      if (bridge) {
-        void bridge.remove("bc.access_token");
-      }
       setMerchant(null);
       setMerchantLoadedFor("");
       setSession(null);

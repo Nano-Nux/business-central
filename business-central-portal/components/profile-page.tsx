@@ -4,6 +4,7 @@ import { FormEvent, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { useShop } from "@/lib/shop";
 import { useOffline } from "@/lib/offline";
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { patch } from "@/lib/api";
 import { Badge, Button, Field, Form, Loading, PageHeader } from "./ui";
 import { Icon } from "./icons";
@@ -51,7 +52,7 @@ export function UserProfilePage() {
   async function handleUpdateProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!user) return;
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setProfileError("Profile changes require an active internet connection.");
       return;
     }
@@ -94,7 +95,7 @@ export function UserProfilePage() {
       setPasswordError("Staff passwords can only be changed by the merchant administrator.");
       return;
     }
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setPasswordError("Password changes require an active internet connection.");
       return;
     }
@@ -311,7 +312,10 @@ export function UserProfilePage() {
                   <Button
                     type="submit"
                     variant="primary"
-                    disabled={profileSaving || offline.status === "offline"}
+                    disabled={
+                      profileSaving ||
+                      (offline.status === "offline" && !usingFullyOfflineNativeDatabase())
+                    }
                     icon="check"
                   >
                     {profileSaving ? "Saving..." : "Save changes"}
@@ -431,7 +435,11 @@ export function UserProfilePage() {
                       <Button
                         type="submit"
                         variant="primary"
-                        disabled={passwordSaving || offline.status === "offline" || !newPassword}
+                        disabled={
+                          passwordSaving ||
+                          (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) ||
+                          !newPassword
+                        }
                         icon="lock"
                       >
                         {passwordSaving ? "Updating password..." : "Change password"}

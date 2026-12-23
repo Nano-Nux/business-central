@@ -127,6 +127,7 @@ func main() {
 		Synchronization: synchronizationapp.NewService(synchronizationpostgres.NewRepository(pool)),
 		Telegram:        telegramService,
 		CORSOrigin:      cfg.CORSOrigin,
+		AuthRateLimit:   cfg.AuthRateLimitPerMinute,
 	})
 	baseURL := cfg.PublicBaseURL
 	log.Printf("backend URL: %s", baseURL)

@@ -33,6 +33,7 @@ import {
   queueUnitUpdate,
 } from "@/lib/offline-units";
 import type { Category, Conversion, Product, Unit } from "@/lib/types";
+import { confirmDialog } from "@/components/app-dialogs";
 
 function ErrorNotice({ message }: { message: string }) {
   return message ? (
@@ -139,7 +140,7 @@ export function ProductsPage() {
     }
   }
   async function destroy(product: Product) {
-    if (!confirm(`Delete ${product.name}?`)) return;
+    if (!await confirmDialog(`Delete ${product.name}?`)) return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove products while disconnected.");
@@ -239,10 +240,10 @@ export function ProductsPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button onClick={() => launch(item)} aria-label="Edit">
+                      <button type="button" onClick={() => launch(item)} aria-label="Edit">
                         <Icon name="edit" size={15} />
                       </button>
-                      <button
+                      <button type="button"
                         className="danger"
                         disabled={offline.status === "offline"}
                         onClick={() => destroy(item)}
@@ -446,7 +447,7 @@ export function UnitsPage() {
     }
   }
   async function destroy(item: Unit) {
-    if (!confirm(`Delete unit ${item.name}?`)) return;
+    if (!await confirmDialog(`Delete unit ${item.name}?`)) return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove units while disconnected.");
@@ -560,10 +561,10 @@ export function UnitsPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button onClick={() => launch(item)}>
+                      <button type="button" onClick={() => launch(item)}>
                         <Icon name="edit" size={15} />
                       </button>
-                      <button className="danger" onClick={() => destroy(item)}>
+                      <button type="button" className="danger" onClick={() => destroy(item)}>
                         <Icon name="trash" size={15} />
                       </button>
                     </div>
@@ -709,7 +710,7 @@ export function ConversionsPage() {
     }
   }
   async function destroy(item: Conversion) {
-    if (!confirm("Delete this conversion?")) return;
+    if (!await confirmDialog("Delete this conversion?")) return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove conversions while disconnected.");
@@ -812,7 +813,7 @@ export function ConversionsPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button
+                      <button type="button"
                         onClick={() => {
                           setEditing(item);
                           setOpen(true);
@@ -820,7 +821,7 @@ export function ConversionsPage() {
                       >
                         <Icon name="edit" size={15} />
                       </button>
-                      <button className="danger" onClick={() => destroy(item)}>
+                      <button type="button" className="danger" onClick={() => destroy(item)}>
                         <Icon name="trash" size={15} />
                       </button>
                     </div>

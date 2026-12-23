@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -35,6 +36,8 @@ class LocalBackupFileService {
         title: 'Business Central encrypted backup',
         text: 'Keep this encrypted backup and its password secure.',
         files: [_file(payload)],
+        fileNameOverrides: ['business-central-backup.bcbackup'],
+        sharePositionOrigin: const Rect.fromLTWH(0, 0, 1, 1),
       ),
     );
   }

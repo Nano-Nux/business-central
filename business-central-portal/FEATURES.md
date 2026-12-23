@@ -57,7 +57,7 @@ orders remain pending, and already confirmed orders remain confirmed.
 
 Implemented for all four POS modes with scoped defaults, separate receipts,
 transaction detail edits, migration and offline/mobile parity. See
-[workflow and acceptance evidence](../DELIVERY_PAYMENT.md).
+[workflow and acceptance evidence](../docs/DELIVERY_PAYMENT.md).
 
 Transaction detail supports merchant-owner Edit and permanent Delete on POS and
 Telegram sales. Edit covers full line and customer/payment/delivery fields.
@@ -79,3 +79,11 @@ Mini, Simple and Complex. Missing or disabled enablement hides AI navigation
 and landing choices and redirects direct links without rendering those pages.
 Existing `ai.chat`, merchant-only and `tenant.read` filters still apply.
 The embedded mobile WebView shares this UI; standalone native parity is pending.
+
+## Embedded module integration (2026-10-23)
+
+Implemented: shared bundled screens use authenticated native local requests for
+FULLY_OFFLINE operational modules, including repair/service and serialized stock.
+Added shared serialized receiving and repair-part asset selection. ONLINE web
+retains Go API authority; temporary-offline web queues reject per-unit sales and
+parts to preserve identity. See mobile `docs/FULLY_OFFLINE.md` for acceptance.

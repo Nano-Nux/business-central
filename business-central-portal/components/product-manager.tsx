@@ -21,6 +21,7 @@ import {
 } from "./ui";
 import { resolveMediaURL } from "@/lib/media-url";
 import { api, patch, post, remove } from "@/lib/api";
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { useShop } from "@/lib/shop";
 import { randomUuid } from "@/lib/random-uuid";
 import { defaultSellableOption } from "@/lib/sellable-option-defaults";
@@ -51,6 +52,7 @@ import type {
 } from "@/lib/types";
 import { BarcodeScanner } from "./barcode-scanner";
 import { ImageSourceField, imageAction, prepareImageSubmissions } from "./image-source-input";
+import { confirmDialog } from "@/components/app-dialogs";
 
 function categoryPath(category: Category, byID: Map<string, Category>): string {
   const names = [category.name];
@@ -274,7 +276,7 @@ export function VariantManager({
     }
   }
   async function destroy(item: Variant) {
-    if (confirm(`Delete SKU ${item.sku}?`)) {
+    if (await confirmDialog(`Delete SKU ${item.sku}?`)) {
       try {
         if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
           throw new Error("Offline storage is required to remove variants while disconnected.");
@@ -825,7 +827,7 @@ export function ProductManager({
           "The current shop needs an active stock location and an original price before adding opening stock.",
         );
       }
-      if (simple && !navigator.onLine) {
+      if (simple && !navigator.onLine && !usingFullyOfflineNativeDatabase()) {
         throw new Error(
           "Product saving requires a connection so the backend can manage its standard variant atomically.",
         );
@@ -884,7 +886,9 @@ export function ProductManager({
           if (navigator.onLine) await offline.syncNow();
           await offline.refresh();
           setNotice(
-            "Product saved. Opening stock recorded locally; check synchronization details for its validation status.",
+            usingFullyOfflineNativeDatabase()
+              ? "Product saved. Opening stock recorded on this device."
+              : "Product saved. Opening stock recorded locally; check synchronization details for its validation status.",
           );
         } else {
           await post("/inventory/stock-in", payload);
@@ -949,7 +953,7 @@ export function ProductManager({
   }
   async function destroy(item: Product) {
     if (
-      confirm(`Delete ${item.name}? This is allowed only when it has no referenced sales or stock.`)
+      await confirmDialog(`Delete ${item.name}? This is allowed only when it has no referenced sales or stock.`)
     ) {
       try {
         if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
@@ -980,24 +984,29 @@ export function ProductManager({
               : "Manage product records and the variants that become sellable SKUs."
         }
         action={
-          <Button
-            icon="plus"
-            onClick={() => {
-              setEditing(null);
-              stockRequest.current = null;
-              setCategoryChoice("");
-              setBrandChoice("");
-              setNewBrand("");
-              setStockQuantity("0");
-              setStockProductReady(false);
+          <div className="button-group">
+            <Link href="/stock-barcodes" className="button button-secondary">
+              Serialized stock
+            </Link>
+            <Button
+              icon="plus"
+              onClick={() => {
+                setEditing(null);
+                stockRequest.current = null;
+                setCategoryChoice("");
+                setBrandChoice("");
+                setNewBrand("");
+                setStockQuantity("0");
+                setStockProductReady(false);
 
-              setProductBarcode("");
-              setError("");
-              setFormOpen(true);
-            }}
-          >
-            New product
-          </Button>
+                setProductBarcode("");
+                setError("");
+                setFormOpen(true);
+              }}
+            >
+              New product
+            </Button>
+          </div>
         }
       />
       {error && <div className="form-error">{error}</div>}
@@ -1212,7 +1221,7 @@ export function ProductManager({
                       return (
                         <tr key={item.id}>
                           <td>
-                            <button
+                            <button type="button"
                               className="product-cell-btn product-link"
                               onClick={() => {
                                 if (simple) {
@@ -1233,6 +1242,7 @@ export function ProductManager({
                             >
                               <div className="product-avatar">
                                 {imageUrl ? (
+                                  // eslint-disable-next-line @next/next/no-img-element -- URLs include local offline images.
                                   <img
                                     src={imageUrl}
                                     alt={item.name}
@@ -1392,6 +1402,7 @@ export function ProductManager({
                       <div className="product-mobile-card-top">
                         <div className="product-avatar">
                           {imageUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- URLs include local offline images.
                             <img
                               src={imageUrl}
                               alt={item.name}

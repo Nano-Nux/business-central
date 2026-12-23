@@ -312,7 +312,7 @@ export function ReportsPage() {
       <section className={styles.toolbar}>
         <div className="report-tabs" role="tablist" aria-label="Financial report views">
           {tabs.map((item) => (
-            <button
+            <button type="button"
               key={item.id}
               className={tab === item.id ? "active" : ""}
               onClick={() => setTab(item.id)}

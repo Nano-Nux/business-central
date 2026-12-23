@@ -315,12 +315,25 @@ export const refreshSession = (refreshToken: string) =>
   }).then((result) => result.data);
 export const logout = (token: string) =>
   request<void>("/auth/logout", { method: "POST" }, token);
-export const listMerchants = (token: string) =>
-  request<{ data: Merchant[]; meta: { total: number } }>(
-    "/admin/merchants",
-    {},
-    token,
-  );
+type Page<T> = { data: T[]; meta: { total: number; total_pages: number } };
+
+async function listAllPages<T>(path: string, token: string, merchantID?: string) {
+  const data: T[] = [];
+  let pageIndex = 0;
+  let page: Page<T>;
+  let firstMeta: Page<T>["meta"] | undefined;
+  do {
+    page = await request<Page<T>>(
+      `${path}?page_index=${pageIndex}&page_size=100`, {}, token, merchantID,
+    );
+    firstMeta ??= page.meta;
+    data.push(...page.data);
+    pageIndex += 1;
+  } while (pageIndex < page.meta.total_pages);
+  return { data, meta: firstMeta! };
+}
+
+export const listMerchants = (token: string) => listAllPages<Merchant>("/admin/merchants", token);
 export const updateMerchant = (
   token: string,
   merchantID: string,
@@ -343,12 +356,7 @@ export const updateMerchant = (
     token,
   );
 export const listUsers = (token: string, merchantID: string) =>
-  request<{ data: User[]; meta: { total: number } }>(
-    "/users",
-    {},
-    token,
-    merchantID,
-  );
+  listAllPages<User>("/users", token, merchantID);
 export const createUser = (
   token: string,
   merchantID: string,
@@ -561,12 +569,7 @@ export const deleteRole = (token: string, merchantID: string, roleID: string) =>
     merchantID,
   );
 export const listShops = (token: string, merchantID: string) =>
-  request<{ data: Shop[]; meta: { total: number } }>(
-    "/shops",
-    {},
-    token,
-    merchantID,
-  );
+  listAllPages<Shop>("/shops", token, merchantID);
 export const createShop = (
   token: string,
   merchantID: string,

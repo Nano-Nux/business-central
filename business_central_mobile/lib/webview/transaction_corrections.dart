@@ -178,6 +178,9 @@ extension TransactionCorrections on NativeDatabaseBridge {
             );
       }
       for (final line in oldLines) {
+        if (payload['local_runtime'] == true) {
+          await _releaseAssetLine(merchant, line.id);
+        }
         final variant =
             await (_db.select(_db.cachedCatalogVariants)..where(
                   (t) =>
@@ -185,7 +188,9 @@ extension TransactionCorrections on NativeDatabaseBridge {
                       t.id.equals(line.variantId),
                 ))
                 .getSingleOrNull();
-        if (variant != null && variant.quantityOnHand != null) {
+        if (variant != null &&
+            variant.isStockTracked &&
+            variant.quantityOnHand != null) {
           await (_db.update(_db.cachedCatalogVariants)..where(
                 (t) => t.merchantId.equals(merchant) & t.id.equals(variant.id),
               ))
@@ -209,6 +214,15 @@ extension TransactionCorrections on NativeDatabaseBridge {
             (t) => t.merchantId.equals(merchant) & t.id.isIn(movementIds),
           ))
           .go();
+      if (payload['local_runtime'] == true) {
+        for (final type in ['MOVEMENT_ASSET', 'MOVEMENT_SERIAL']) {
+          for (final link in await _records(merchant, type)) {
+            if (movementIds.contains(link['movement_id'])) {
+              await _removeRecord(merchant, type, link['id'] as String);
+            }
+          }
+        }
+      }
       await (_db.delete(
             _db.localRefunds,
           )..where((t) => t.merchantId.equals(merchant) & t.orderId.equals(id)))
@@ -225,10 +239,6 @@ extension TransactionCorrections on NativeDatabaseBridge {
             _db.localOrderLines,
           )..where((t) => t.merchantId.equals(merchant) & t.orderId.equals(id)))
           .go();
-      await (_db.delete(_db.localAuditEvents)..where(
-            (t) => t.merchantId.equals(merchant) & t.entityId.equals(id),
-          ))
-          .go();
       await (_db.delete(
         _db.localOrders,
       )..where((t) => t.merchantId.equals(merchant) & t.id.equals(id))).go();
@@ -240,6 +250,7 @@ extension TransactionCorrections on NativeDatabaseBridge {
         double subtotal = 0, discount = 0, tax = 0;
         final prepared = <Map<String, dynamic>>[];
         final requested = <String, int>{};
+        final selectedAssets = <String>{};
         for (final raw in rawLines) {
           final line = Map<String, dynamic>.from(raw as Map);
           final variantId = line['variant_id']?.toString() ?? '';
@@ -284,10 +295,27 @@ extension TransactionCorrections on NativeDatabaseBridge {
           if (product == null || !product.isActive) {
             throw StateError('Item is not active for this merchant.');
           }
+          if (payload['local_runtime'] == true) {
+            final assetId = line['asset_id']?.toString().isNotEmpty == true
+                ? line['asset_id'].toString()
+                : null;
+            if (assetId != null && !selectedAssets.add(assetId)) {
+              throw StateError('A stock asset cannot appear twice in a sale.');
+            }
+            await _validateSaleAsset(
+              merchant,
+              shop,
+              variantId,
+              assetId,
+              qty.toInt(),
+            );
+          }
           requested[variantId] = (requested[variantId] ?? 0) + qty.toInt();
           if (variant.isStockTracked &&
               requested[variantId]! >
-                  double.parse(variant.quantityOnHand ?? '0')) {
+                  (payload['local_runtime'] == true
+                      ? await _shopBalance(merchant, shop, variantId)
+                      : double.parse(variant.quantityOnHand ?? '0'))) {
             throw StateError('Insufficient stock for ${variant.name}.');
           }
           final gross = double.parse((qty * price).toStringAsFixed(2));
@@ -300,6 +328,7 @@ extension TransactionCorrections on NativeDatabaseBridge {
             'quantity': qty.toInt(),
             'name': variant.name,
             'sku': variant.sku,
+            'stock_tracked': variant.isStockTracked,
             'line_total': (gross - d + t).toStringAsFixed(2),
           });
         }
@@ -334,6 +363,52 @@ extension TransactionCorrections on NativeDatabaseBridge {
         await (_db.update(_db.localOrders)
               ..where((t) => t.merchantId.equals(merchant) & t.id.equals(id)))
             .write(LocalOrdersCompanion(createdAt: Value(order.createdAt)));
+        if (payload['local_runtime'] == true) {
+          final newLines = await _sql(
+            'SELECT * FROM local_order_lines WHERE merchant_id=? AND order_id=?',
+            [merchant, id],
+          );
+          for (final line in newLines) {
+            final variant = (await _localVariants(
+              merchant,
+            )).firstWhere((v) => v['id'] == line['variant_id']);
+            if (variant['is_stock_tracked'] != true) continue;
+            final movement =
+                (await _sql(
+                      'SELECT id FROM local_inventory_movements WHERE merchant_id=? AND order_line_id=?',
+                      [merchant, line['id']],
+                    )).single['id']
+                    as String;
+            final assetId = prepared.firstWhere(
+              (p) => p['id'] == line['id'],
+            )['asset_id'];
+            if (assetId != null && assetId.toString().isNotEmpty) {
+              await _recordAssetSale(
+                merchant,
+                shop,
+                id,
+                line['id'] as String,
+                movement,
+                assetId.toString(),
+              );
+            }
+            final cost = await _consumeLocalCost(
+              merchant,
+              shop,
+              line['variant_id'] as String,
+              (line['quantity'] as num).toDouble(),
+              movement,
+            );
+            await (_db.update(_db.localInventoryMovements)..where(
+                  (t) => t.merchantId.equals(merchant) & t.id.equals(movement),
+                ))
+                .write(
+                  LocalInventoryMovementsCompanion(
+                    totalCost: Value(_moneyText(cost)),
+                  ),
+                );
+          }
+        }
         await _saveSetting({
           'key': 'order-version:$merchant:$id',
           'value': DateTime.now().toUtc().toIso8601String(),
@@ -355,6 +430,13 @@ extension TransactionCorrections on NativeDatabaseBridge {
             .go();
       }
       await _saveSetting({'key': marker, 'value': signature});
+      await _auditLocal(
+        {'merchant_id': merchant, 'membership_id': payload['membership_id']},
+        deleting ? 'DELETE' : 'CORRECT',
+        'ORDER',
+        id,
+        shop: shop,
+      );
       return {
         'data': {'id': id, 'deleted': deleting},
         'meta': <String, dynamic>{},

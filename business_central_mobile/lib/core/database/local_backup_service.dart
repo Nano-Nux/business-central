@@ -39,6 +39,9 @@ class LocalBackupService {
               ),
             ))
             .get();
+    final runtimeMetadata = (await database.select(database.appMetadata).get())
+        .where((row) => _isRuntimeKey(row.key, merchantId))
+        .toList();
     final locations = await (database.select(
       database.locations,
     )..where((row) => row.merchantId.equals(merchantId))).get();
@@ -118,6 +121,15 @@ class LocalBackupService {
       database.operationQueue,
     )..where((row) => row.merchantId.equals(merchantId))).get();
     final data = <String, Object?>{
+      'runtime_metadata': [
+        for (final row in runtimeMetadata)
+          {
+            'merchant_id': merchantId,
+            'key': row.key,
+            'value': row.value,
+            'updated_at': row.updatedAt,
+          },
+      ],
       'delivery_payment_preferences': deliveryPreferences
           .map(
             (row) => {
@@ -620,6 +632,24 @@ class LocalBackupService {
     await database.transaction(() async {
       await _restoreShops(data['shops'], merchantId);
       await _restoreMerchantSettings(data['merchant_settings'], merchantId);
+      for (final row in _rows(data['runtime_metadata'])) {
+        final key = _string(row, 'key');
+        if (row['merchant_id'] != merchantId ||
+            !_isRuntimeKey(key, merchantId)) {
+          throw const LocalBackupException(
+            'Invalid local runtime metadata scope.',
+          );
+        }
+        await database
+            .into(database.appMetadata)
+            .insertOnConflictUpdate(
+              AppMetadataCompanion.insert(
+                key: key,
+                value: _string(row, 'value'),
+                updatedAt: _string(row, 'updated_at'),
+              ),
+            );
+      }
       for (final row in _rows(data['delivery_payment_preferences'])) {
         final key = _string(row, 'key');
         final value = _string(row, 'value');
@@ -1379,6 +1409,18 @@ class LocalBackupService {
     for (final row in value is List ? value : const [])
       Map<String, Object?>.from(row as Map),
   ];
+
+  bool _isRuntimeKey(String key, String merchant) => [
+    'local-sale:$merchant:',
+    'local-stock:$merchant:',
+    'local-conversion:$merchant:',
+    'local-command:$merchant:',
+    'deleted-checkout:$merchant:',
+    'order-version:$merchant:',
+    'order-delivery:$merchant:',
+    'transaction-correction:$merchant:',
+    'local-metadata:$merchant:',
+  ].any(key.startsWith);
 
   String _string(Map<String, Object?> row, String key) {
     final value = row[key];

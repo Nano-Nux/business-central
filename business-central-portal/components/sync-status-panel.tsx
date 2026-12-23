@@ -3,6 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useOffline } from "@/lib/offline";
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+import { confirmDialog } from "@/components/app-dialogs";
 
 function operationLabel(entityType: string) {
   if (entityType === "SHOP_SETTINGS") return "Shop settings";
@@ -24,6 +26,8 @@ function operationLabel(entityType: string) {
 export function SyncStatusPanel() {
   const offline = useOffline();
   const [resolving, setResolving] = useState<string | null>(null);
+  if (usingFullyOfflineNativeDatabase())
+    return <span className="sync-status-panel">Saved on this device</span>;
   const visible = offline.operations.filter((operation) => operation.status !== "SYNCED");
   const unsuccessful = visible.filter((operation) =>
     ["FAILED", "REJECTED", "CONFLICT", "BLOCKED"].includes(operation.status),
@@ -111,9 +115,9 @@ export function SyncStatusPanel() {
                   type="button"
                   className="button button-danger"
                   disabled={Boolean(resolving)}
-                  onClick={() => {
+                  onClick={async () => {
                     if (
-                      !window.confirm(
+                      !await confirmDialog(
                         "Remove the failing offline data? This action cannot be undone.",
                       )
                     ) {
@@ -173,9 +177,9 @@ export function SyncStatusPanel() {
               type="button"
               className="button button-danger"
               disabled={Boolean(resolving)}
-              onClick={() => {
+              onClick={async () => {
                 if (
-                  !window.confirm(
+                  !await confirmDialog(
                     `Remove all ${unsuccessful.length} unsuccessful offline records? This action cannot be undone.`,
                   )
                 ) {
@@ -299,9 +303,9 @@ export function SyncStatusPanel() {
                             type="button"
                             className="button button-primary"
                             disabled={Boolean(resolving) || offline.status === "offline"}
-                            onClick={() => {
+                            onClick={async () => {
                               if (
-                                !window.confirm(
+                                !await confirmDialog(
                                   "Apply your saved change over the latest server version?",
                                 )
                               )
@@ -335,9 +339,9 @@ export function SyncStatusPanel() {
                         type="button"
                         className="button button-danger"
                         disabled={Boolean(resolving)}
-                        onClick={() => {
+                        onClick={async () => {
                           if (
-                            !window.confirm(
+                            !await confirmDialog(
                               "Remove this offline data? This action cannot be undone.",
                             )
                           ) {
@@ -370,9 +374,9 @@ export function SyncStatusPanel() {
                       type="button"
                       className="button button-danger"
                       disabled={Boolean(resolving)}
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          !window.confirm("Remove this offline data? This action cannot be undone.")
+                          !await confirmDialog("Remove this offline data? This action cannot be undone.")
                         ) {
                           return;
                         }

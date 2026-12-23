@@ -1,5 +1,7 @@
 "use client";
 
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+
 import { FormEvent, useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "./icons";
@@ -19,7 +21,7 @@ import {
   useListPagination,
 } from "./ui";
 import { useTranslation } from "@/lib/i18n";
-import { patch, post } from "@/lib/api";
+import { api, patch, post } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useShop } from "@/lib/shop";
 import { useOffline } from "@/lib/offline";
@@ -72,7 +74,40 @@ import type {
   RepairPreset,
   PaymentType,
   Variant,
+  StockAsset,
+  Location,
 } from "@/lib/types";
+
+function RepairAssetField({
+  assets,
+  variantId,
+  value,
+  onChange,
+  name,
+}: {
+  assets: StockAsset[];
+  variantId: string;
+  value: string;
+  onChange: (value: string) => void;
+  name?: string;
+}) {
+  const options = assets.filter(
+    (asset) => asset.variant_id === variantId && asset.status === "ACTIVE",
+  );
+  if (!options.length) return null;
+  return (
+    <Field label="Stock unit">
+      <select name={name} required value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Select asset / serial number</option>
+        {options.map((asset) => (
+          <option key={asset.id} value={asset.id}>
+            {asset.asset_tag}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
 
 function RepeatableDeviceValues({
   label,
@@ -375,6 +410,7 @@ function TicketDetails({
   const { merchant } = useAuth();
   const { currentShop } = useShop();
   const offline = useOffline();
+  const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
   const parts = useResource<RepairPart>(
     `/repairs/orders/${repair.id}/parts?page_index=0&page_size=100`,
   );
@@ -483,12 +519,13 @@ function TicketDetails({
     setImageBusy(true);
     setPaymentError("");
     try {
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to save repair images while disconnected.");
       }
       const values = new FormData(event.currentTarget);
       const submissions = await prepareImageSubmissions(values, "repair_image", {
-        deferUploads: offline.status === "offline" || !navigator.onLine,
+        deferUploads:
+          temporarilyOffline || (!navigator.onLine && !usingFullyOfflineNativeDatabase()),
       });
       if (!submissions.length) throw new Error("Choose an image source before adding an image.");
       for (const image of submissions) {
@@ -502,7 +539,7 @@ function TicketDetails({
           filename: image.filename,
           content_type: image.content_type,
         };
-        if (offline.scope && offline.storageAvailable) {
+        if (offline.scope && offline.storageAvailable && !usingFullyOfflineNativeDatabase()) {
           const localImageUrl = image.offline_upload
             ? `data:${image.offline_upload.content_type};base64,${image.offline_upload.data_base64}`
             : image.image_url;
@@ -526,7 +563,7 @@ function TicketDetails({
           await post(`/repairs/orders/${repair.id}/images`, body);
         }
       }
-      if (offline.scope && offline.storageAvailable) {
+      if (offline.scope && offline.storageAvailable && !usingFullyOfflineNativeDatabase()) {
         if (navigator.onLine) await offline.syncNow();
       } else await images.reload();
     } catch (reason) {
@@ -543,7 +580,7 @@ function TicketDetails({
       const paymentTypeId = String(values.get("payment_type_id"));
       const paymentType = usablePaymentTypes.find((item) => item.id === paymentTypeId);
       if (!paymentType) throw new Error("Select an active payment type.");
-      if (offline.status === "offline" && paymentType.category_code !== "CASH") {
+      if (temporarilyOffline && paymentType.category_code !== "CASH") {
         throw new Error("External repair payment authorization requires a connection.");
       }
       const paymentAmount = Number(values.get("amount"));
@@ -573,10 +610,10 @@ function TicketDetails({
         idempotency_key: `repair-${repair.id}-${crypto.randomUUID()}`,
         allocations,
       };
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to save a repair payment while disconnected.");
       }
-      if (offline.scope && offline.storageAvailable) {
+      if (offline.scope && offline.storageAvailable && !usingFullyOfflineNativeDatabase()) {
         await queueRepairPayment(offline.scope, repair, body);
         await addPendingRepairChild(offline.scope, repair, "payments", {
           id: crypto.randomUUID(),
@@ -600,7 +637,7 @@ function TicketDetails({
     setRefundBusy(true);
     setPaymentError("");
     try {
-      if (offline.status === "offline") {
+      if (temporarilyOffline) {
         throw new Error("Refunds require an online connection.");
       }
       await post(`/repairs/orders/${repair.id}/refunds`, {
@@ -631,10 +668,10 @@ function TicketDetails({
         received_at: repair.received_at,
         completed_at: status === "COMPLETED" ? new Date().toISOString() : repair.completed_at,
       };
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to update repair status while disconnected.");
       }
-      if (offline.scope && offline.storageAvailable) {
+      if (offline.scope && offline.storageAvailable && !usingFullyOfflineNativeDatabase()) {
         await queueRepairStatusUpdate(offline.scope, repair, body);
         if (navigator.onLine) await offline.syncNow();
       } else await patch(`/repairs/orders/${repair.id}`, body);
@@ -652,10 +689,7 @@ function TicketDetails({
     setBusy(true);
     setError("");
     try {
-      if (
-        offline.status === "offline" &&
-        (!offline.scope || !offline.storageAvailable || !repair.shop_id)
-      ) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable || !repair.shop_id)) {
         throw new Error(
           "Offline storage and a shop-scoped repair are required to update work item status.",
         );
@@ -686,7 +720,7 @@ function TicketDetails({
     event.preventDefault();
     setError("");
     try {
-      if (offline.status === "offline") throw new Error("Approval changes require a connection.");
+      if (temporarilyOffline) throw new Error("Approval changes require a connection.");
       const version = Math.max(0, ...approvals.data.map((item) => item.approval_version)) + 1;
       await post(`/repairs/orders/${repair.id}/approvals`, {
         work_item_id: activeWorkItemId || undefined,
@@ -705,7 +739,7 @@ function TicketDetails({
     event.preventDefault();
     setError("");
     try {
-      if (offline.status === "offline") throw new Error("Warranty changes require a connection.");
+      if (temporarilyOffline) throw new Error("Warranty changes require a connection.");
       if (!warrantyStartsAt || !warrantyEndsAt)
         throw new Error("Warranty start and end dates are required.");
       await post(`/repairs/orders/${repair.id}/warranties`, {
@@ -808,7 +842,7 @@ function TicketDetails({
               ["CAPTURED", "SUCCEEDED"].includes(item.status) && (
                 <Button
                   variant="secondary"
-                  disabled={offline.status === "offline"}
+                  disabled={temporarilyOffline}
                   onClick={() => {
                     setRefundPayment(item);
                     setRefundAmount(item.amount);
@@ -909,8 +943,7 @@ function TicketDetails({
               <select
                 value={item.status}
                 disabled={
-                  busy ||
-                  (offline.status === "offline" && (!offline.scope || !offline.storageAvailable))
+                  busy || (temporarilyOffline && (!offline.scope || !offline.storageAvailable))
                 }
                 onChange={(event) => void updateWorkItemStatus(item, event.target.value)}
               >
@@ -930,9 +963,9 @@ function TicketDetails({
             name="repair_image"
             label={`Add images to ${workItemLabel(activeWorkItemId)}`}
             multiple
-            disabled={offline.status === "offline" || imageBusy}
+            disabled={temporarilyOffline || imageBusy}
           />
-          <Button type="submit" disabled={offline.status === "offline" || imageBusy}>
+          <Button type="submit" disabled={temporarilyOffline || imageBusy}>
             Add image
           </Button>
         </Form>
@@ -998,12 +1031,12 @@ function TicketDetails({
               disabled={
                 !diagnosis.trim() ||
                 busy ||
-                (offline.status === "offline" && (!offline.scope || !offline.storageAvailable))
+                (temporarilyOffline && (!offline.scope || !offline.storageAvailable))
               }
               onClick={async () => {
                 setBusy(true);
                 try {
-                  if (offline.status === "offline") {
+                  if (temporarilyOffline) {
                     if (!offline.scope || !offline.storageAvailable || !repair.shop_id)
                       throw new Error(
                         "Offline storage and a shop-scoped repair are required to save a diagnostic.",
@@ -1026,7 +1059,7 @@ function TicketDetails({
                     });
                   }
                   setDiagnosis("");
-                  if (offline.status !== "offline") await diagnostics.reload();
+                  if (!temporarilyOffline) await diagnostics.reload();
                 } catch (reason) {
                   setDiagnosticNotice(
                     reason instanceof Error ? reason.message : "Diagnostic could not be saved.",
@@ -1126,7 +1159,7 @@ function TicketDetails({
           </Button>
           <Button
             disabled={
-              (offline.status === "offline" && !offline.storageAvailable) ||
+              (temporarilyOffline && !offline.storageAvailable) ||
               busy ||
               status === repair.status ||
               repair.status === "REFUNDED"
@@ -1200,7 +1233,7 @@ function TicketDetails({
               <select
                 value={approvalStatus}
                 onChange={(event) => setApprovalStatus(event.target.value)}
-                disabled={offline.status === "offline"}
+                disabled={temporarilyOffline}
               >
                 <option value="PENDING">Pending</option>
                 <option value="APPROVED">Approved</option>
@@ -1215,12 +1248,12 @@ function TicketDetails({
                 placeholder="Optional"
                 value={approvedAmount}
                 onChange={(event) => setApprovedAmount(event.target.value)}
-                disabled={offline.status === "offline"}
+                disabled={temporarilyOffline}
               />
             </Field>
           </div>
           <div className="repair-subform-actions">
-            <Button type="submit" disabled={offline.status === "offline"}>
+            <Button type="submit" disabled={temporarilyOffline}>
               Add approval
             </Button>
           </div>
@@ -1248,7 +1281,7 @@ function TicketDetails({
                 type="date"
                 value={warrantyStartsAt}
                 onChange={(event) => setWarrantyStartsAt(event.target.value)}
-                disabled={offline.status === "offline"}
+                disabled={temporarilyOffline}
                 required
               />
             </Field>
@@ -1257,7 +1290,7 @@ function TicketDetails({
                 type="date"
                 value={warrantyEndsAt}
                 onChange={(event) => setWarrantyEndsAt(event.target.value)}
-                disabled={offline.status === "offline"}
+                disabled={temporarilyOffline}
                 required
               />
             </Field>
@@ -1266,14 +1299,14 @@ function TicketDetails({
                 <input
                   value={warrantyTerms}
                   onChange={(event) => setWarrantyTerms(event.target.value)}
-                  disabled={offline.status === "offline"}
+                  disabled={temporarilyOffline}
                   placeholder="Optional coverage details"
                 />
               </Field>
             </div>
           </div>
           <div className="repair-subform-actions">
-            <Button type="submit" disabled={offline.status === "offline"}>
+            <Button type="submit" disabled={temporarilyOffline}>
               Add warranty
             </Button>
           </div>
@@ -1350,7 +1383,7 @@ function TicketDetails({
             <Button type="button" variant="secondary" onClick={() => setRefundPayment(null)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={refundBusy || offline.status === "offline"}>
+            <Button type="submit" disabled={refundBusy || temporarilyOffline}>
               {refundBusy ? "Saving refund…" : "Save refund"}
             </Button>
           </div>
@@ -1386,6 +1419,7 @@ function TicketDetails({
 export function RepairsPage() {
   const { t } = useTranslation();
   const offline = useOffline();
+  const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
   const { currentShop } = useShop();
   const { merchant, isMerchant } = useAuth();
   const repairs = useResource<RepairOrder>(
@@ -1433,8 +1467,35 @@ export function RepairsPage() {
       ? `/repairs/presets?shop_id=${encodeURIComponent(currentShop.id)}&preset_type=CONDITION&page_index=0&page_size=200`
       : "",
   );
-  const variants = useResource<Variant>(
+  const catalogVariants = useResource<
+    Variant & { stock_asset_id?: string; variant_name?: string; quantity_on_hand?: string }
+  >(
     `/pos/catalog?page_index=0&page_size=200${currentShop ? `&shop_id=${encodeURIComponent(currentShop.id)}` : ""}`,
+  );
+  const variants = {
+    ...catalogVariants,
+    data: useMemo(() => {
+      const grouped = new Map<string, Variant & { quantity_on_hand?: string }>();
+      for (const item of catalogVariants.data) {
+        const current = grouped.get(item.id);
+        grouped.set(item.id, {
+          ...item,
+          name: item.variant_name ?? item.name,
+          quantity_on_hand:
+            item.stock_asset_id && current
+              ? String(Number(current.quantity_on_hand ?? 0) + Number(item.quantity_on_hand ?? 0))
+              : item.quantity_on_hand,
+        });
+      }
+      return [...grouped.values()];
+    }, [catalogVariants.data]),
+  };
+  const stockAssets = useResource<StockAsset>("/inventory/assets?page_index=0&page_size=500");
+  const stockLocations = useResource<Location>("/inventory/locations?page_index=0&page_size=100");
+  const availableStockAssets = stockAssets.data.filter((asset) =>
+    stockLocations.data.some(
+      (location) => location.id === asset.location_id && location.shop_id === currentShop?.id,
+    ),
   );
   const brands = useResource<Brand>("/catalog/brands?page_index=0&page_size=200");
   const promotions = useResource<Promotion>(
@@ -1491,6 +1552,9 @@ export function RepairsPage() {
   const [details, setDetails] = useState<RepairOrder | null>(null);
   const [selected, setSelected] = useState<RepairOrder | null>(null);
   const [partWorkItemId, setPartWorkItemId] = useState("");
+  const [partVariantId, setPartVariantId] = useState("");
+  const [partCommandKey, setPartCommandKey] = useState("");
+  const [partAssetIds, setPartAssetIds] = useState<Record<string, string>>({});
   const [partOpen, setPartOpen] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState("UNPAID");
   const [depositAmount, setDepositAmount] = useState("0");
@@ -1546,6 +1610,7 @@ export function RepairsPage() {
   function resetCreateForm() {
     setAdditionalWorkItems([]);
     setPartIds([]);
+    setPartAssetIds({});
     setPartQuantities({});
     setPartWorkItemIndexes({});
     setPartSource("NONE");
@@ -1598,7 +1663,8 @@ export function RepairsPage() {
       const imageGroups = await Promise.all(
         imageNames.map((name) =>
           prepareImageSubmissions(form, name, {
-            deferUploads: offline.status === "offline" || !navigator.onLine,
+            deferUploads:
+              temporarilyOffline || (!navigator.onLine && !usingFullyOfflineNativeDatabase()),
           }),
         ),
       );
@@ -1707,12 +1773,19 @@ export function RepairsPage() {
               ? undefined
               : (workItemIds[partWorkItemIndexes[variantId] ?? 0] ?? workItemIds[0]),
           variant_id: variantId,
+          asset_id: partAssetIds[variantId] || undefined,
           quantity: partQuantities[variantId] ?? "1",
         })),
         images,
       };
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to save a repair ticket while disconnected.");
+      }
+      const hasSerializedParts = body.parts.some((part) => part.asset_id);
+      if (temporarilyOffline && hasSerializedParts) {
+        throw new Error(
+          "Serialized parts require a connection or the fully offline mobile installation.",
+        );
       }
       if (requestedPaymentStatus !== "UNPAID" && !requestedPaymentType) {
         throw new Error("Select an active payment type.");
@@ -1720,11 +1793,16 @@ export function RepairsPage() {
       if (
         requestedPaymentStatus !== "UNPAID" &&
         requestedPaymentType?.category_code !== "CASH" &&
-        offline.status === "offline"
+        temporarilyOffline
       ) {
         throw new Error("External repair payment authorization requires a connection.");
       }
-      if (offline.scope && offline.storageAvailable) {
+      if (
+        offline.scope &&
+        offline.storageAvailable &&
+        !usingFullyOfflineNativeDatabase() &&
+        !hasSerializedParts
+      ) {
         const repairID = crypto.randomUUID();
         const receivedAt = new Date().toISOString();
         const service = services.data.find(
@@ -1778,7 +1856,8 @@ export function RepairsPage() {
       setOpen(false);
       resetCreateForm();
       if (syncQueuedRepair) void offline.syncNow();
-      else if (!offline.scope || !offline.storageAvailable) await repairs.reload();
+      else await repairs.reload();
+      if (!temporarilyOffline) await Promise.all([stockAssets.reload(), variants.reload()]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to create repair ticket.");
     }
@@ -1791,16 +1870,28 @@ export function RepairsPage() {
     try {
       const body = {
         repair_order_id: selected.id,
+        ...(usingFullyOfflineNativeDatabase() ? { idempotency_key: partCommandKey } : {}),
         work_item_id: String(form.get("work_item_id") || "") || undefined,
         variant_id: String(form.get("variant_id")),
+        asset_id: String(form.get("asset_id") || "") || undefined,
         quantity: String(form.get("quantity")),
         status: "USED",
         promotion_id: String(form.get("promotion_id") || "") || undefined,
       };
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to use a repair part while disconnected.");
       }
-      if (offline.scope && offline.storageAvailable) {
+      if (temporarilyOffline && body.asset_id) {
+        throw new Error(
+          "Serialized parts require a connection or the fully offline mobile installation.",
+        );
+      }
+      if (
+        offline.scope &&
+        offline.storageAvailable &&
+        !usingFullyOfflineNativeDatabase() &&
+        !body.asset_id
+      ) {
         await queueRepairPart(offline.scope, selected, body);
         const unitPrice = Number(
           variants.data.find((item) => item.id === body.variant_id)?.price ?? 0,
@@ -1818,9 +1909,14 @@ export function RepairsPage() {
         setSelected(projected);
         setDetails(projected);
         await variants.reload();
-      } else await post(`/repairs/orders/${selected.id}/parts`, body);
+      } else {
+        await post(`/repairs/orders/${selected.id}/parts`, body);
+        const updated = await api<RepairOrder>(`/repairs/orders/${selected.id}`);
+        setSelected(updated);
+        setDetails(updated);
+        await Promise.all([stockAssets.reload(), variants.reload(), repairs.reload()]);
+      }
       setPartOpen(false);
-      setDetails(selected);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to use this stock item.");
     }
@@ -2123,13 +2219,11 @@ export function RepairsPage() {
       <PageHeader
         eyebrow={t("repairs.eyebrow")}
         title={t("repairs.repair_desk_title")}
-        description={
-          offline.status === "offline" ? t("repairs.repair_desk_desc") : t("repairs.description")
-        }
+        description={temporarilyOffline ? t("repairs.repair_desk_desc") : t("repairs.description")}
         action={
           <div className="repair-desk-actions">
             <Button icon="repair" onClick={() => setOpen(true)} aria-label="Create repair ticket">
-              {offline.status === "offline" ? t("repairs.save_ticket") : t("repairs.new_ticket")}
+              {temporarilyOffline ? t("repairs.save_ticket") : t("repairs.new_ticket")}
             </Button>
             <Link className="button button-secondary" href="/repairs/catalog">
               {t("nav.repair_catalog", "Repair catalog")}
@@ -2210,7 +2304,7 @@ export function RepairsPage() {
             message={t("repairs.description")}
             action={
               <Button icon="repair" onClick={() => setOpen(true)} aria-label="Create repair ticket">
-                {offline.status === "offline" ? t("repairs.save_ticket") : t("repairs.new_ticket")}
+                {temporarilyOffline ? t("repairs.save_ticket") : t("repairs.new_ticket")}
               </Button>
             }
           />
@@ -2270,21 +2364,23 @@ export function RepairsPage() {
                           Edit
                         </Link>
                       )}
-                      <button
+                      <button type="button"
                         title="Use stock part"
                         disabled={
-                          (offline.status === "offline" && !offline.storageAvailable) ||
+                          (temporarilyOffline && !offline.storageAvailable) ||
                           ["COMPLETED", "REFUNDED"].includes(item.status)
                         }
                         onClick={() => {
                           setSelected(item);
                           setPartWorkItemId(item.work_items?.[0]?.id ?? "");
+                          setPartVariantId("");
+                          setPartCommandKey(crypto.randomUUID());
                           setPartOpen(true);
                         }}
                       >
                         <Icon name="package" size={15} />
                       </button>
-                      <button title="Open ticket" onClick={() => setDetails(item)}>
+                      <button type="button" title="Open ticket" onClick={() => setDetails(item)}>
                         <Icon name="arrow" size={15} />
                       </button>
                     </div>
@@ -2839,13 +2935,13 @@ export function RepairsPage() {
                         name="images-0"
                         label="Device photos"
                         multiple
-                        disabled={offline.status === "offline"}
+                        disabled={temporarilyOffline}
                       />
                       <ImageSourceField
                         name="images-ticket"
                         label="Ticket-level photos"
                         multiple
-                        disabled={offline.status === "offline"}
+                        disabled={temporarilyOffline}
                       />
                     </div>
                   </section>
@@ -3096,7 +3192,7 @@ export function RepairsPage() {
                     name="images-0"
                     label="Device photos"
                     multiple
-                    disabled={offline.status === "offline"}
+                    disabled={temporarilyOffline}
                   />
                 </div>
 
@@ -3491,6 +3587,16 @@ export function RepairsPage() {
                                 <span>
                                   {[item?.product_name, item?.name].filter(Boolean).join(" · ")}
                                 </span>
+                                <RepairAssetField
+                                  assets={availableStockAssets}
+                                  variantId={id}
+                                  value={partAssetIds[id] ?? ""}
+                                  onChange={(value) => {
+                                    setPartAssetIds((current) => ({ ...current, [id]: value }));
+                                    if (value)
+                                      setPartQuantities((current) => ({ ...current, [id]: "1" }));
+                                  }}
+                                />
                                 <span className="repair-quantity-control">
                                   <small>Qty</small>
                                   <input
@@ -3735,7 +3841,7 @@ export function RepairsPage() {
                     name="images-ticket"
                     label="Ticket-level photos"
                     multiple
-                    disabled={offline.status === "offline"}
+                    disabled={temporarilyOffline}
                   />
                 </div>
                 {ticketDefinitions.length > 0 && (
@@ -3880,7 +3986,7 @@ export function RepairsPage() {
                         name="images-0"
                         label="Device photos"
                         multiple
-                        disabled={offline.status === "offline"}
+                        disabled={temporarilyOffline}
                       />
                     </div>
                     {workItemDefinitions.length > 0 && (
@@ -4072,7 +4178,7 @@ export function RepairsPage() {
                           name={`images-${index + 1}`}
                           label="Device photos"
                           multiple
-                          disabled={offline.status === "offline"}
+                          disabled={temporarilyOffline}
                         />
                       </div>
                       {workItemDefinitions.length > 0 && (
@@ -4402,6 +4508,16 @@ export function RepairsPage() {
                                   </option>
                                 ))}
                               </select>
+                              <RepairAssetField
+                                assets={availableStockAssets}
+                                variantId={id}
+                                value={partAssetIds[id] ?? ""}
+                                onChange={(value) => {
+                                  setPartAssetIds((current) => ({ ...current, [id]: value }));
+                                  if (value)
+                                    setPartQuantities((current) => ({ ...current, [id]: "1" }));
+                                }}
+                              />
                               <span className="repair-quantity-control">
                                 <small>Qty</small>
                                 <input
@@ -4599,7 +4715,7 @@ export function RepairsPage() {
               {t("common.cancel")}
             </Button>
             <Button type="submit" aria-label="Create ticket">
-              {offline.status === "offline" ? t("repairs.save_ticket") : "Create ticket"}
+              {temporarilyOffline ? t("repairs.save_ticket") : "Create ticket"}
             </Button>
           </div>
         </Form>
@@ -4650,7 +4766,12 @@ export function RepairsPage() {
             </select>
           </Field>
           <Field label="Product / part">
-            <select name="variant_id" required>
+            <select
+              name="variant_id"
+              required
+              value={partVariantId}
+              onChange={(event) => setPartVariantId(event.target.value)}
+            >
               <option value="">Select part</option>
               {variants.data
                 .filter(
@@ -4671,6 +4792,15 @@ export function RepairsPage() {
                 ))}
             </select>
           </Field>
+          <RepairAssetField
+            assets={availableStockAssets}
+            variantId={partVariantId}
+            value={partAssetIds[partVariantId] ?? ""}
+            name="asset_id"
+            onChange={(value) =>
+              setPartAssetIds((current) => ({ ...current, [partVariantId]: value }))
+            }
+          />
           <div className="form-grid">
             <Field label="Quantity">
               <input
@@ -4705,7 +4835,7 @@ export function RepairsPage() {
             <Button
               type="submit"
               icon="package"
-              disabled={offline.status === "offline" && !offline.storageAvailable}
+              disabled={temporarilyOffline && !offline.storageAvailable}
             >
               Use stock item
             </Button>

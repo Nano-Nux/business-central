@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CalendarDays, MessageCircle, Send, X } from "lucide-react";
 import {
+  Booking,
   BookingRequest,
   ChatSession,
   Conversation,
@@ -354,16 +355,25 @@ export default function ReceptionistWidget({
     setBusy(true);
     setError("");
     try {
-      await receptionistRequest(
+      const booking = await receptionistRequest<Booking>(
         `/conversations/${session.id}/bookings`,
         session,
         request,
+      );
+      setConversation((current) =>
+        current && {
+          ...current,
+          bookings: [
+            ...(current.bookings || []).filter((item) => item.id !== booking.id),
+            booking,
+          ],
+        },
       );
       setPending(null);
       sessionStorage.removeItem(pendingKey(session.id));
       setChosen(null);
       setConfirmed(false);
-      await refresh();
+      await refresh().catch(() => {});
     } catch (e) {
       if (
         e instanceof ReceptionistError &&

@@ -6,6 +6,7 @@ import { AdminLoading, AdminSignInRequired } from "../../components/admin-auth-s
 import { AdminShell } from "../../components/admin-shell";
 import { listMerchants, Merchant, updateMerchant } from "../../lib/api";
 import { useAdminSession } from "../../lib/use-admin-session";
+import { confirmDialog } from "@/components/app-dialogs";
 
 export default function MerchantsPage() {
   const { session, ready, withAuth } = useAdminSession();
@@ -31,7 +32,7 @@ export default function MerchantsPage() {
     const nextActive = !merchant.is_active;
     const action = nextActive ? "activate" : "suspend";
     if (
-      !window.confirm(
+      !await confirmDialog(
         `Are you sure you want to ${action} merchant "${merchant.name}"? ${
           nextActive
             ? "They will regain access to backend APIs."
@@ -212,7 +213,7 @@ export default function MerchantsPage() {
                 AI Usage: {merchant.ai_usage_count ?? 0}/{merchant.ai_usage_limit ?? 50}
               </span>
 
-              <button
+              <button type="button"
                 className="row-action"
                 disabled={busyId === merchant.id}
                 onClick={() => openEditAiLimit(merchant)}
@@ -221,7 +222,7 @@ export default function MerchantsPage() {
                 Edit Limit
               </button>
 
-              <button
+              <button type="button"
                 className="row-action"
                 disabled={busyId === merchant.id}
                 onClick={() => void toggleAiAssistant(merchant)}
@@ -234,7 +235,7 @@ export default function MerchantsPage() {
                   : "Enable AI"}
               </button>
 
-              <button
+              <button type="button"
                 className={`row-action ${merchant.is_active ? "danger-text" : ""}`}
                 disabled={busyId === merchant.id}
                 onClick={() => void toggleStatus(merchant)}

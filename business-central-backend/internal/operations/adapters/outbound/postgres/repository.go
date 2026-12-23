@@ -652,6 +652,16 @@ const transactionHistoryBase = `WITH ctx AS(
     )`
 
 func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]TransactionHistoryEntry, int, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback(ctx)
+	// Establish RLS context before scanning tenant tables. A CTE in the same
+	// statement does not guarantee evaluation before PostgreSQL's RLS predicates.
+	if err = set(ctx, tx, c); err != nil {
+		return nil, 0, err
+	}
 	where := []string{`($4='' OR concat_ws(' ',event_type,reference,status,channel,payment_method,product_name,variant_name,sku,details,customer_name,customer_phone) ILIKE '%'||$4||'%')`}
 	args := []any{c.MerchantID, c.IdentityID, c.MembershipID, q.Search}
 	add := func(expression string, value any) {
@@ -684,7 +694,7 @@ func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims,
 	filter := strings.Join(where, " AND ")
 	countArgs := append([]any(nil), args...)
 	var total int
-	if err := s.pool.QueryRow(ctx, transactionHistoryBase+" SELECT COUNT(*) FROM history WHERE "+filter, countArgs...).Scan(&total); err != nil {
+	if err := tx.QueryRow(ctx, transactionHistoryBase+" SELECT COUNT(*) FROM history WHERE "+filter, countArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	limitPosition := len(args) + 1
@@ -706,7 +716,7 @@ func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims,
          WHERE %s
          ORDER BY occurred_at DESC,id DESC
          LIMIT $%d OFFSET $%d`, filter, limitPosition, offsetPosition)
-	rows, err := s.pool.Query(ctx, statement, args...)
+	rows, err := tx.Query(ctx, statement, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -720,6 +730,10 @@ func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims,
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close()
+	if err = tx.Commit(ctx); err != nil {
 		return nil, 0, err
 	}
 	return items, total, nil

@@ -267,4 +267,38 @@ void main() {
       throwsA(isA<LocalBackupException>()),
     );
   });
+
+  test(
+    'runtime replay markers survive backup while sessions and foreign markers stay excluded',
+    () async {
+      final keys = [
+        'local-sale:$merchantId:$shopId:one',
+        'deleted-checkout:$merchantId:one',
+        'local-session:secret',
+        'local-sale:foreign:shop:one',
+      ];
+      for (final key in keys) {
+        await database
+            .into(database.appMetadata)
+            .insert(
+              AppMetadataCompanion.insert(
+                key: key,
+                value: 'saved',
+                updatedAt: '2026-10-22',
+              ),
+            );
+      }
+      final backup = LocalBackupService(database);
+      final payload = await backup.exportMerchant(merchantId: merchantId);
+      expect(payload, isNot(contains('local-session:secret')));
+      expect(payload, isNot(contains('local-sale:foreign:')));
+      await database.delete(database.appMetadata).go();
+      await backup.restoreMerchant(merchantId: merchantId, payload: payload);
+      final restored = (await database.select(database.appMetadata).get())
+          .map((row) => row.key)
+          .toList();
+      expect(restored, containsAll(keys.take(2)));
+      expect(restored, isNot(contains(keys[2])));
+    },
+  );
 }

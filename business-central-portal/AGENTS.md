@@ -4,7 +4,7 @@
 - Build dashboard and POS workflows against `business-central-backend` APIs.
 - The backend is authoritative for permissions, modules, validation, and state transitions.
 - Keep workflows, terminology, permissions, and visual design aligned with `business_central_mobile`.
-- Before implementing an operational feature, add or update its row in the root `PORTAL_MOBILE_PARITY.md`.
+- Before implementing an operational feature, add or update its row in the root `docs/PORTAL_MOBILE_PARITY.md`.
 - Do not mark a feature complete until the matching mobile workflow, design reference, and shared acceptance tests are recorded.
 - Do not duplicate domain rules in the frontend.
 - Inspect the installed Next.js documentation under `node_modules/next/dist/docs/` when framework behavior is relevant.

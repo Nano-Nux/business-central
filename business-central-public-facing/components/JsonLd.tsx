@@ -31,15 +31,15 @@ export default function JsonLd({ siteUrl }: JsonLdProps) {
     browserRequirements: "Requires modern JavaScript-enabled browser (Chrome, Safari, Edge, Firefox)",
     url: siteUrl,
     description:
-      "Unified commerce platform combining high-speed touch POS, multi-device repair diagnostics, real-time FIFO inventory tracking, and air-gapped offline synchronization.",
+      "Unified commerce platform combining high-speed touch POS, multi-device repair diagnostics, real-time FIFO inventory tracking, and standalone offline operation.",
     provider: {
       "@id": `${siteUrl}/#organization`,
     },
     featureList: [
-      "Sub-second touch point of sale cashiering and barcode scanning",
+      "Touch point of sale and barcode scanning",
       "Multi-device intake tickets with 20-point diagnostic workbench",
       "Real-time FIFO inventory valuation across multiple stores",
-      "Zero-downtime offline edge engine with automatic cloud synchronization",
+      "Queued online-mode changes and standalone mobile operation",
       "Split-tender payments, thermal printing, and digital audit receipts",
       "Strict enterprise tenant isolation and role-based access control",
       "Built-in AI-assisted business intelligence and inventory reorder queries",
@@ -104,7 +104,7 @@ export default function JsonLd({ siteUrl }: JsonLdProps) {
         name: "How does offline protection work if our store internet cuts out?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Your registers never freeze. When your Wi-Fi or broadband drops, the register keeps scanning barcodes, ringing up customers, and printing receipts without delay. All transactions are securely stored locally on your device. The instant connectivity returns, everything syncs automatically to your central cloud dashboard with zero duplicate charges and zero lost inventory records.",
+          text: "Online mode saves eligible cash sales and other supported changes locally during an outage. The portal retries them when the backend becomes reachable. You can review pending, rejected, and conflicting operations. Standalone mobile mode keeps its transactions on the device.",
         },
       },
       {
@@ -128,7 +128,7 @@ export default function JsonLd({ siteUrl }: JsonLdProps) {
         name: "How is Business Central hosted, backed up, and secured?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Business Central is delivered as a secure cloud platform with 99.99% uptime, automated continuous cloud backups, and end-to-end encryption. Your store data is protected by enterprise-grade tenant isolation, ensuring only authorized members of your team can access your financials and customer records. Dedicated private cloud hosting is also available for enterprise chains.",
+          text: "The hosted app scopes merchant data by tenant and user permissions. Standalone mobile supports an encrypted backup export. For hosting, backup retention, or device recovery requirements, confirm the available options with the team.",
         },
       },
       {
@@ -136,7 +136,7 @@ export default function JsonLd({ siteUrl }: JsonLdProps) {
         name: "Can we use Business Central in remote locations with zero internet?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Yes. Business Central offers a dedicated standalone offline mode designed for pop-up kiosks, remote field locations, and trade shows. You can ring up sales, manage stock, and print receipts indefinitely without any internet connection.",
+          text: "Yes. The standalone mobile build supports local checkout and inventory without an internet connection. Check supported printer and scanner combinations before using a device in the field.",
         },
       },
       {
@@ -144,7 +144,7 @@ export default function JsonLd({ siteUrl }: JsonLdProps) {
         name: "How easily can we migrate our data from our existing POS or repair software?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "We provide simple, guided import tools and dedicated onboarding assistance. You can bring over all your existing customer lists, product catalogs with variants, supplier records, and opening stock levels from systems like Lightspeed, Square, Shopify, or RepairQ with zero downtime.",
+          text: "Ask the team which catalog, customer, and opening-stock records can be imported from your current system. The available import options depend on the source data and the runtime mode you choose.",
         },
       },
       {

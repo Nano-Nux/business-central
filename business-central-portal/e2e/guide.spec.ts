@@ -179,10 +179,10 @@ test.describe("Dedicated Quick Guide Page (/guide)", () => {
     await page.goto("/guide");
 
     // Wait for the guide cards to render
-    await expect(page.locator("#dashboard")).toBeVisible();
+    await expect(page.locator("#pos-complex")).toBeVisible();
 
-    // In COMPLEX mode, 36 sections are visible (all 38 minus pos-mini and pos-simple)
-    await expect(page.locator(".guide-card")).toHaveCount(36);
+    // In COMPLEX mode, 35 sections are visible (all 37 minus pos-mini and pos-simple)
+    await expect(page.locator(".guide-card")).toHaveCount(35);
 
     // Verify key CRUD modal sections exist
     await expect(page.locator("#product-create")).toBeVisible();
@@ -203,7 +203,7 @@ test.describe("Dedicated Quick Guide Page (/guide)", () => {
     await page.goto("/guide");
 
     // Wait for guide cards to load
-    await expect(page.locator("#dashboard")).toBeVisible();
+    await expect(page.locator("#pos-complex")).toBeVisible();
 
     // Click Repairs category pill
     await page.click(".guide-cat-pill:has-text('Device Repairs')");
@@ -222,7 +222,7 @@ test.describe("Dedicated Quick Guide Page (/guide)", () => {
     await searchInput.fill("FIFO");
     await expect(page.locator("#stock-movements")).toBeVisible();
     await expect(page.locator("#stock-movement-detail")).toBeVisible();
-    await expect(page.locator("#dashboard")).toHaveCount(0);
+    await expect(page.locator("#pos-complex")).toHaveCount(0);
   });
 });
 

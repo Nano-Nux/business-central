@@ -177,7 +177,8 @@ for (const mode of ["NANO", "MINI", "SIMPLE", "COMPLEX"]) {
     await page.goto("/transaction-history");
     await expect(page.getByRole("columnheader", { name: "Delivery fee / payment" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Complete delivery/ })).toHaveCount(0);
-    await page.getByRole("link", { name: "View detail for POS-TEST" }).click();
+    await page.getByRole("button", { name: "Actions for POS-TEST", exact: true }).click();
+    await page.getByRole("menuitem", { name: "View detail", exact: true }).click();
     await page.getByRole("button", { name: /Complete delivery payment/ }).click();
     await expect(page.getByRole("button", { name: /Mark un-paid/ })).toBeVisible();
     expect(requests.at(-1)).toMatchObject({

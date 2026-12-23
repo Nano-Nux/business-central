@@ -152,7 +152,7 @@ Verified: gofmt, `go test ./...`, `go vet ./...`, the configured HTTP merchant p
 
 Implemented for all four POS modes with scoped defaults, separate receipts,
 transaction detail edits, migration and offline/mobile parity. See
-[workflow and acceptance evidence](../DELIVERY_PAYMENT.md).
+[workflow and acceptance evidence](../docs/DELIVERY_PAYMENT.md).
 
 POS/Telegram transaction corrections now have owner-only PATCH/DELETE routes,
 atomic stock/FIFO restoration and owned-history cleanup, optimistic versions and
@@ -166,7 +166,7 @@ Linked services and stock-return dependencies remain protected.
 
 AI chat supports up to five sequential read-only planning steps with dependent queries and safe compiler-error correction. Current-turn query/result observations are explicitly untrusted; stored answers/results are excluded. Limits cover steps, rows, observation bytes and elapsed time, access/roles are rechecked throughout, and the tool-free formatter retains sanitized HTML plus server-enforced partial-result notices. API DTOs, schema, online/offline behavior and one-unit quota accounting are unchanged.
 
-AI chat now uses structured read proposals and enforced shop relationships instead of model-generated SQL and regex checks. Customer/delivery fields are available; user and credential data are excluded. Legacy unscoped conversations are inaccessible. See [security limits and rollout](../AI_CHAT_SECURITY.md).
+AI chat now uses structured read proposals and enforced shop relationships instead of model-generated SQL and regex checks. Customer/delivery fields are available; user and credential data are excluded. Legacy unscoped conversations are inaccessible. See [security limits and rollout](../docs/AI_CHAT_SECURITY.md).
 
 ## Public receptionist increment
 

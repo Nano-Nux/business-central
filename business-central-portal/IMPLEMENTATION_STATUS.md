@@ -1,5 +1,17 @@
 # Portal Implementation Status
 
+## 2026-10-23 embedded module integration
+
+The embedded build reuses portal pages/CSS and authenticates requests against
+native SQLite. Retail, serialized receiving/sales/repair parts, service catalog,
+repair intake/work items/custom fields/billing/payments/refunds, customers,
+staff/settings and fresh invoices/history/reports are connected locally.
+FULLY_OFFLINE has no backend replay queue. Tests cover atomic rollback,
+idempotency, authorization, FIFO and identity preservation. See
+`business_central_mobile/docs/FULLY_OFFLINE.md` (from repository root) for the
+build workflow and remaining device/import/recovery limitations. The historical
+standalone implementation notes below are not the embedded acceptance record.
+
 Last reviewed: 2026-08-27
 
 The portal is a responsive Next.js 16.3 PWA connected only to `business-central-backend`. It contains no embedded business records or client-side invoice store. Prices, promotions, permissions, stock, reports, repair consumption, orders, and invoices are backend-authoritative and tenant-scoped.
@@ -228,7 +240,7 @@ Verified: 180 unit tests, TypeScript checking, production build, five Storage br
 
 Implemented for all four POS modes with scoped defaults, separate receipts,
 transaction detail edits, migration and offline/mobile parity. See
-[workflow and acceptance evidence](../DELIVERY_PAYMENT.md).
+[workflow and acceptance evidence](../docs/DELIVERY_PAYMENT.md).
 
 ## Stock conversion UI
 

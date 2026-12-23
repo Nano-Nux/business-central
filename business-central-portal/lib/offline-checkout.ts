@@ -1,3 +1,4 @@
+import { nativeLocalApi } from "./native-local-api";
 import {
   getCachedEntities,
   listOperations,
@@ -21,7 +22,12 @@ import {
 export const OFFLINE_CHECKOUT_ENTITY = "POS_CHECKOUT";
 
 type CheckoutLineInput = {
-  item: Variant & { price?: string; product_name?: string; quantity_on_hand?: string };
+  item: Variant & {
+    price?: string;
+    product_name?: string;
+    quantity_on_hand?: string;
+    stock_asset_id?: string;
+  };
   quantity: number;
 };
 
@@ -54,6 +60,7 @@ export type OfflineCheckoutProjection = {
   snapshot: CheckoutSnapshot;
   line_snapshots: Array<{
     variant_id: string;
+    asset_id?: string;
     product_id: string;
     product_name: string;
     variant_name: string;
@@ -189,11 +196,14 @@ function projectionDeliveryStatus(input: QueueOfflineCheckoutInput): DeliveryPay
 
 export async function queueOfflineCheckout(input: QueueOfflineCheckoutInput) {
   if (!input.lines.length) throw new Error("The cart is empty.");
+  if (!usingFullyOfflineNativeDatabase() && input.lines.some((line) => line.item.stock_asset_id)) {
+    throw new Error("Serialized stock requires a connection for temporary-offline checkout.");
+  }
   const reserved = usingFullyOfflineNativeDatabase()
     ? new Map<string, number>()
     : await pendingCheckoutQuantities(input.scope, input.shop.id);
   for (const line of input.lines) {
-    if (!line.item.is_stock_tracked) continue;
+    if (!line.item.is_stock_tracked || usingFullyOfflineNativeDatabase()) continue;
     const remaining = Number(line.item.quantity_on_hand ?? 0) - (reserved.get(line.item.id) ?? 0);
     if (line.quantity > remaining) {
       throw new Error(
@@ -203,12 +213,31 @@ export async function queueOfflineCheckout(input: QueueOfflineCheckoutInput) {
   }
   const provisionalId = input.provisionalId ?? randomUuid();
   const savedAt = new Date().toISOString();
-  const snapshot = calculateOfflineCheckoutSnapshot(input);
+  const snapshot = usingFullyOfflineNativeDatabase()
+    ? (
+        await nativeLocalApi<CheckoutSnapshot>("/pos/quote", {
+          method: "POST",
+          body: JSON.stringify({
+            shop_id: input.shop.id,
+            lines: input.lines.map((line) => ({
+              variant_id: line.item.id,
+              asset_id: line.item.stock_asset_id,
+              quantity: String(line.quantity),
+            })),
+            promotion_id: input.promotion?.id,
+            manual_promotion: input.manualPromotion,
+            delivery_fee: input.deliveryFee,
+            delivery_payment_status: input.deliveryPaymentStatus,
+          }),
+        })
+      ).data
+    : calculateOfflineCheckoutSnapshot(input);
   const method = input.paymentMethod;
   const category = input.paymentCategory ?? (method.toUpperCase() === "CASH" ? "CASH" : "ONLINE");
   const lineSnapshots: OfflineCheckoutProjection["line_snapshots"] = input.lines.map(
     ({ item, quantity }) => ({
       variant_id: item.id,
+      ...(item.stock_asset_id ? { asset_id: item.stock_asset_id } : {}),
       product_id: item.product_id,
       product_name: item.product_name ?? "Product",
       variant_name: item.name,
@@ -268,6 +297,7 @@ export async function queueOfflineCheckout(input: QueueOfflineCheckoutInput) {
       shop_id: input.shop.id,
       lines: lineSnapshots.map((line) => ({
         variant_id: line.variant_id,
+        ...(line.asset_id ? { asset_id: line.asset_id } : {}),
         quantity: line.quantity,
       })),
       ...(input.promotion ? { promotion_id: input.promotion.id } : {}),
@@ -293,13 +323,43 @@ export async function queueOfflineCheckout(input: QueueOfflineCheckoutInput) {
       })),
   };
   if (usingFullyOfflineNativeDatabase()) {
-    const nativeOrder = await callNativeDatabase<{ order_number?: string }>("checkout", {
-      projection: { ...projection, merchant_id: input.scope.merchantId },
-      payload,
+    const { data: nativeOrder } = await nativeLocalApi<{
+      order_number: string;
+      subtotal: string;
+      discount_total: string;
+      tax_total: string;
+      grand_total: string;
+      currency_code: string;
+      delivery_payment_status?: DeliveryPaymentStatus;
+      lines?: Array<{ variant_id: string; asset_id?: string; unit_price: string }>;
+    }>("/pos/orders", {
+      method: "POST",
+      body: JSON.stringify(payload.request),
     });
     projection.order_number = nativeOrder.order_number;
-    if (isIndexedDbAvailable())
-      await putCachedEntity(input.scope, OFFLINE_CHECKOUT_ENTITY, provisionalId, projection);
+    projection.snapshot = { ...projection.snapshot, ...nativeOrder };
+    projection.delivery_payment_status =
+      nativeOrder.delivery_payment_status ?? projection.delivery_payment_status;
+    projection.payment.amount = money(
+      cents(nativeOrder.grand_total) -
+        (projection.delivery_payment_status === "UN_PAID" ? cents(projection.delivery_fee) : 0),
+    );
+    for (const line of projection.line_snapshots) {
+      const canonical = nativeOrder.lines?.find(
+        (item) => item.variant_id === line.variant_id && item.asset_id === line.asset_id,
+      );
+      if (canonical) {
+        line.unit_price = canonical.unit_price;
+        line.line_subtotal = money(cents(canonical.unit_price) * Number(line.quantity));
+      }
+    }
+    if (isIndexedDbAvailable()) {
+      // The native order is already committed; a best-effort receipt cache must
+      // not turn that successful sale into a checkout failure.
+      await putCachedEntity(input.scope, OFFLINE_CHECKOUT_ENTITY, provisionalId, projection).catch(
+        () => undefined,
+      );
+    }
     // This is a local acknowledgement, not a synchronization outbox entry.
     const operation: OfflineOperation = {
       operationId: provisionalId,

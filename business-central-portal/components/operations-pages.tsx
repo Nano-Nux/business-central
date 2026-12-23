@@ -23,13 +23,17 @@ import { useResource } from "@/lib/use-resource";
 import { useAuth } from "@/lib/auth";
 import { useShop } from "@/lib/shop";
 import { useOffline } from "@/lib/offline";
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { formatMoney, formatQuantity } from "@/lib/currency";
 import { formatShopDateTime } from "@/lib/date-time";
 import type { Location, Movement, Role, Shop, User, Variant, StockAsset } from "@/lib/types";
 import { BarcodeScanner } from "./barcode-scanner";
+import { SerializedReceiptDialog } from "./serialized-receipt-dialog";
 
 export function StockAssetsPage() {
   const { t } = useTranslation();
+  const { isMerchant } = useAuth();
+  const [receiving, setReceiving] = useState(false);
   const assets = useResource<StockAsset>("/inventory/assets?page_index=0&page_size=500");
   const [query, setQuery] = useState("");
   const [assetFilter, setAssetFilter] = useState("ALL");
@@ -109,9 +113,21 @@ export function StockAssetsPage() {
         eyebrow={t("nav.inventory")}
         title={t("inventory.stock_assets_title")}
         description={t("inventory.stock_assets_desc")}
+        action={
+          isMerchant && <Button onClick={() => setReceiving(true)}>Receive serialized stock</Button>
+        }
       />
       {message && <div className="success-message">{message}</div>}
       {error && <div className="form-error">{error}</div>}
+      {receiving && (
+        <SerializedReceiptDialog
+          onClose={() => setReceiving(false)}
+          onSaved={async () => {
+            await assets.reload();
+            setMessage("Serialized stock received.");
+          }}
+        />
+      )}
       <div className="stock-assets-layout">
         <section className="card">
           <div className="toolbar">
@@ -466,7 +482,7 @@ export function AccountsPage() {
       setPermissionError("Staff role could not be loaded for this merchant.");
       return;
     }
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setPermissionError("Role permission changes require an active connection.");
       return;
     }
@@ -528,7 +544,7 @@ export function AccountsPage() {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setFormError("Staff account changes require a connection.");
       return;
     }
@@ -550,7 +566,7 @@ export function AccountsPage() {
     }
   }
   async function toggle(user: User) {
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setFormError("Staff account changes require a connection.");
       return;
     }
@@ -558,7 +574,7 @@ export function AccountsPage() {
     await users.reload();
   }
   async function assign(user: User, shopId: string) {
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setFormError("Staff account changes require a connection.");
       return;
     }
@@ -568,7 +584,7 @@ export function AccountsPage() {
   async function submitStaffPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!passwordUser) return;
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setPasswordModalError("Staff password changes require an active connection.");
       return;
     }
@@ -603,7 +619,11 @@ export function AccountsPage() {
         title={t("accounts.title")}
         description={t("accounts.description")}
         action={
-          <Button icon="plus" disabled={offline.status === "offline"} onClick={() => setOpen(true)}>
+          <Button
+            icon="plus"
+            disabled={offline.status === "offline" && !usingFullyOfflineNativeDatabase()}
+            onClick={() => setOpen(true)}
+          >
             {t("accounts.add_staff")}
           </Button>
         }
@@ -633,7 +653,10 @@ export function AccountsPage() {
                 role="switch"
                 checked={isAiChatAllowed}
                 disabled={
-                  !isMerchant || offline.status === "offline" || permissionBusy || roles.loading
+                  !isMerchant ||
+                  (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) ||
+                  permissionBusy ||
+                  roles.loading
                 }
                 onChange={(event) => handleToggleAiChat(event.target.checked)}
                 aria-label={t("accounts.staff_ai_chat_permission", "Staff Nanonux AI Permission")}
@@ -733,7 +756,9 @@ export function AccountsPage() {
                     {user.roles.some((role) => role.code.toUpperCase() === "STAFF") ? (
                       <select
                         value={user.shop_id ?? ""}
-                        disabled={offline.status === "offline"}
+                        disabled={
+                          offline.status === "offline" && !usingFullyOfflineNativeDatabase()
+                        }
                         onChange={(event) => assign(user, event.target.value)}
                         aria-label={`Shop for ${user.display_name}`}
                       >
@@ -758,9 +783,11 @@ export function AccountsPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button
+                      <button type="button"
                         title={t("accounts.change_password")}
-                        disabled={offline.status === "offline"}
+                        disabled={
+                          offline.status === "offline" && !usingFullyOfflineNativeDatabase()
+                        }
                         onClick={() => {
                           setPasswordUser(user);
                           setStaffPassword("");
@@ -770,9 +797,11 @@ export function AccountsPage() {
                       >
                         <Icon name="lock" size={15} />
                       </button>
-                      <button
+                      <button type="button"
                         title={user.is_active ? "Deactivate" : "Activate"}
-                        disabled={offline.status === "offline"}
+                        disabled={
+                          offline.status === "offline" && !usingFullyOfflineNativeDatabase()
+                        }
                         onClick={() => toggle(user)}
                       >
                         <Icon name={user.is_active ? "close" : "check"} size={15} />
@@ -831,7 +860,10 @@ export function AccountsPage() {
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={offline.status === "offline"}>
+            <Button
+              type="submit"
+              disabled={offline.status === "offline" && !usingFullyOfflineNativeDatabase()}
+            >
               {t("accounts.create_staff")}
             </Button>
           </div>

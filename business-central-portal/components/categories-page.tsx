@@ -23,6 +23,7 @@ import {
   useListPagination,
 } from "./ui";
 import { useTranslation } from "@/lib/i18n";
+import { confirmDialog } from "@/components/app-dialogs";
 
 export function CategoriesPage() {
   const offline = useOffline();
@@ -124,7 +125,7 @@ export function CategoriesPage() {
     }
   }
   async function destroy(item: Category) {
-    if (!confirm(`Delete ${item.name}? Products assigned to it will be unlinked.`)) return;
+    if (!await confirmDialog(`Delete ${item.name}? Products assigned to it will be unlinked.`)) return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove categories while disconnected.");
@@ -251,7 +252,7 @@ export function CategoriesPage() {
                   <td>{item.sort_order}</td>
                   <td>
                     <div className="row-actions">
-                      <button
+                      <button type="button"
                         title="Edit"
                         onClick={() => {
                           setEditing(item);
@@ -260,7 +261,7 @@ export function CategoriesPage() {
                       >
                         <Icon name="edit" size={15} />
                       </button>
-                      <button className="danger" title="Delete" onClick={() => destroy(item)}>
+                      <button type="button" className="danger" title="Delete" onClick={() => destroy(item)}>
                         <Icon name="trash" size={15} />
                       </button>
                     </div>

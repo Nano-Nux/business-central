@@ -1,5 +1,7 @@
 import type { ApiEnvelope } from "./types";
 import { randomUuid } from "./random-uuid";
+import { usingFullyOfflineNativeDatabase } from "./native-database";
+import { nativeLocalApi } from "./native-local-api";
 
 export const PORTAL_OFFLINE_SCHEMA_VERSION = 1;
 const DATABASE_NAME = "business-central-portal-offline";
@@ -296,6 +298,25 @@ export async function queueOperationWithEntity<T>(
   input: QueueOperationInput,
   localProjection: T,
 ) {
+  if (usingFullyOfflineNativeDatabase()) {
+    await nativeLocalApi("/local/operations", { method: "POST", body: JSON.stringify(input) });
+    // The native transaction is final. Never create a synchronization outbox.
+    return {
+      operationId: input.operationId ?? randomUuid(),
+      scopeKey: offlineScopeKey(scope),
+      merchantId: scope.merchantId,
+      membershipId: scope.membershipId,
+      shopId: input.shopId,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      operationType: input.operationType,
+      payload: input.payload,
+      payloadHash: "",
+      clientCreatedAt: new Date().toISOString(),
+      status: "SYNCED" as const,
+      retryCount: 0,
+    } satisfies OfflineOperation;
+  }
   const hash = await payloadHash(input.payload);
   const existing = (await listOperations(scope))
     .reverse()
@@ -438,6 +459,8 @@ export async function retryOfflineOperations(operations: OfflineOperation[]) {
 }
 
 export async function getMetadata<T>(scope: OfflineScope, name: string): Promise<T | null> {
+  if (usingFullyOfflineNativeDatabase())
+    return (await nativeLocalApi<T | null>(`/local/metadata/${encodeURIComponent(name)}`)).data;
   const database = await openDatabase();
   const transaction = database.transaction(STORES.metadata, "readonly");
   const row = (await requestResult(
@@ -449,6 +472,13 @@ export async function getMetadata<T>(scope: OfflineScope, name: string): Promise
 }
 
 export async function putMetadata<T>(scope: OfflineScope, name: string, value: T) {
+  if (usingFullyOfflineNativeDatabase()) {
+    await nativeLocalApi(`/local/metadata/${encodeURIComponent(name)}`, {
+      method: "POST",
+      body: JSON.stringify({ value }),
+    });
+    return;
+  }
   const database = await openDatabase();
   const transaction = database.transaction(STORES.metadata, "readwrite");
   transaction.objectStore(STORES.metadata).put({
@@ -579,6 +609,7 @@ export function notifyOfflineChange() {
 }
 
 export function requestBackgroundSync() {
+  if (usingFullyOfflineNativeDatabase()) return;
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     return;
   }

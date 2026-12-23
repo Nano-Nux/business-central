@@ -46,9 +46,14 @@ func (s *stockUseCases) ReduceStock(context.Context, *authdto.Claims, operations
 	return operationsdto.Movement{MovementType: "ADJUSTMENT"}, nil
 }
 
+func (s *stockUseCases) ReceiveSerializedStock(context.Context, *authdto.Claims, operationsdto.SerializedReceiptRequest) (operationsdto.SerializedReceipt, error) {
+	s.calls++
+	return operationsdto.SerializedReceipt{EventKey: "test"}, nil
+}
+
 func TestStockWritesRequireMerchantRoleEvenWithWritePermission(t *testing.T) {
 	for _, role := range []string{"staff", "manager", "custom", "merchant", "owner"} {
-		for _, path := range []string{"/inventory/stock-in", "/inventory/stock-reductions"} {
+		for _, path := range []string{"/inventory/stock-in", "/inventory/stock-reductions", "/inventory/serialized-receipts"} {
 			t.Run(role+path, func(t *testing.T) {
 				server := fiber.New(fiber.Config{ErrorHandler: func(c fiber.Ctx, err error) error {
 					var apiErr *app.Error

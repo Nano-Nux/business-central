@@ -30,3 +30,13 @@
 | Reconnection synchronization for ONLINE mode | Partial | Backend handshake/push/pull contract and mobile Riverpod worker support shop settings, repeatable repair-ticket aggregate CREATE, and dependency-ordered repair child CREATE operations with durable idempotency, payload hashes, retry/backoff, explicit rejection/conflict statuses, ordered changes, checkpoints, server-authoritative totals, stable work-item IDs, and child projections; external payments, promotions, and work-item financial allocation remain online/deferred policies |
 | Service workflows | Partial | Catalog/order intake, item reads/addition, appointments, notes, billing, updates, and deletes are implemented ONLINE against backend routes and FULLY_OFFLINE against a durable local service-record store; native edit/delete detail controls and reconciliation remain pending |
 | Repair workflows | Implemented for current scope | The shared repair contract accepts repeatable device work items; atomic ONLINE intake/list, backend-defined ticket/work-item field rendering, work-item reads, native repeating intake UI, diagnostics, payments, scoped/idempotent refunds, lifecycle transitions, and invoice reads remain implemented against backend contracts. FULLY_OFFLINE reads cached form definitions, persists ticket/work-item/device/field children, validates child references, exposes them through the local repository, and includes them in invoice projections without external capture; ONLINE temporary-offline ticket and supported child CREATE operations reconcile with server totals and canonical projections. |
+
+## Embedded FULLY_OFFLINE operations (2026-10-23)
+
+Implemented: packaged shared portal startup, local owner/staff authentication,
+retail and serialized inventory workflows, repair/service intake/catalog/forms,
+stock parts and per-unit identities, cash payments/refunds, canonical invoices,
+transaction history and fresh SQLite reports. Encrypted device backup export and
+owner device-module settings are exposed in the shared settings UI.
+Physical device acceptance, existing-online-merchant import and replacement-device
+recovery UI remain pending. See `docs/FULLY_OFFLINE.md` for exact coverage.
