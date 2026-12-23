@@ -18,6 +18,7 @@ import {
 } from "./ui";
 import { Icon } from "./icons";
 import { useTranslation } from "@/lib/i18n";
+import { confirmDialog } from "@/components/app-dialogs";
 
 export function BrandsPage() {
   const { t } = useTranslation();
@@ -78,7 +79,7 @@ export function BrandsPage() {
   }
 
   async function destroy(brand: Brand) {
-    if (!confirm(`Delete ${brand.name}?`)) return;
+    if (!await confirmDialog(`Delete ${brand.name}?`)) return;
     try {
       await remove(`/catalog/brands/${brand.id}`);
       await brands.reload();
@@ -156,7 +157,7 @@ export function BrandsPage() {
                   <td>{brand.slug ? `/${brand.slug}` : "—"}</td>
                   <td>
                     <div className="row-actions">
-                      <button
+                      <button type="button"
                         title="Edit"
                         onClick={() => {
                           setEditing(brand);
@@ -166,7 +167,7 @@ export function BrandsPage() {
                       >
                         <Icon name="edit" size={15} />
                       </button>
-                      <button className="danger" title="Delete" onClick={() => destroy(brand)}>
+                      <button type="button" className="danger" title="Delete" onClick={() => destroy(brand)}>
                         <Icon name="trash" size={15} />
                       </button>
                     </div>

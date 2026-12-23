@@ -42,9 +42,12 @@ void main() {
                 requestOptions: options,
                 statusCode: 200,
                 data: {
-                  'version': '2.0.0',
-                  'bundle_url': 'https://api.example.com/bundle.zip',
-                  'checksum': 'abc123hash',
+                  'data': {
+                    'version': '2.0.0',
+                    'available': true,
+                    'download_url': '/api/v1/portal-bundle/download',
+                    'sha256': 'abc123hash',
+                  },
                 },
               ),
             );
@@ -65,6 +68,91 @@ void main() {
 
     await manager.setInstalledVersion('2.0.0');
     expect(await manager.isUpdateAvailable(), isFalse);
+  });
+
+  test('unavailable bundle does not count as an update', () async {
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'data': {'version': '1.0.0', 'available': false},
+              },
+            ),
+          );
+        },
+      ),
+    );
+    final manager = PortalBundleManager(
+      database: database,
+      baseUri: Uri.parse('https://api.example.com'),
+      dio: dio,
+    );
+    expect(await manager.isUpdateAvailable(), isFalse);
+  });
+
+  test('runtime config exposes backend addresses only in ONLINE', () async {
+    for (final fullyOffline in [false, true]) {
+      final manager = PortalBundleManager(
+        database: database,
+        baseUri: Uri.parse('https://api.example.com'),
+        dio: dio,
+      );
+      try {
+        final url = await manager.startLocalServer(
+          bundleDir: Directory.systemTemp,
+          fullyOffline: fullyOffline,
+          apiUrl: 'https://api.example.com/api/v1/',
+          fileServerUrl: 'https://files.example.com',
+        );
+        final client = HttpClient();
+        final response = await (await client.getUrl(
+          Uri.parse('$url/runtime-config.js'),
+        )).close();
+        final body = await response.transform(SystemEncoding().decoder).join();
+        client.close();
+        expect(response.headers.contentType?.mimeType, contains('javascript'));
+        expect(
+          body,
+          contains(
+            fullyOffline
+                ? 'BusinessCentralApiUrl = "";'
+                : 'BusinessCentralApiUrl = "https://api.example.com/api/v1";',
+          ),
+        );
+        expect(body.contains('example.com'), !fullyOffline);
+      } finally {
+        await manager.stopLocalServer();
+      }
+    }
+  });
+
+  test('waits for a fixed port still held by a closing app', () async {
+    final previous = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final port = previous.port;
+    Future<void>.delayed(
+      const Duration(milliseconds: 500),
+      () => previous.close(force: true),
+    );
+    final manager = PortalBundleManager(
+      database: database,
+      baseUri: Uri.parse('https://api.example.com'),
+      dio: dio,
+    );
+    try {
+      expect(
+        await manager.startLocalServer(
+          bundleDir: Directory.systemTemp,
+          port: port,
+        ),
+        'http://127.0.0.1:$port',
+      );
+    } finally {
+      await manager.stopLocalServer();
+    }
   });
 
   test('embedded HTTP server serves static assets and HTML fallback', () async {

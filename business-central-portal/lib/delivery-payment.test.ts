@@ -31,7 +31,22 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("separate delivery payment", () => {
   it("persists FULLY_OFFLINE checkout in SQLite without a synchronization outbox", async () => {
-    const query = vi.fn().mockResolvedValue({ order_number: "LOCAL-1" });
+    const query = vi.fn().mockResolvedValue({
+      data: {
+        order_number: "LOCAL-1",
+        subtotal: "100.00",
+        discount_total: "10.00",
+        tax_total: "9.00",
+        grand_total: "106.00",
+        currency_code: "USD",
+      },
+    });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) =>
+        key === "bc.session"
+          ? JSON.stringify({ access_token: "local-token", user: { shop_id: shop.id } })
+          : shop.id,
+    });
     vi.stubGlobal("window", {
       BusinessCentralRuntimeMode: "FULLY_OFFLINE",
       BusinessCentralNativeDatabase: { query, isAvailable: () => true },
@@ -53,10 +68,11 @@ describe("separate delivery payment", () => {
       order_number: "LOCAL-1",
     });
     expect(query).toHaveBeenCalledWith(
-      "checkout",
+      "localRequest",
       expect.objectContaining({
-        projection: expect.objectContaining({
-          merchant_id: scope.merchantId,
+        path: "/pos/orders",
+        access_token: "local-token",
+        body: expect.objectContaining({
           shop_id: shop.id,
           delivery_payment_status: "UN_PAID",
         }),

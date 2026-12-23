@@ -204,9 +204,11 @@ export function DeliveriesPage() {
       setName("");
       setContact("");
       setMessage(
-        navigator.onLine
-          ? "Delivery saved locally; synchronizing..."
-          : "Delivery saved locally and will sync when online.",
+        usingFullyOfflineNativeDatabase()
+          ? "Delivery saved on this device."
+          : navigator.onLine
+            ? "Delivery saved locally; synchronizing..."
+            : "Delivery saved locally and will sync when online.",
       );
       if (navigator.onLine) await offline.syncNow();
       await resource.reload();
@@ -221,9 +223,11 @@ export function DeliveriesPage() {
         throw new Error("Offline storage is required to safely remove delivery options.");
       const operation = await queueDeliveryDelete(offline.scope, item);
       setMessage(
-        navigator.onLine
-          ? "Removal saved locally; synchronizing..."
-          : "Removal saved locally and will sync when online.",
+        usingFullyOfflineNativeDatabase()
+          ? "Delivery removed from this device."
+          : navigator.onLine
+            ? "Removal saved locally; synchronizing..."
+            : "Removal saved locally and will sync when online.",
       );
       if (navigator.onLine) {
         await offline.syncNow();
@@ -394,7 +398,7 @@ export function DeliveriesPage() {
                         {" · "}
                       </>
                     )}
-                    <button className="text-link" onClick={() => void deleteDelivery(item)}>
+                    <button type="button" className="text-link" onClick={() => void deleteDelivery(item)}>
                       {t("common.remove")}
                     </button>
                   </td>

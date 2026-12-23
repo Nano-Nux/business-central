@@ -362,6 +362,21 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [operations, ready, scope, storageAvailable, syncNow]);
 
+  // Wi-Fi can stay connected while the internet is down. The browser then never
+  // fires "online", so keep trying while unscheduled changes are waiting.
+  const waitingToSync = operations.some(
+    (operation) => operation.status === "PENDING" && !operation.nextRetryAt,
+  );
+  useEffect(() => {
+    if (!ready || !scope || !storageAvailable || !waitingToSync) return;
+    if (status !== "offline" && status !== "error") return;
+    if (usingFullyOfflineNativeDatabase()) return;
+    const timer = window.setInterval(() => {
+      if (navigator.onLine) void syncNow();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [ready, scope, status, storageAvailable, syncNow, waitingToSync]);
+
   const value = useMemo<OfflineValue>(
     () => ({
       scope,

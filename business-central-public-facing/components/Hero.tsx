@@ -36,13 +36,13 @@ export default function Hero({ onOpenDemoModal, onExploreSandbox }: HeroProps) {
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
             </div>
             <div className="text-[11px] text-slate-400 flex items-center gap-1 font-mono mt-0.5">
-              <span className="font-bold text-emerald-400">+$189.00</span> &bull; 0.2s instant total
+              <span className="font-bold text-emerald-400">+$189.00</span> &bull; Barcode checkout
             </div>
           </div>
         </div>
       </div>
 
-      {/* Floating Decorative Card Right (Zero Lost Sales) */}
+      {/* Offline checkout example */}
       <div className="hidden xl:flex absolute right-6 2xl:right-14 top-48 animate-float-delayed z-10 pointer-events-none">
         <div className="relative p-4 bg-slate-900 rounded-2xl border border-sky-500/40 shadow-xl flex items-center gap-3.5 max-w-[270px] hover:scale-105 transition-transform duration-300">
           <div className="w-10 h-10 rounded-xl bg-sky-950 border border-sky-500/40 flex items-center justify-center text-sky-400 shrink-0">
@@ -56,7 +56,7 @@ export default function Hero({ onOpenDemoModal, onExploreSandbox }: HeroProps) {
               </span>
             </div>
             <div className="text-[11px] text-sky-300 font-mono mt-0.5">
-              0 Lost Sales &bull; Auto-syncing
+              Eligible cash sales queue locally
             </div>
           </div>
         </div>
@@ -94,7 +94,7 @@ export default function Hero({ onOpenDemoModal, onExploreSandbox }: HeroProps) {
           {/* Subtitle with High-Clarity Typography */}
           <p className="mt-6 text-base sm:text-lg lg:text-xl text-slate-300 max-w-2xl leading-relaxed">
             Replace disconnected SaaS tools with a single, high-performance platform.
-            Fast front-counter checkout, multi-device repair diagnostics, and FIFO stock valuation—engineered to work seamlessly online or completely offline.
+            Fast front-counter checkout, multi-device repair diagnostics, and FIFO stock valuation—with temporary offline fallback and a standalone mobile mode.
           </p>
 
           {/* CTA Buttons */}
@@ -121,7 +121,7 @@ export default function Hero({ onOpenDemoModal, onExploreSandbox }: HeroProps) {
           <div className="mt-8 flex flex-wrap items-center justify-center gap-2.5 max-w-3xl">
             {[
               "Unified Customer & Order History",
-              "Continuous Offline Selling Protection",
+              "Offline Cash Checkout",
               "Granular Staff & Cash Controls",
               "Zero Hardware Lock-In",
             ].map((item, idx) => (
@@ -139,9 +139,9 @@ export default function Hero({ onOpenDemoModal, onExploreSandbox }: HeroProps) {
           <div className="mt-12 w-full grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl">
             {[
               {
-                label: "Checkout Speed",
-                val: "Sub-Second",
-                desc: "Instant barcode scan & total",
+                label: "Checkout",
+                val: "Barcode POS",
+                desc: "Scan items and total the sale",
                 icon: Zap,
                 borderHover: "group-hover:border-emerald-400",
                 accentBar: "bg-emerald-500",
@@ -150,8 +150,8 @@ export default function Hero({ onOpenDemoModal, onExploreSandbox }: HeroProps) {
               },
               {
                 label: "Offline Selling",
-                val: "0 Lost Sales",
-                desc: "Keep selling when Wi-Fi cuts out",
+                val: "Cash Fallback",
+                desc: "Queue eligible sales during outages",
                 icon: Wifi,
                 borderHover: "group-hover:border-sky-400",
                 accentBar: "bg-sky-500",
@@ -159,9 +159,9 @@ export default function Hero({ onOpenDemoModal, onExploreSandbox }: HeroProps) {
                 valColor: "text-sky-400",
               },
               {
-                label: "Stock Accuracy",
-                val: "100% Audit",
-                desc: "True FIFO margins & no shrinkage",
+                label: "Stock Tracking",
+                val: "FIFO Ledger",
+                desc: "Trace costs and stock movements",
                 icon: Database,
                 borderHover: "group-hover:border-amber-400",
                 accentBar: "bg-amber-500",

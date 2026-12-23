@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { usingNativeDatabaseBridge, callNativeDatabase, nativeDb } from "./native-database";
 
 const originalWindow = globalThis.window;
@@ -32,7 +32,7 @@ describe("native-database bridge", () => {
 
   it("dispatches requests to channel and resolves successfully", async () => {
     let sentMessage = "";
-    const mockWin: any = {
+    const mockWin: Partial<Window> = {
       BusinessCentralDatabaseChannel: {
         postMessage: vi.fn((msg: string) => {
           sentMessage = msg;
@@ -61,7 +61,7 @@ describe("native-database bridge", () => {
   });
 
   it("rejects when Flutter bridge returns an error", async () => {
-    const mockWin: any = {
+    const mockWin: Partial<Window> = {
       BusinessCentralDatabaseChannel: {
         postMessage: vi.fn((msg: string) => {
           const parsed = JSON.parse(msg);
@@ -89,7 +89,7 @@ describe("native-database bridge", () => {
   });
 
   it("handles deleteProduct and getOrder", async () => {
-    const mockWin: any = {
+    const mockWin: Partial<Window> = {
       BusinessCentralDatabaseChannel: {
         postMessage: vi.fn((msg: string) => {
           const parsed = JSON.parse(msg);
@@ -124,7 +124,7 @@ describe("native-database bridge", () => {
 
   it("delegates to previous resolver when request ID is not in pending map", () => {
     const prevResolver = vi.fn();
-    const mockWin: any = {
+    const mockWin: Partial<Window> = {
       __businessCentralNativeDatabaseResolve: prevResolver,
       BusinessCentralDatabaseChannel: { postMessage: vi.fn() },
     };
@@ -138,7 +138,7 @@ describe("native-database bridge", () => {
     callNativeDatabase("getProducts"); // registers handler
 
     // Invoke resolver with an unknown ID
-    mockWin.__businessCentralNativeDatabaseResolve("unknown_req_id", { success: true }, null);
+    mockWin.__businessCentralNativeDatabaseResolve!("unknown_req_id", { success: true }, null);
     expect(prevResolver).toHaveBeenCalledWith("unknown_req_id", { success: true }, null);
   });
 });

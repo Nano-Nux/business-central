@@ -216,7 +216,7 @@ export default function ReceptionistPage() {
             your receptionist settings.
           </p>
         </div>
-        <button
+        <button type="button"
           disabled={loading || busy}
           onClick={() => {
             setError("");
@@ -232,7 +232,7 @@ export default function ReceptionistPage() {
         aria-label="Receptionist sections"
       >
         {(["conversations", "bookings", "settings"] as Tab[]).map((name) => (
-          <button
+          <button type="button"
             key={name}
             role="tab"
             aria-selected={tab === name}
@@ -426,7 +426,7 @@ export default function ReceptionistPage() {
               60 days. Save settings before connecting Google.
             </p>
             <div className={styles.actions}>
-              <button disabled={busy}>Save settings</button>
+              <button type="submit" disabled={busy}>Save settings</button>
               <button
                 type="button"
                 disabled={busy || !settings.oauth_configured}
@@ -498,7 +498,7 @@ export default function ReceptionistPage() {
                         <td>{c.company || "—"}</td>
                         <td>{time(c.updated_at)}</td>
                         <td>
-                          <button
+                          <button type="button"
                             disabled={busy}
                             onClick={() => void showConversation(c.id)}
                           >
@@ -521,7 +521,7 @@ export default function ReceptionistPage() {
                           <span className="status">{b.status}</span>
                         </td>
                         <td>
-                          <button
+                          <button type="button"
                             disabled={busy}
                             onClick={() => void showBooking(b.id)}
                           >
@@ -539,7 +539,7 @@ export default function ReceptionistPage() {
             <p className="muted">No records found.</p>
           )}
           <div className={styles.actions}>
-            <button
+            <button type="button"
               disabled={offset === 0 || loading}
               onClick={() => setOffset(Math.max(0, offset - 25))}
             >
@@ -550,7 +550,7 @@ export default function ReceptionistPage() {
                 ? `${offset + 1}–${Math.min(offset + 25, total)} of ${total}`
                 : "0 records"}
             </span>
-            <button
+            <button type="button"
               disabled={offset + 25 >= total || loading}
               onClick={() => setOffset(offset + 25)}
             >
@@ -571,7 +571,7 @@ export default function ReceptionistPage() {
               <h2 id="receptionist-detail-title">
                 {selected ? "Conversation history" : "Booking details"}
               </h2>
-              <button
+              <button type="button"
                 autoFocus
                 onClick={() => {
                   detailVersion.current++;
@@ -613,7 +613,7 @@ export default function ReceptionistPage() {
                   ))}
                 </div>
                 {selected.bookings?.map((b) => (
-                  <button
+                  <button type="button"
                     key={b.id}
                     disabled={busy}
                     onClick={() => void showBooking(b.id)}
@@ -662,7 +662,7 @@ export default function ReceptionistPage() {
                     Open event in Google Calendar
                   </a>
                 )}
-                <button
+                <button type="button"
                   disabled={busy}
                   onClick={() => void showConversation(booking.conversation_id)}
                 >

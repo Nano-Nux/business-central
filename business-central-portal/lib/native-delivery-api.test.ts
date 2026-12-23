@@ -24,6 +24,7 @@ describe("native delivery requests", () => {
       getItem: (key: string) =>
         key === "bc.session"
           ? JSON.stringify({
+              access_token: "local-session-token",
               user: {
                 merchant_id: "merchant-a",
                 membership_id: "owner-a",
@@ -54,35 +55,33 @@ describe("native delivery requests", () => {
       body: JSON.stringify({ expected_updated_at: "v1", idempotency_key: "delete" }),
     });
     expect(query).toHaveBeenCalledWith(
-      "updateTransaction",
+      "localRequest",
       expect.objectContaining({
-        merchant_id: "merchant-a",
-        shop_id: "assigned-shop",
-        customer_name: "Edited",
+        path: "/pos/orders/order-a",
+        method: "PATCH",
+        access_token: "local-session-token",
       }),
     );
     expect(query).toHaveBeenCalledWith(
-      "deleteTransaction",
-      expect.objectContaining({ id: "order-a", shop_id: "assigned-shop" }),
+      "localRequest",
+      expect.objectContaining({ path: "/pos/orders/order-a", method: "DELETE" }),
     );
     expect(fetch).not.toHaveBeenCalled();
     expect(query).toHaveBeenNthCalledWith(
       1,
-      "getTransactionHistoryDetail",
+      "localRequest",
       expect.objectContaining({
-        merchant_id: "merchant-a",
+        path: "/transaction-history/order-a",
         shop_id: "assigned-shop",
-        id: "order-a",
       }),
     );
     expect(query).toHaveBeenNthCalledWith(
       2,
-      "updateDeliveryPayment",
+      "localRequest",
       expect.objectContaining({
-        merchant_id: "merchant-a",
+        path: "/pos/orders/order-a/delivery-payment",
         shop_id: "assigned-shop",
-        expected_status: "UN_PAID",
-        idempotency_key: "collect",
+        body: expect.objectContaining({ expected_status: "UN_PAID", idempotency_key: "collect" }),
       }),
     );
   });

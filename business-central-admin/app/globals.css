@@ -60,3 +60,4 @@ html, body, * {
   background: transparent;
 }
 
+.app-dialog { width:min(440px,100%); } .app-dialog-message { margin:14px 0 20px; color:#38463f; font-size:13px; line-height:1.5; white-space:pre-wrap; } .app-dialog-actions { display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; }

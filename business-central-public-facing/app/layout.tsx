@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     template: "%s | Business Central",
   },
   description:
-    "High-performance operating system for multi-location retail, sub-second POS cashiering, multi-device repair diagnostics, real-time FIFO inventory tracking, and air-gapped offline synchronization.",
+    "High-performance operating system for multi-location retail, barcode POS checkout, multi-device repair diagnostics, real-time FIFO inventory tracking, and standalone mobile offline operation.",
   keywords: [
     "Business Central",
     "Point of Sale",
@@ -47,7 +47,7 @@ export const metadata: Metadata = {
     "Offline Point of Sale",
     "Multi-Store Retail POS",
     "Retail Management System",
-    "Sub-second Cashiering",
+    "Barcode Cashiering",
     "Thermal Receipt POS",
     "Air-Gapped Offline POS",
     "Nano Nux",
@@ -63,7 +63,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Business Central | Unified POS, Device Repair & FIFO Inventory Platform",
     description:
-      "Sub-second touch checkout, 20-point repair diagnostics, FIFO stock valuation, and zero-downtime offline delta synchronization.",
+      "Touch checkout, repair diagnostics, FIFO stock valuation, and synchronization for eligible offline changes.",
     url: "/",
     siteName: "Business Central",
     locale: "en_US",
@@ -73,7 +73,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Business Central | Unified Retail POS & Device Repair Platform",
     description:
-      "High-speed POS, multi-device repair diagnostics, FIFO inventory ledger, and continuous offline reliability.",
+      "High-speed POS, multi-device repair diagnostics, FIFO inventory ledger, and offline workflow options.",
     creator: "@nanonux",
   },
   icons: {

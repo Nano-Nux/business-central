@@ -49,19 +49,19 @@ export default function ModuleCatalogue() {
       badge: "Retail & Counter Checkout",
       tagline: "High-speed cashiering, split tender, offline protection, and receipt printing.",
       description:
-        "Engineered for sub-second counter workflows. Scan barcodes, apply discounts, accept cash, cards, and split payments, and print thermal ESC/POS receipts. Works seamlessly even when store internet drops.",
+        "Built for counter workflows. Scan barcodes, apply discounts, accept cash, cards, and split payments, and print thermal ESC/POS receipts. Supports eligible cash sales during an internet outage.",
       impact: "Keeps checkout lines moving fast and reconciles cash drawer shifts in under 3 minutes.",
       highlights: [
-        "Sub-second barcode scanning & item lookup",
+        "Barcode scanning & item lookup",
         "Split tender (Cash, Card, Store Credit)",
         "Thermal receipt printer & cash drawer support",
         "Cashier shift open/close audit with variance alerts",
       ],
       features: [
-        "Instant search across tens of thousands of SKUs",
+        "Search available catalog items",
         "Hold cart and layaway management for busy counters",
         "Custom tax rules and automatic calculation",
-        "Zero downtime: keeps selling when Wi-Fi cuts out",
+        "Queue eligible cash sales when Wi-Fi cuts out",
       ],
     },
     {
@@ -72,12 +72,12 @@ export default function ModuleCatalogue() {
       tagline: "Immutable movement records, true FIFO profit margins, and inter-store transfers.",
       description:
         "Know exactly where every item and spare part is located. Stock is tracked using First-In, First-Out (FIFO) costing, giving you actual profit margins instead of rough estimates.",
-      impact: "Stops inventory shrinkage and alerts you before popular items run out of stock.",
+      impact: "Track stock movements and investigate discrepancies.",
       highlights: [
         "Multi-warehouse & store-to-store transfers",
         "True FIFO profit margin calculation",
         "Low-stock alerts & automated purchase orders",
-        "100% audit trail of every stock adjustment",
+        "Audit trail for stock adjustments",
       ],
       features: [
         "Never lose track of items moved between store locations",

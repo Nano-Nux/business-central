@@ -12,10 +12,12 @@ class AppConfiguration {
     required this.mode,
     required this.environment,
     this.backendUri,
+    this.fileServerUrl,
   });
   final RuntimeMode mode;
   final String environment;
   final Uri? backendUri;
+  final String? fileServerUrl;
   bool get isFullyOffline => mode == RuntimeMode.fullyOffline;
 
   static AppConfiguration fromEnvironment(Map<String, String> values) {
@@ -60,6 +62,7 @@ class AppConfiguration {
       mode: mode,
       environment: environment,
       backendUri: uri,
+      fileServerUrl: values['APPLICATION_FILE_SERVER_URL']?.trim(),
     );
   }
 }

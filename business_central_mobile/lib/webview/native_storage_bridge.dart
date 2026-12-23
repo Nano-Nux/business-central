@@ -18,6 +18,7 @@ class NativeStorageBridge {
   static const channelName = 'BusinessCentralStorageChannel';
 
   AppDatabase? _database;
+  bool preferenceKeysOnly = false;
   SilentLicenseValidator? _licenseValidator;
   Future<void> Function(String script)? _runJavaScript;
 
@@ -42,7 +43,7 @@ class NativeStorageBridge {
     if (licenseValidator != null) _licenseValidator = licenseValidator;
   }
 
-  AppDatabase get _db => _database ??= AppDatabase();
+  AppDatabase get _db => _database ??= AppDatabase.shared();
 
   Future<void> handleMessage(JavaScriptMessage message) async {
     String requestId = '';
@@ -52,6 +53,13 @@ class NativeStorageBridge {
       final method = request['method']?.toString() ?? '';
       final payload = request['payload'] as Map<String, dynamic>? ?? {};
       final key = payload['key']?.toString() ?? '';
+      if (preferenceKeysOnly &&
+          !key.startsWith('bc.') &&
+          !['theme', 'layout'].contains(key)) {
+        throw StateError(
+          'Native storage only exposes application preferences.',
+        );
+      }
 
       final result = switch (method) {
         'get' => await _get(key),
@@ -93,6 +101,9 @@ class NativeStorageBridge {
 
   Future<bool> _set(String key, String value) async {
     if (key.isEmpty) return false;
+    if (key == 'bc.access_token' || key == 'access_token') {
+      _licenseValidator?.invalidatePendingChecks();
+    }
     final now = DateTime.now().toUtc().toIso8601String();
     await _db
         .into(_db.appMetadata)
@@ -113,6 +124,11 @@ class NativeStorageBridge {
           );
     }
     if (key == 'bc.access_token' || key == 'access_token') {
+      if (key == 'bc.access_token') {
+        await (_db.delete(
+          _db.appMetadata,
+        )..where((t) => t.key.equals('access_token'))).go();
+      }
       _licenseValidator?.checkLicense(overrideToken: value);
     }
     return true;
@@ -120,7 +136,15 @@ class NativeStorageBridge {
 
   Future<bool> _remove(String key) async {
     if (key.isEmpty) return false;
+    if (key == 'bc.access_token' || key == 'access_token') {
+      _licenseValidator?.invalidatePendingChecks();
+    }
     await (_db.delete(_db.appMetadata)..where((t) => t.key.equals(key))).go();
+    if (key == 'bc.access_token') {
+      await (_db.delete(
+        _db.appMetadata,
+      )..where((t) => t.key.equals('access_token'))).go();
+    }
 
     final companion = _companionKey(key);
     if (companion != null) {

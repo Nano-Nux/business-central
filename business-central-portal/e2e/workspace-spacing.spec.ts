@@ -45,6 +45,7 @@ async function setupExecutiveSession(
             default_currency_code: "USD",
             timezone: "UTC",
             pos_complexity_level: "COMPLEX",
+            ai_assistant_enabled: true,
             is_active: true,
           },
         }),

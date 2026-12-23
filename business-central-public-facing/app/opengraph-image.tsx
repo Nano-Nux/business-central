@@ -66,7 +66,7 @@ export default function OpenGraphImage() {
             <span style={{ color: "#34d399" }}>Built as One.</span>
           </h1>
           <p style={{ fontSize: "22px", color: "#94a3b8", lineHeight: 1.4, margin: 0 }}>
-            Sub-second checkout &bull; 20-point repair diagnostics &bull; Air-gapped offline synchronization
+            Barcode checkout &bull; Repair diagnostics &bull; Offline workflows
           </p>
         </div>
 
@@ -82,7 +82,7 @@ export default function OpenGraphImage() {
               color: "#a7f3d0",
             }}
           >
-            0 Lost Sales Offline
+            Offline Cash Checkout
           </div>
           <div
             style={{

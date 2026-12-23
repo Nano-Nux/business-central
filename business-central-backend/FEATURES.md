@@ -68,7 +68,7 @@ orders remain pending, and already confirmed orders remain confirmed.
 
 Implemented for all four POS modes with scoped defaults, separate receipts,
 transaction detail edits, migration and offline/mobile parity. See
-[workflow and acceptance evidence](../DELIVERY_PAYMENT.md).
+[workflow and acceptance evidence](../docs/DELIVERY_PAYMENT.md).
 
 Transaction correction: owner-only full POS/Telegram editing and permanent sale
 deletion, with atomic stock/FIFO restoration, financial/history cleanup,
@@ -77,10 +77,18 @@ optimistic version and idempotency enforcement (migration 0055).
 
 ## AI chat security refactor
 
-Implemented: bounded multi-step read-only investigations (five steps, shared row/payload/time budgets, current-turn observations, query correction, per-step access checks and HTML completeness notices), mandatory authenticated shop scope, 113 approved operational/analytical datasets, structured parameterized read compiler, staff cost protections, atomic quota reservation and sanitized HTML. See [policy and acceptance tests](../AI_CHAT_SECURITY.md). Model behavior is not a 100% security guarantee.
+Implemented: bounded multi-step read-only investigations (five steps, shared row/payload/time budgets, current-turn observations, query correction, per-step access checks and HTML completeness notices), mandatory authenticated shop scope, 113 approved operational/analytical datasets, structured parameterized read compiler, staff cost protections, atomic quota reservation and sanitized HTML. See [policy and acceptance tests](../docs/AI_CHAT_SECURITY.md). Model behavior is not a 100% security guarantee.
 
 ## Public receptionist
 
 | Feature | Status | Evidence |
 |---|---|---|
 | Isolated public AI receptionist, Google availability and confirmed booking | Implemented; credentials required | `internal/receptionist`, migration 0056, restricted tool adapter, idempotent pending recovery, public/Admin HTTP routes |
+
+## Serialized stock integration (2026-10-23)
+
+Implemented: atomic owner-only serialized receiving through the existing
+operations module and optional asset identity in repair parts. Migration 0057
+fixes serial/asset trigger guards and creates serial traces for asset movements.
+Normal app-role PostgreSQL integration covers receipt replay/rollback, revoked
+roles, canonical POS/FIFO history and serialized repair consumption.

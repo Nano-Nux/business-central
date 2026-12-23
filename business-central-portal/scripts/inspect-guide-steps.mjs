@@ -8,7 +8,7 @@ const sectionRegex = /id:\s*"([^"]+)",\s*route:\s*"([^"]+)",[\s\S]*?screenshot:\
 let match;
 const sections = [];
 while ((match = sectionRegex.exec(content)) !== null) {
-  const [_, id, route, screenshot, title, stepsRaw] = match;
+  const [, id, route, screenshot, title, stepsRaw] = match;
   const stepRegex = /number:\s*(\d+),\s*label:\s*\{[\s\S]*?en:\s*"([^"]+)"/g;
   const steps = [];
   let sMatch;

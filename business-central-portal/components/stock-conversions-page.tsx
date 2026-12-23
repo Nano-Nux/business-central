@@ -7,6 +7,7 @@ import { VariantManager } from "./product-manager";
 import { api, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { randomUuid } from "@/lib/random-uuid";
 import { useResource } from "@/lib/use-resource";
 import { formatQuantity } from "@/lib/currency";
@@ -80,7 +81,8 @@ function PackSetup({
   const ready = !!source && !!destination && validRatio && !variants.error && !variants.loading;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || offline.status === "offline" || busy) return;
+    if (!ready || (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) || busy)
+      return;
     setError("");
     setBusy(true);
     try {
@@ -202,11 +204,20 @@ function PackSetup({
                 type="button"
                 variant="secondary"
                 onClick={() => setAdding(true)}
-                disabled={busy || offline.status === "offline"}
+                disabled={
+                  busy || (offline.status === "offline" && !usingFullyOfflineNativeDatabase())
+                }
               >
                 Add sellable option
               </Button>
-              <Button type="submit" disabled={!ready || busy || offline.status === "offline"}>
+              <Button
+                type="submit"
+                disabled={
+                  !ready ||
+                  busy ||
+                  (offline.status === "offline" && !usingFullyOfflineNativeDatabase())
+                }
+              >
                 Save pack size
               </Button>
             </div>
@@ -296,7 +307,7 @@ export function StockConversionsPage() {
       setError("Choose an active pack size and a whole number of packs.");
       return;
     }
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setError("Connect to convert stock. Offline stock conversion is not available yet.");
       return;
     }
@@ -325,7 +336,7 @@ export function StockConversionsPage() {
 
   async function loadPreview() {
     setError("");
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setError("Connect to preview stock conversion.");
       return;
     }
@@ -369,7 +380,7 @@ export function StockConversionsPage() {
         </div>
       )}
 
-      {offline.status === "offline" && (
+      {offline.status === "offline" && !usingFullyOfflineNativeDatabase() && (
         <p role="status">
           Connect to set pack sizes or convert stock. Saved information can still be viewed.
         </p>
@@ -567,7 +578,7 @@ export function StockConversionsPage() {
                   disabled={
                     busy ||
                     !canConvert ||
-                    offline.status === "offline" ||
+                    (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) ||
                     !selectedRule ||
                     !selectedLocation ||
                     !!locations.error ||
@@ -581,7 +592,7 @@ export function StockConversionsPage() {
                   disabled={
                     busy ||
                     !canConvert ||
-                    offline.status === "offline" ||
+                    (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) ||
                     !currentPreview ||
                     !selectedLocation ||
                     !!locations.error ||

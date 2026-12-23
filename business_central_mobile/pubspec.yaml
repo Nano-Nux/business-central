@@ -44,6 +44,7 @@ dependencies:
   sqlite3: ^3.5.1
   thermal_printer_flutter: ^2.0.0+3
   uuid: ^4.5.1
+  material_ui: ^1.14.0
   webview_flutter: ^4.14.1
   webview_flutter_android: ^4.14.0
   webview_flutter_wkwebview: ^3.26.0
@@ -71,20 +72,25 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
+  uses-material-design: true
   assets:
     - .env
+    # BEGIN GENERATED PORTAL ASSETS
+    - assets/portal/
+    - assets/portal/assets/
+    - assets/portal/fonts/jetbrains-mono/
+    - assets/portal/guide-screenshots/
+    - assets/portal/mobile/
+    # END GENERATED PORTAL ASSETS
 
 hooks:
   user_defines:
     sqlite3:
-      source: system
-      name_android: sqlite
-      name_windows: winsqlite3
+      source: sqlite3
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in
   # the material Icons class.
-  uses-material-design: true
 
   # To add assets to your application, add an assets section, like this:
   # assets:

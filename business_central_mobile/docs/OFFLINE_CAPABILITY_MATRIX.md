@@ -2,7 +2,7 @@
 
 | Capability | ONLINE connected | ONLINE temporary-offline | FULLY_OFFLINE | Conflict policy |
 |---|---|---|---|---|
-| Authentication | Backend login/refresh/logout | No refresh request while disconnected | Local owner login | Local credential verification; no client-wins server policy |
+| Authentication | Backend login/refresh/logout; Android asks for the password after the app is closed | No refresh request while disconnected; Android accepts the password of accounts that already signed in online on the device | Local owner login | Local credential verification; no client-wins server policy |
 | Merchant/shop context | Backend authoritative | Cached read only | Local scoped rows | Explicit tenant/shop scope |
 | Read cache | SQLite cache refreshed from backend | Merchant/workspace and catalog reads use SQLite when transport is denied | Local scoped rows only | Server reconciliation for ONLINE |
 | Local backup/restore | Not used for backend state | Not used for disconnected server reconciliation | Merchant-scoped operational JSON export/restore after local authentication | Schema-version and merchant-scope validation; credentials are never exported |

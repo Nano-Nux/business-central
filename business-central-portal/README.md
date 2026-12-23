@@ -1,5 +1,12 @@
 # Business Central Portal
 
+The embedded mobile build uses `npm run build:mobile` to package these same React
+pages/components/styles with native navigation and image adapters. Hosted web
+continues to use `npm run build` / Next.js. In mobile `FULLY_OFFLINE`, operational
+API calls and typed/deferred retail mutations use authenticated SQLite bridge
+requests; they never wait for backend replay. See
+[offline setup and exact coverage](../business_central_mobile/docs/FULLY_OFFLINE.md).
+
 Next.js progressive web application for merchant owners and shop-assigned
 staff. It provides report overviews, catalog and inventory operations, POS,
 repairs, reports, invoices, promotions, account management, and settings.
@@ -9,7 +16,7 @@ Available features, views, and actions depend on the authenticated user's role/p
 The portal and `business_central_mobile` must use the same terminology, workflows, validations, permissions, and business outcomes. Changes to one should be reviewed against the other.
 
 The current requirement-by-requirement offline status and release blockers are
-recorded in `../TEMPORARY_OFFLINE_CAPABILITY_MATRIX.md`.
+recorded in `../docs/TEMPORARY_OFFLINE_CAPABILITY_MATRIX.md`.
 
 Track paired implementation in the repository-level `PORTAL_MOBILE_PARITY.md` and follow the shared design rules in `UI_UX_PARITY.md`.
 
@@ -60,8 +67,11 @@ npm start
 ```
 
 Authentication tokens are refreshed through the backend's rotating refresh
-token flow. The service worker caches the application shell and static assets,
-but never caches authenticated API responses.
+token flow. In the online mobile WebView, the current session is also sent to
+the native storage bridge when it becomes available; sign-out removes both
+current and legacy native access tokens. FULLY_OFFLINE does not send session
+tokens to the storage bridge. The service worker caches the application shell
+and static assets, but never caches authenticated API responses.
 
 ## Visual themes and layouts
 
@@ -325,7 +335,7 @@ Offline receipts retain the charge independently of optional delivery details.
 
 ## Independent POS delivery payment
 
-See [delivery payment workflow, financial rules, migration and offline behavior](../DELIVERY_PAYMENT.md).
+See [delivery payment workflow, financial rules, migration and offline behavior](../docs/DELIVERY_PAYMENT.md).
 
 ## Stock conversion setup
 
@@ -448,7 +458,7 @@ existing API and caches that collection separately for offline reads. Initial
 load time grows with the number of orders; offline filtering requires this
 collection to have been cached. Pending delivery changes are projected before
 filtering. API contracts, authorization and synchronization rules are unchanged.
-Standalone native mobile parity remains pending in `../PORTAL_MOBILE_PARITY.md`.
+Standalone native mobile parity remains pending in `../docs/PORTAL_MOBILE_PARITY.md`.
 Acceptance is covered in `e2e/transaction-history-filters.spec.ts` and
 `lib/transaction-history-filters.test.ts`.
 
@@ -464,4 +474,4 @@ The embedded mobile WebView shares this UI; standalone native parity is pending.
 
 ## AI chat shop scope
 
-All chat/history/delete/transcription requests carry the selected shop. Changing shop or merchant remounts the chat workspace and discards stale async responses. The backend enforces data access; server and client sanitize formatting HTML. Deploy with the matching backend; see [AI contract and rollout](../AI_CHAT_SECURITY.md).
+All chat/history/delete/transcription requests carry the selected shop. Changing shop or merchant remounts the chat workspace and discards stale async responses. The backend enforces data access; server and client sanitize formatting HTML. Deploy with the matching backend; see [AI contract and rollout](../docs/AI_CHAT_SECURITY.md).

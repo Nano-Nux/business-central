@@ -18,9 +18,7 @@ import { getPaginationPages, paginateItems } from "@/lib/list-pagination";
 import { useTranslation } from "@/lib/i18n";
 
 export function PageHeader({
-  eyebrow,
   title,
-  description,
   action,
 }: {
   eyebrow?: string;
@@ -30,12 +28,6 @@ export function PageHeader({
 }) {
   return (
     <header className="page-header">
-      {/* they are hidden to prevent clutter in UI. */}
-      {/* <div>
-        <p className="eyebrow">{eyebrow}</p>
-        
-        <p className="page-description">{description}</p>
-      </div> */}
       <h1>{title}</h1>
       {action && <div className="page-actions">{action}</div>}
     </header>
@@ -146,6 +138,7 @@ export function Button({
   icon,
   variant = "primary",
   disabled,
+  type,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: IconName;
@@ -153,7 +146,14 @@ export function Button({
 }) {
   const formSubmitting = useContext(FormSubmittingContext);
   return (
-    <button className={`button button-${variant}`} {...props} disabled={disabled || formSubmitting}>
+    <button
+      // Matches the HTML default so existing form submit buttons keep working;
+      // pass type="button" for actions inside forms.
+      type={type === "button" ? "button" : type === "reset" ? "reset" : "submit"}
+      className={`button button-${variant}`}
+      {...props}
+      disabled={disabled || formSubmitting}
+    >
       {icon && <Icon name={icon} size={18} />}
       <span>{children}</span>
     </button>
@@ -324,7 +324,12 @@ export function Modal({
             <h2>{title}</h2>
             {description && <p>{description}</p>}
           </div>
-          <button className="icon-button" onClick={onClose} aria-label={t("common.close", "Close")}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label={t("common.close", "Close")}
+          >
             <Icon name="close" />
           </button>
         </div>

@@ -51,6 +51,8 @@ import {
 } from "@/lib/theme-storage";
 
 import { useTranslation } from "@/lib/i18n";
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+import { confirmDialog, alertDialog } from "@/components/app-dialogs";
 
 export function SettingsPage() {
   const { isMerchant } = useAuth();
@@ -74,6 +76,30 @@ export function SettingsPage() {
         }
       />
       <div className="settings-grid">
+        {isMerchant && usingFullyOfflineNativeDatabase() && (
+          <Link href="/settings/device-modules" className="settings-card">
+            <span className="stat-icon mint">
+              <Icon name="store" />
+            </span>
+            <div>
+              <h2>Device modules</h2>
+              <p>Enable repair services for this shop.</p>
+            </div>
+            <Icon name="arrow" />
+          </Link>
+        )}
+        {isMerchant && usingFullyOfflineNativeDatabase() && (
+          <Link href="/settings/device-backup" className="settings-card">
+            <span className="stat-icon mint">
+              <Icon name="store" />
+            </span>
+            <div>
+              <h2>Device backup</h2>
+              <p>Export a password-protected copy of local business data.</p>
+            </div>
+            <Icon name="arrow" />
+          </Link>
+        )}
         {isMerchant && (
           <Link href="/settings/payment-types" className="settings-card">
             <span className="stat-icon mint">
@@ -565,7 +591,11 @@ function RepairFormSettingsPage() {
     event.preventDefault();
     if (!currentShop) return;
     try {
-      if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
+      if (
+        offline.status === "offline" &&
+        !usingFullyOfflineNativeDatabase() &&
+        (!offline.scope || !offline.storageAvailable)
+      ) {
         throw new Error("Offline storage is required to save this repair invoice setting.");
       }
       const update = {
@@ -613,7 +643,7 @@ function RepairFormSettingsPage() {
   }
   async function createDefinition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setMessage("Connect to update the shared form definition.");
       return;
     }
@@ -651,7 +681,7 @@ function RepairFormSettingsPage() {
     }
   }
   async function deactivate(id: string) {
-    if (offline.status === "offline") {
+    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
       setMessage("Connect to update the shared form definition.");
       return;
     }
@@ -793,7 +823,14 @@ function RepairFormSettingsPage() {
             </small>
           </span>
         </label>
-        <Button type="submit" disabled={offline.status === "offline" && !offline.storageAvailable}>
+        <Button
+          type="submit"
+          disabled={
+            offline.status === "offline" &&
+            !usingFullyOfflineNativeDatabase() &&
+            !offline.storageAvailable
+          }
+        >
           Save invoice display
         </Button>
         {message && <div className="notice">{message}</div>}
@@ -853,7 +890,10 @@ function RepairFormSettingsPage() {
             </span>
           </label>
         </div>
-        <Button type="submit" disabled={offline.status === "offline"}>
+        <Button
+          type="submit"
+          disabled={offline.status === "offline" && !usingFullyOfflineNativeDatabase()}
+        >
           Add form field
         </Button>
         {message && <div className="notice">{message}</div>}
@@ -1406,7 +1446,7 @@ export function PrinterSettingsPage() {
               />
             ) : (
               devices.map((device) => (
-                <button
+                <button type="button"
                   className={connected === device.id ? "connected" : ""}
                   key={device.id}
                   onClick={() => connect(device)}
@@ -1684,7 +1724,7 @@ export function ThemeCustomizationStudio({
   };
 
   const handleDeleteTheme = async (id: string, name: string) => {
-    if (!confirm(`Delete custom theme "${name}"?`)) return;
+    if (!await confirmDialog(`Delete custom theme "${name}"?`)) return;
     try {
       await remove(`/custom-themes/${id}`);
       const updated = merchantThemes.filter((t) => t.id !== id);
@@ -1693,7 +1733,7 @@ export function ThemeCustomizationStudio({
       setSaveStatus(`Theme "${name}" deleted.`);
       setTimeout(() => setSaveStatus(null), 3000);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to delete theme.");
+      await alertDialog(err instanceof Error ? err.message : "Failed to delete theme.");
     }
   };
 

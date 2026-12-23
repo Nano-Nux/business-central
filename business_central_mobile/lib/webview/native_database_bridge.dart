@@ -4,20 +4,39 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
+import 'package:cryptography/cryptography.dart' as cryptography;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/database/app_database.dart';
+import '../core/database/local_backup_file_service.dart';
+import '../core/database/local_encrypted_backup_service.dart';
 
 part 'transaction_corrections.dart';
+part 'local_portal_runtime.dart';
+part 'local_portal_catalog.dart';
+part 'local_portal_sales.dart';
+part 'local_portal_staff.dart';
+part 'local_portal_relations.dart';
+part 'local_portal_conversions.dart';
+part 'local_portal_services.dart';
+part 'local_portal_repairs.dart';
+part 'local_portal_reporting.dart';
+part 'local_portal_assets.dart';
 
 class NativeDatabaseBridge {
-  NativeDatabaseBridge({AppDatabase? database}) {
+  NativeDatabaseBridge({
+    AppDatabase? database,
+    LocalBackupFileService? backupFiles,
+  }) {
     _database = database;
+    _backupFiles = backupFiles ?? LocalBackupFileService();
   }
 
   static const channelName = 'BusinessCentralDatabaseChannel';
 
   AppDatabase? _database;
+  late final LocalBackupFileService _backupFiles;
+  bool localRuntimeOnly = false;
   Future<void> Function(String script)? _runJavaScript;
   static const _uuid = Uuid();
 
@@ -35,7 +54,12 @@ class NativeDatabaseBridge {
     if (database != null) _database = database;
   }
 
-  AppDatabase get _db => _database ??= AppDatabase();
+  AppDatabase get _db => _database ??= AppDatabase.shared();
+
+  @visibleForTesting
+  Future<Map<String, dynamic>> localRequestForTesting(
+    Map<String, dynamic> request,
+  ) => _localRequest(request);
 
   Future<void> handleMessage(JavaScriptMessage message) async {
     String requestId = '';
@@ -44,8 +68,17 @@ class NativeDatabaseBridge {
       requestId = request['id']?.toString() ?? '';
       final method = request['method']?.toString() ?? '';
       final payload = request['payload'] as Map<String, dynamic>? ?? {};
+      if (localRuntimeOnly && method != 'localRequest') {
+        throw StateError(
+          'Use the authenticated local runtime for database operations.',
+        );
+      }
+      if (!localRuntimeOnly && method == 'localRequest') {
+        throw StateError('The local runtime is disabled in ONLINE mode.');
+      }
 
       final result = switch (method) {
+        'localRequest' => await _localRequest(payload),
         'getProducts' => await _getProducts(payload),
         'saveProduct' => await _saveProduct(payload),
         'deleteProduct' => await _deleteProduct(payload),
@@ -74,7 +107,11 @@ class NativeDatabaseBridge {
       };
       await _resolve(requestId, result: result);
     } on Object catch (error) {
-      await _resolve(requestId, error: error.toString());
+      // StateError.toString() adds a "Bad state: " prefix meant for developers.
+      await _resolve(
+        requestId,
+        error: error is StateError ? error.message : error.toString(),
+      );
     }
   }
 
@@ -573,41 +610,44 @@ class NativeDatabaseBridge {
               ),
             );
 
-        // Record stock movement for offline balance deduction
-        await _db
-            .into(_db.localInventoryMovements)
-            .insert(
-              LocalInventoryMovementsCompanion.insert(
-                id: _uuid.v4(),
-                merchantId: merchantId,
-                shopId: shopId,
-                variantId: variantId,
-                movementType: 'SALE',
-                quantity: '-$quantity',
-                totalCost: lineTotal,
-                eventKey: 'pos_sale_${orderId}_$lineId',
-                orderLineId: Value(lineId),
-                occurredAt: now,
-                createdAt: now,
+        if (rawLine['stock_tracked'] != false) {
+          // Record stock movement for offline balance deduction
+          await _db
+              .into(_db.localInventoryMovements)
+              .insert(
+                LocalInventoryMovementsCompanion.insert(
+                  id: _uuid.v4(),
+                  merchantId: merchantId,
+                  shopId: shopId,
+                  variantId: variantId,
+                  movementType: 'SALE',
+                  quantity: '-$quantity',
+                  totalCost: lineTotal,
+                  eventKey: 'pos_sale_${orderId}_$lineId',
+                  orderLineId: Value(lineId),
+                  occurredAt: now,
+                  createdAt: now,
+                ),
+              );
+
+          // Deduct quantityOnHand in cachedCatalogVariants if row exists
+          final existingVariant = await (_db.select(
+            _db.cachedCatalogVariants,
+          )..where((t) => t.id.equals(variantId))).getSingleOrNull();
+          if (existingVariant != null &&
+              existingVariant.quantityOnHand != null) {
+            final currentQty =
+                double.tryParse(existingVariant.quantityOnHand!) ?? 0;
+            final updatedQty = (currentQty - quantity).toStringAsFixed(2);
+            await (_db.update(
+              _db.cachedCatalogVariants,
+            )..where((t) => t.id.equals(variantId))).write(
+              CachedCatalogVariantsCompanion(
+                quantityOnHand: Value(updatedQty),
+                updatedAt: Value(now),
               ),
             );
-
-        // Deduct quantityOnHand in cachedCatalogVariants if row exists
-        final existingVariant = await (_db.select(
-          _db.cachedCatalogVariants,
-        )..where((t) => t.id.equals(variantId))).getSingleOrNull();
-        if (existingVariant != null && existingVariant.quantityOnHand != null) {
-          final currentQty =
-              double.tryParse(existingVariant.quantityOnHand!) ?? 0;
-          final updatedQty = (currentQty - quantity).toStringAsFixed(2);
-          await (_db.update(
-            _db.cachedCatalogVariants,
-          )..where((t) => t.id.equals(variantId))).write(
-            CachedCatalogVariantsCompanion(
-              quantityOnHand: Value(updatedQty),
-              updatedAt: Value(now),
-            ),
-          );
+          }
         }
       }
 

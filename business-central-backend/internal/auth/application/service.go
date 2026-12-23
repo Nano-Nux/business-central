@@ -22,6 +22,17 @@ func NewService(port authoutbound.Repository) *Service {
 
 var _ authinbound.Authentication = (*Service)(nil)
 
+// ValidateMerchantStatusSession falls back to ordinary session validation for
+// repositories that do not implement the narrow status policy.
+func (s *Service) ValidateMerchantStatusSession(ctx context.Context, claims *dto.Claims) error {
+	if validator, ok := s.Repository.(interface {
+		ValidateMerchantStatusSession(context.Context, *dto.Claims) error
+	}); ok {
+		return validator.ValidateMerchantStatusSession(ctx, claims)
+	}
+	return s.Repository.ValidateSession(ctx, claims)
+}
+
 func (s *Service) CreateBusinessType(ctx context.Context, claims *dto.Claims, request dto.CreateBusinessTypeRequest) (dto.BusinessType, error) {
 	request.Code = strings.ToUpper(strings.TrimSpace(request.Code))
 	request.Name = strings.TrimSpace(request.Name)

@@ -27,9 +27,9 @@ export default function StoreOperations({ onOpenDemoModal }: StoreOperationsProp
       iconBg: "bg-emerald-600 text-white shadow-sm",
       subtitleColor: "text-emerald-700 font-bold",
       checkColor: "text-emerald-600",
-      desc: "Speed up lines and keep customers smiling. Barcode scanning and customer lookup happen in milliseconds. Accept cards, cash, or split tenders, and print ESC/POS thermal receipts with zero lag.",
+      desc: "Speed up lines and keep customers smiling. Use barcode scanning and customer lookup at checkout. Accept cards, cash, or split tenders, and print ESC/POS thermal receipts with zero lag.",
       points: [
-        "Sub-second barcode scanning across 80,000+ SKUs",
+        "Barcode scanning for catalog items",
         "Split-tender payments with automatic cash drawer kickout",
         "Unified customer history for instant return and warranty lookups",
         "Cashier shift reconciliation with variance tracking",
@@ -63,7 +63,7 @@ export default function StoreOperations({ onOpenDemoModal }: StoreOperationsProp
       iconBg: "bg-amber-600 text-white shadow-sm",
       subtitleColor: "text-amber-700 font-bold",
       checkColor: "text-amber-600",
-      desc: "Stop inventory shrinkage before it hurts your bottom line. Track stock balances across retail stores and central warehouses with immutable movement records and true First-In, First-Out (FIFO) profit margin accounting.",
+      desc: "Investigate stock discrepancies with movement history. Track stock balances across retail stores and central warehouses with immutable movement records and true First-In, First-Out (FIFO) profit margin accounting.",
       points: [
         "Store-to-store stock transfers with digital receipt confirmation",
         "Automated low-stock alerts before items sell out",
@@ -85,7 +85,7 @@ export default function StoreOperations({ onOpenDemoModal }: StoreOperationsProp
       points: [
         "Real-time daily sales and gross profit dashboards",
         "Developed AI-assisted business features with structured data queries and context-based responses",
-        "Never freezes: built-in offline protection keeps registers selling when internet cuts out",
+        "Queue eligible cash sales during connectivity outages",
         "Automatic background synchronization when Wi-Fi returns",
         "Role-based staff permissions preventing unauthorized discounts",
       ],

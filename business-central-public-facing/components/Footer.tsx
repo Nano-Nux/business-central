@@ -32,8 +32,8 @@ export default function Footer() {
 
             <p className="text-slate-400 text-xs leading-relaxed max-w-sm">
               The unified commerce, retail POS, and device repair operating
-              system. Sub-second checkout, multi-device diagnostics, real-time
-              FIFO inventory, and continuous offline reliability.
+              system. Barcode checkout, multi-device diagnostics, real-time
+              FIFO inventory, and offline workflows.
             </p>
 
             <div className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-[11px] text-slate-300 shadow-xs">
@@ -176,7 +176,7 @@ export default function Footer() {
                   href="#interactive-demo"
                   className="hover:text-white transition-colors"
                 >
-                  Sub-Second Checkout
+                  Barcode Checkout
                 </a>
               </li>
               <li>
@@ -184,7 +184,7 @@ export default function Footer() {
                   href="#offline-sync"
                   className="hover:text-white transition-colors"
                 >
-                  Zero-Downtime Offline
+                  Offline Cash Checkout
                 </a>
               </li>
               <li>

@@ -498,6 +498,16 @@ func (s *Service) BootstrapDefaultAdmin(ctx context.Context, email, password str
 }
 
 func (s *Service) ValidateSession(ctx context.Context, claims *Claims) error {
+	return s.validateSession(ctx, claims, false)
+}
+
+// ValidateMerchantStatusSession permits an inactive merchant only for the
+// status endpoint; identity and membership must still be active and match.
+func (s *Service) ValidateMerchantStatusSession(ctx context.Context, claims *Claims) error {
+	return s.validateSession(ctx, claims, true)
+}
+
+func (s *Service) validateSession(ctx context.Context, claims *Claims, allowInactiveMerchant bool) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -512,9 +522,9 @@ func (s *Service) ValidateSession(ctx context.Context, claims *Claims) error {
           FROM user_identities i
           JOIN user_memberships um ON um.identity_id = i.id
 		WHERE i.id = $1 AND i.is_active AND um.id = $2 AND um.merchant_id = $3 AND um.is_active
-		   AND EXISTS (SELECT 1 FROM merchants m WHERE m.id = um.merchant_id AND m.is_active)
+		   AND EXISTS (SELECT 1 FROM merchants m WHERE m.id = um.merchant_id AND (m.is_active OR $4::boolean))
 	)`
-	args := []any{claims.IdentityID, claims.MembershipID, claims.MerchantID}
+	args := []any{claims.IdentityID, claims.MembershipID, claims.MerchantID, allowInactiveMerchant}
 	if claims.PlatformAdmin {
 		query = `SELECT EXISTS (SELECT 1 FROM user_identities i JOIN platform_admin_identities pai ON pai.identity_id = i.id WHERE i.id = $1 AND i.is_active)`
 		args = []any{claims.IdentityID}
@@ -587,8 +597,22 @@ func (s *Service) ListMerchants(ctx context.Context, claims *Claims, query app.L
 
 func (s *Service) GetMerchant(ctx context.Context, claims *Claims) (Merchant, error) {
 	var merchant Merchant
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$2::text,true),set_config('app.merchant_id',$1::text,true)) SELECT m.id,m.name,m.slug,m.legal_name,m.default_currency_code,m.country_code,m.pos_complexity_level,m.business_central_pricing_model,COALESCE(m.ai_assistant_enabled,false),COALESCE(m.ai_usage_limit,50),COALESCE(m.ai_usage_count,0),m.is_active,m.created_at,m.updated_at FROM merchants m CROSS JOIN x WHERE m.id=$1::uuid`, claims.MerchantID, claims.IdentityID).Scan(&merchant.ID, &merchant.Name, &merchant.Slug, &merchant.LegalName, &merchant.DefaultCurrencyCode, &merchant.CountryCode, &merchant.POSComplexityLevel, &merchant.BusinessCentralPricingModel, &merchant.AIAssistantEnabled, &merchant.AIUsageLimit, &merchant.AIUsageCount, &merchant.IsActive, &merchant.CreatedAt, &merchant.UpdatedAt)
-	return merchant, err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return merchant, err
+	}
+	defer tx.Rollback(ctx)
+	if err = setContext(ctx, tx, claims); err != nil {
+		return merchant, err
+	}
+	err = tx.QueryRow(ctx, `SELECT m.id,m.name,m.slug,m.legal_name,m.default_currency_code,m.country_code,m.pos_complexity_level,m.business_central_pricing_model,COALESCE(m.ai_assistant_enabled,false),COALESCE(m.ai_usage_limit,50),COALESCE(m.ai_usage_count,0),m.is_active,m.created_at,m.updated_at FROM merchants m WHERE m.id=$1::uuid`, claims.MerchantID).Scan(&merchant.ID, &merchant.Name, &merchant.Slug, &merchant.LegalName, &merchant.DefaultCurrencyCode, &merchant.CountryCode, &merchant.POSComplexityLevel, &merchant.BusinessCentralPricingModel, &merchant.AIAssistantEnabled, &merchant.AIUsageLimit, &merchant.AIUsageCount, &merchant.IsActive, &merchant.CreatedAt, &merchant.UpdatedAt)
+	if err != nil {
+		return merchant, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return merchant, err
+	}
+	return merchant, nil
 }
 
 func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID string, request UpdateMerchantRequest) (Merchant, error) {

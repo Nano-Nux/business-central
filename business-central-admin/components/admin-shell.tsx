@@ -83,7 +83,7 @@ export function AdminShell({
               <small>{session.user.email}</small>
             </div>
           </div>
-          <button
+          <button type="button"
             className="link-button"
             onClick={() => {
               localStorage.removeItem("bc_admin_session");

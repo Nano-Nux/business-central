@@ -51,7 +51,7 @@ class NetworkDeniedClient implements NetworkClient {
 class OnlineNetworkClient implements NetworkClient {
   OnlineNetworkClient(this.baseUri, {Dio? dio, NetworkGate? gate})
     : _dio = dio ?? Dio(),
-      _gate = gate ?? NetworkGate();
+      _gate = gate ?? NetworkGate(initiallyConnected: true);
   final Uri baseUri;
   final Dio _dio;
   final NetworkGate _gate;

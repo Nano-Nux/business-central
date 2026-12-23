@@ -14,7 +14,7 @@ Public-facing enterprise advertisement, product demonstration, and marketing web
 This project showcases the complete enterprise capabilities of Business Central:
 
 1. **Header & Navigation (`Navbar.tsx`)**: Clean navigation header with live system status badge, capability dropdowns, and mobile menu.
-2. **Hero Section (`Hero.tsx`)**: High-impact editorial headline, business owner operational metrics (sub-second checkout, 0 lost sales offline, 100% audit, role-based controls), and clear conversion CTAs.
+2. **Hero Section (`Hero.tsx`)**: Overview of barcode checkout, supported offline selling, FIFO movement history, and role-based access.
 3. **Interactive Simulator (`HeroInteractiveSimulator.tsx`)**: Centerpiece multi-tab operational simulator:
    - *Omnichannel POS*: Touch catalog, live cart calculations, split-tender selection, and instant thermal receipt preview.
    - *Device Repair Hub*: Multi-device intake ticket with 20-point diagnostics, status stepper, and FIFO parts cost deduction.
@@ -25,11 +25,10 @@ This project showcases the complete enterprise capabilities of Business Central:
 6. **Offline Protection Deep-Dive (`OfflineSyncDeepDive.tsx`)**: Practical breakdown of continuous offline selling and standalone offline mode for remote sites.
 7. **ROI Calculator (`RoiCalculator.tsx`)**: Interactive sliders for stores, monthly orders, and technicians estimating annual staff labor savings and outage protection.
 8. **Vendor Comparison Matrix (`ComparisonTable.tsx`)**: Objective comparison against legacy POS, generic ERPs, and niche repair software, including native AI-assisted business query intelligence.
-9. **Customer Stories & Metrics (`TestimonialsAndMetrics.tsx`)**: Retail and repair operator testimonials with verified production metrics.
-10. **Transparent Pricing (`PricingSection.tsx`)**: Clear tiers at MMK 80,000 / MMK 150,000 / MMK 400,000 per month with annual savings toggle and AI-assisted business intelligence included.
-11. **Store Owner FAQ (`FaqSection.tsx`)**: Searchable accordion answering key operational questions on offline reliability, hardware compatibility, data migration, and AI-assisted tools.
-12. **Demo Scheduling (`DemoModal.tsx` / `ReceptionistWidget.tsx`)**: Shared AI support chat and real Calendar slot selection with visitor-confirmed booking.
-13. **Global Footer (`Footer.tsx`)**: Structured site links and operational badges.
+9. **Transparent Pricing (`PricingSection.tsx`)**: Clear tiers at MMK 80,000 / MMK 150,000 / MMK 400,000 per month with annual savings toggle and AI-assisted business intelligence included.
+10. **Store Owner FAQ (`FaqSection.tsx`)**: Searchable accordion answering key operational questions on offline reliability, hardware compatibility, data migration, and AI-assisted tools.
+11. **Demo Scheduling (`DemoModal.tsx` / `ReceptionistWidget.tsx`)**: Shared AI support chat and real Calendar slot selection with visitor-confirmed booking.
+12. **Global Footer (`Footer.tsx`)**: Structured site links and operational badges.
 
 ## Scope Rule
 

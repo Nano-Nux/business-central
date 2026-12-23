@@ -401,6 +401,7 @@ type RepairPresetRequest struct {
 }
 
 type RepairTicketPartRequest struct {
+	AssetID     *string `json:"asset_id,omitempty"`
 	WorkItemID  *string `json:"work_item_id,omitempty"`
 	VariantID   string  `json:"variant_id"`
 	Quantity    string  `json:"quantity"`
@@ -558,6 +559,7 @@ type RepairDiagnosticRequest struct {
 }
 
 type RepairPart struct {
+	AssetID                *string `json:"asset_id,omitempty"`
 	ID                     string  `json:"id"`
 	MerchantID             string  `json:"merchant_id"`
 	RepairOrderID          string  `json:"repair_order_id"`
@@ -571,6 +573,7 @@ type RepairPart struct {
 }
 
 type RepairPartRequest struct {
+	AssetID                *string `json:"asset_id,omitempty"`
 	RepairOrderID          string  `json:"repair_order_id"`
 	WorkItemID             *string `json:"work_item_id,omitempty"`
 	VariantID              *string `json:"variant_id,omitempty"`
