@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,11 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"business-central-backend/internal/portalbundle"
 	"github.com/gofiber/fiber/v3"
 )
 
 type BundleHandler struct {
 	bundlesDir string
+	remote     *portalbundle.Filer
 
 	mu     sync.Mutex
 	cached *bundleInfo
@@ -38,12 +41,14 @@ type bundleInfo struct {
 	modTime  time.Time
 }
 
-func NewBundleHandler(bundlesDir string) *BundleHandler {
+// NewBundleHandler offers portal_bundle.zip from bundlesDir. Without that file it
+// offers the update published to remote, which may be nil.
+func NewBundleHandler(bundlesDir string, remote *portalbundle.Filer) *BundleHandler {
 	if bundlesDir == "" {
 		bundlesDir = "./data/bundles"
 	}
 	_ = os.MkdirAll(bundlesDir, 0755)
-	return &BundleHandler{bundlesDir: bundlesDir}
+	return &BundleHandler{bundlesDir: bundlesDir, remote: remote}
 }
 
 func (b *BundleHandler) RegisterRoutes(r fiber.Router) {
@@ -54,6 +59,29 @@ func (b *BundleHandler) RegisterRoutes(r fiber.Router) {
 func (b *BundleHandler) getVersion(c fiber.Ctx) error {
 	bundlePath := filepath.Join(b.bundlesDir, "portal_bundle.zip")
 	info, err := b.inspect(bundlePath)
+	if err != nil && b.remote != nil {
+		release, remoteErr := b.remote.Latest()
+		if remoteErr == nil {
+			return c.JSON(map[string]any{
+				"data": map[string]any{
+					"version":      release.Version,
+					"release":      release.Release,
+					"built_at":     release.BuiltAt,
+					"native_api":   release.NativeAPI,
+					"notes":        release.Notes,
+					"available":    true,
+					"sha256":       release.SHA256,
+					"size_bytes":   release.SizeBytes,
+					"download_url": "/api/v1/portal-bundle/download",
+					"released_at":  release.PublishedAt.UTC(),
+				},
+			})
+		}
+		// Not "no update": the app would tell people that they are up to date.
+		if !errors.Is(remoteErr, portalbundle.ErrNotPublished) {
+			return bundleUnavailable(c)
+		}
+	}
 	if err != nil {
 		return c.JSON(map[string]any{
 			"data": map[string]any{
@@ -128,13 +156,36 @@ func readBundleManifest(path string) (bundleManifest, error) {
 func (b *BundleHandler) downloadBundle(c fiber.Ctx) error {
 	bundlePath := filepath.Join(b.bundlesDir, "portal_bundle.zip")
 	if _, err := os.Stat(bundlePath); err != nil {
+		if b.remote != nil {
+			release, remoteErr := b.remote.Latest()
+			if remoteErr == nil {
+				var archive io.ReadCloser
+				if archive, remoteErr = b.remote.Open(release); remoteErr == nil {
+					setBundleHeaders(c)
+					return c.SendStream(archive, int(release.SizeBytes))
+				}
+			}
+			if !errors.Is(remoteErr, portalbundle.ErrNotPublished) {
+				return bundleUnavailable(c)
+			}
+		}
 		return c.Status(404).JSON(map[string]any{
 			"error": map[string]any{"code": "NOT_FOUND", "message": "Portal bundle file not found."},
 		})
 	}
+	setBundleHeaders(c)
+	return c.SendFile(bundlePath)
+}
+
+func setBundleHeaders(c fiber.Ctx) {
 	c.Set("Content-Type", "application/zip")
 	c.Set("Content-Disposition", `attachment; filename="portal_bundle.zip"`)
-	return c.SendFile(bundlePath)
+}
+
+func bundleUnavailable(c fiber.Ctx) error {
+	return c.Status(503).JSON(map[string]any{
+		"error": map[string]any{"code": "BUNDLE_STORAGE_UNAVAILABLE", "message": "The file server is not reachable. Try again later."},
+	})
 }
 
 func computeFileSHA256(path string) (string, error) {

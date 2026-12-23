@@ -409,6 +409,7 @@ All routes below are under `/api/v1` unless noted.
 - Portal bundle (public, no bearer token): `GET /portal-bundle/version`,
   `GET /portal-bundle/download`. The version response describes the uploaded
   archive (`version`, `built_at`, `native_api`, `sha256`, `size_bytes`, `notes`).
+  Both return `503 BUNDLE_STORAGE_UNAVAILABLE` when the file server is unreachable.
 - Promotions and pricing: `PATCH|DELETE /promotions/{id}`;
   `DELETE /promotions/codes/{id}`; `POST /promotions/products` and
   `DELETE /promotions/products/{id}`; `PATCH|DELETE /pricing/price-lists/{id}`;
