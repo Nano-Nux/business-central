@@ -1163,7 +1163,7 @@ paths:
     get:
       tags: [Portal Bundle]
       summary: Get the current portal bundle version
-      description: Public route. No bearer token is required. When no bundle file exists, available is false and the version is the fallback 1.0.0.
+      description: Public route. No bearer token is required. When no bundle file exists, available is false and the version is the fallback 1.0.0. The manifest fields release, built_at, native_api and notes come from the archive; built_at and native_api are 0 when it has no manifest, and apps ignore such an archive.
       operationId: getPortalBundleVersion
       security: []
       responses:
@@ -4064,6 +4064,10 @@ components:
         size_bytes: { type: integer, format: int64 }
         download_url: { type: string }
         released_at: { $ref: '#/components/schemas/Timestamp' }
+        release: { type: string, description: Portal package version shown to people }
+        built_at: { type: integer, format: int64, description: Build time in Unix seconds; a higher value is newer }
+        native_api: { type: integer, description: Native bridge level an installed app must provide }
+        notes: { type: string }
     PromotionRequest:
       type: object
       required: [name, promotion_type, value]

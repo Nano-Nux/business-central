@@ -117,7 +117,7 @@ func main() {
 		Receptionist:    &receptionisthttp.Handler{Service: receptionist, AdminURL: cfg.ReceptionistAdminURL, CallbackURL: cfg.ReceptionistGoogleRedirectURL},
 		Authentication:  authapp.NewService(authService),
 		Backup:          backupService,
-		BundlesDir:      "./data/bundles",
+		BundlesDir:      cfg.PortalBundlesDir,
 		Catalog:         catalogapp.NewService(catalogpostgres.NewRepository(pool), imageStorage),
 		Media:           media.NewService(imageStorage),
 		POS:             posapp.NewService(pospostgres.NewRepository(pool)),

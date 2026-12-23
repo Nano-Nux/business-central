@@ -52,6 +52,7 @@ import {
 
 import { useTranslation } from "@/lib/i18n";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+import { appUpdatesSupported } from "@/lib/app-update";
 import { confirmDialog, alertDialog } from "@/components/app-dialogs";
 
 export function SettingsPage() {
@@ -179,6 +180,18 @@ export function SettingsPage() {
           </div>
           <Icon name="arrow" />
         </Link>
+        {appUpdatesSupported() && (
+          <Link href="/settings/app-update" className="settings-card">
+            <span className="stat-icon mint">
+              <Icon name="settings" />
+            </span>
+            <div>
+              <h2>{t("settings.app_update.title")}</h2>
+              <p>{t("settings.app_update.description")}</p>
+            </div>
+            <Icon name="arrow" />
+          </Link>
+        )}
         {isMerchant && (
           <Link href="/settings/application" className="settings-card">
             <span className="stat-icon amber">

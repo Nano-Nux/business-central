@@ -3,9 +3,14 @@ import { fileURLToPath } from "node:url";
 import { resolve, dirname, relative, sep } from "node:path";
 import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { zipSync } from "fflate";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(root, "../business_central_mobile/assets/portal");
+// Raise together with portalNativeApi in the mobile portal_update_service.dart
+// when the portal starts needing a new native bridge. Installed apps with a lower
+// number are then told to install a new app instead of receiving this patch.
+const NATIVE_API = 1;
 // Reuse the portal React screens and CSS. Only navigation/image transport differs
 // from the server-hosted Next build; runtime entity IDs remain fully dynamic.
 await build({
@@ -69,10 +74,28 @@ await collect(output);
 files.sort();
 const digest = createHash("sha256");
 for (const file of files) digest.update(file).update(await readFile(resolve(output, file)));
-await writeFile(
-  resolve(output, "manifest.json"),
-  JSON.stringify({ version: digest.digest("hex"), files }, null, 2),
+const { version: release } = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
+const manifest = JSON.stringify(
+  {
+    version: digest.digest("hex"),
+    release,
+    built_at: Math.floor(Date.now() / 1000),
+    native_api: NATIVE_API,
+    notes: (process.env.RELEASE_NOTES ?? "").trim(),
+    files,
+  },
+  null,
+  2,
 );
+await writeFile(resolve(output, "manifest.json"), manifest);
+// The same assets as an in-app update. Upload this file to the backend's
+// PORTAL_BUNDLES_DIR to offer it to installed apps.
+const archive = { "manifest.json": Buffer.from(manifest) };
+for (const file of files) archive[file] = await readFile(resolve(output, file));
+const patch = resolve(root, "mobile-dist/portal_bundle.zip");
+await mkdir(dirname(patch), { recursive: true });
+await writeFile(patch, zipSync(archive));
+console.log(`In-app update: ${patch}`);
 // Flutter does not recursively include nested asset directories. Generate the
 // asset list from the build, so every chunk/font/image is packaged.
 const pubspec = resolve(root, "../business_central_mobile/pubspec.yaml");

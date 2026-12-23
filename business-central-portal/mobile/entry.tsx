@@ -6,6 +6,8 @@ import { OfflineProvider } from "../lib/offline";
 import { I18nProvider } from "../lib/i18n";
 import { ThemeSync } from "../components/theme-sync";
 import { AppShell } from "../components/app-shell";
+import { AppDialogHost } from "../components/app-dialogs";
+import { AppUpdateHost } from "../components/app-update";
 import { lockAfterAppClosed } from "../lib/device-access";
 import { Redirect, usePathname } from "./navigation";
 import "../app/globals.css";
@@ -80,6 +82,8 @@ createRoot(document.getElementById("root")!).render(
           </ShopProvider>
         </OfflineProvider>
       </AuthProvider>
+      <AppDialogHost />
+      <AppUpdateHost />
     </I18nProvider>
   </>,
 );

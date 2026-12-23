@@ -179,6 +179,32 @@ export const en = {
         description: "Fault presets and repair intake defaults.",
       },
     },
+    app_update: {
+      title: "App update",
+      description: "Get the newest screens and fixes without reinstalling the app.",
+      available: "Update available",
+      prompt:
+        "A new version is ready. The app downloads it and reopens this screen. Finish what you are typing first. If you cancel, you can update later in Settings > App update.",
+      install: "Update now",
+      installing: "Updating the app",
+      keep_open: "Keep the app open. It restarts by itself when the update is ready.",
+      downloading: "Downloading update…",
+      finishing: "Checking and installing…",
+      done: "App updated",
+      notification_failed: "The app could not be updated",
+      installed: "Installed version",
+      up_to_date: "Up to date",
+      check: "Check for updates",
+      checking: "Checking…",
+      unsupported: "This device does not need in-app updates, or they are not available here.",
+      app_required:
+        "This update needs a newer version of the app itself. Install the latest app first.",
+      failed_before:
+        "This update did not start correctly last time, so the previous version was restored. You can try again.",
+      error_offline: "Can't reach the update server. Check the internet connection and try again.",
+      error_invalid: "The downloaded update was damaged and was not installed. Try again.",
+      error_failed: "The update could not be installed. Your current version still works.",
+    },
     language: {
       title: "Language setting",
       eyebrow: "Settings",

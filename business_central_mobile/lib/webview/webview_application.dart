@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../core/bundle/portal_update_service.dart';
 import '../core/database/app_database.dart';
 import '../core/network/network_boundary.dart';
 import '../core/security/silent_license_validator.dart';
@@ -14,6 +15,7 @@ import 'native_printer_bridge.dart';
 import 'native_refresh_bridge.dart';
 import 'native_scanner_bridge.dart';
 import 'native_storage_bridge.dart';
+import 'native_update_bridge.dart';
 
 /// Limits automatic recovery to the short window where a WebView may report a
 /// transient main-frame failure before its persisted service worker is ready.
@@ -79,12 +81,14 @@ class WebViewApplication extends StatelessWidget {
     required this.portalUrl,
     this.backendUrl,
     this.fullyOffline = false,
+    this.updates,
     super.key,
   });
 
   final String portalUrl;
   final String? backendUrl;
   final bool fullyOffline;
+  final PortalUpdateService? updates;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -95,6 +99,7 @@ class WebViewApplication extends StatelessWidget {
       portalUrl: portalUrl,
       backendUrl: backendUrl,
       fullyOffline: fullyOffline,
+      updates: updates,
     ),
   );
 }
@@ -104,11 +109,13 @@ class _PortalWebView extends StatefulWidget {
     required this.portalUrl,
     this.backendUrl,
     this.fullyOffline = false,
+    this.updates,
   });
 
   final String portalUrl;
   final String? backendUrl;
   final bool fullyOffline;
+  final PortalUpdateService? updates;
 
   @override
   State<_PortalWebView> createState() => _PortalWebViewState();
@@ -373,6 +380,7 @@ class _PortalWebViewState extends State<_PortalWebView> {
   final NativeDatabaseBridge _databaseBridge = NativeDatabaseBridge();
   final NativeFileSelectorBridge _fileSelectorBridge =
       NativeFileSelectorBridge();
+  NativeUpdateBridge? _updateBridge;
   SilentLicenseValidator? _licenseValidator;
   bool _isLockedDown = false;
   String? _lockReason;
@@ -473,8 +481,21 @@ class _PortalWebViewState extends State<_PortalWebView> {
           ..addJavaScriptChannel(
             NativeRefreshBridge.channelName,
             onMessageReceived: _refreshBridge.handleMessage,
-          )
-          ..loadRequest(uri);
+          );
+    if (widget.updates case final updates?) {
+      final bridge = _updateBridge = NativeUpdateBridge(
+        updates,
+        isForeground: () => switch (WidgetsBinding.instance.lifecycleState) {
+          null || AppLifecycleState.resumed => true,
+          _ => false,
+        },
+      );
+      _controller.addJavaScriptChannel(
+        NativeUpdateBridge.channelName,
+        onMessageReceived: bridge.handleMessage,
+      );
+    }
+    _controller.loadRequest(uri);
     _installJavaScriptDialogHandlers();
 
     final backendUri = Uri.tryParse(widget.backendUrl ?? '');
@@ -508,6 +529,7 @@ class _PortalWebViewState extends State<_PortalWebView> {
 
     _printerBridge.attach(_controller);
     _refreshBridge.attach(_controller);
+    _updateBridge?.attach(_controller);
     _scannerBridge.attach(_controller);
     _storageBridge.attach(_controller, licenseValidator: _licenseValidator);
     _databaseBridge.attach(_controller);
@@ -648,6 +670,7 @@ class _PortalWebViewState extends State<_PortalWebView> {
   @override
   void dispose() {
     _navigationRetryTimer?.cancel();
+    _updateBridge?.dispose();
     _licenseValidator?.stopPeriodicHeartbeat();
     if (_portalUri != null) _printerBridge.close();
     super.dispose();

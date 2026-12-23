@@ -26,6 +26,7 @@ Future<void> main() async {
         portalUrl: portalUrl,
         backendUrl: configuration.backendUri?.toString(),
         fullyOffline: configuration.isFullyOffline,
+        updates: PackagedPortal.updates,
       ),
     );
   } on Object catch (error) {
