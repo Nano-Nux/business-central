@@ -5,6 +5,7 @@
 | Feature | Portal / design reference | Embedded mobile | Acceptance |
 | --- | --- | --- | --- |
 | Local encrypted backup export | Shared Settings → Device backup form; owner only, password confirmation | Native encrypted SQLite snapshot shared through the device file sheet; intentionally available only in FULLY_OFFLINE | Native authorization/encryption/cancellation tests; device file-sheet acceptance pending |
+| In-app updates | Shared popup and Settings → App update; hidden in the hosted portal, which is always current | Android ONLINE downloads, verifies and reloads the packaged portal, with automatic restore; intentionally unavailable in FULLY_OFFLINE | Native install/rejection/restore tests and packaged-portal browser flow; Android device acceptance pending |
 | Embedded repair/service runtime | Existing repair desk, catalog, presets, specification forms and ticket editor | In progress: canonical local orders/payments with service and repair extensions; same status, part, billing and refund rules | Native lifecycle, money, inventory, tenant and browser acceptance required |
 | Embedded serialized inventory | Shared receiving, stock asset/barcode and POS workflows | In progress: traceable per-unit receipt, barcode assignment and sale | Duplicate serial, stock/cost, rollback and tenant acceptance required |
 

@@ -15,6 +15,7 @@ class PortalBundleManager {
   final Dio _dio;
 
   HttpServer? _localServer;
+  Directory? _bundleDir;
   int? get localServerPort => _localServer?.port;
   String? get localServerUrl =>
       _localServer != null ? 'http://127.0.0.1:${_localServer!.port}' : null;
@@ -23,6 +24,12 @@ class PortalBundleManager {
 
   String get _normalizedBaseUrl =>
       baseUri.toString().replaceFirst(RegExp(r'/$'), '');
+
+  String get downloadUrl => '$_normalizedBaseUrl/portal-bundle/download';
+
+  /// Switches the running server to another bundle. The origin stays the same,
+  /// so sessions, preferences and queued work in the WebView are kept.
+  void serveFrom(Directory bundleDir) => _bundleDir = bundleDir;
 
   Future<String?> getInstalledVersion() async {
     final row = await (database.select(
@@ -88,6 +95,7 @@ class PortalBundleManager {
         'globalThis.BusinessCentralApiUrl = ${configured(apiUrl)};\n'
         'globalThis.BusinessCentralFileServerUrl = ${configured(fileServerUrl)};\n';
     _localServer = server;
+    _bundleDir = bundleDir;
 
     server.listen((HttpRequest request) async {
       try {
@@ -121,14 +129,15 @@ class PortalBundleManager {
         }
 
         final safePath = path;
-        var targetFile = File('${bundleDir.path}$safePath');
+        final bundlePath = _bundleDir!.path;
+        var targetFile = File('$bundlePath$safePath');
 
         if (!await targetFile.exists()) {
-          final htmlFallback = File('${bundleDir.path}$safePath.html');
+          final htmlFallback = File('$bundlePath$safePath.html');
           if (await htmlFallback.exists()) {
             targetFile = htmlFallback;
           } else if (!safePath.split('/').last.contains('.')) {
-            targetFile = File('${bundleDir.path}/index.html');
+            targetFile = File('$bundlePath/index.html');
           }
         }
 

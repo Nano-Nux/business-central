@@ -82,6 +82,7 @@ if ! id cloudflared >/dev/null 2>&1; then
 fi
 
 mkdir -p "$APP_ROOT/bin" "$APP_ROOT/releases" "$CONFIG_ROOT" "$CLOUDFLARED_ROOT" \
+  "$HDD_ROOT/bundles" \
   "$HDD_ROOT/postgresql/data" \
   "$HDD_ROOT/seaweedfs/master" \
   "$HDD_ROOT/seaweedfs/volume" \
@@ -253,6 +254,7 @@ if [ ! -f "$BACKEND_ENV" ]; then
     printf 'export CORS_ORIGIN=%s\n' "$(quote_for_shell "$CORS_ORIGIN")"
     printf 'export SEAWEEDFS_FILER_URL=%s\n' "$(quote_for_shell http://127.0.0.1:8888)"
     printf 'export SEAWEEDFS_FILER_AUTHORIZATION=%s\n' "$(quote_for_shell "${SEAWEEDFS_FILER_AUTHORIZATION:-}")"
+    printf 'export PORTAL_BUNDLES_DIR=%s\n' "$(quote_for_shell "$HDD_ROOT/bundles")"
     printf 'export JWT_SECRET=%s\n' "$(quote_for_shell "$jwt_secret")"
     printf 'export ACCESS_TOKEN_TTL=%s\n' "$(quote_for_shell 24h)"
     printf 'export REFRESH_TOKEN_TTL=%s\n' "$(quote_for_shell 336h)"

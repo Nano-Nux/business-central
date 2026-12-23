@@ -407,7 +407,8 @@ All routes below are under `/api/v1` unless noted.
   `application/octet-stream` with `X-Backup-ID`, `X-Backup-Checksum`, and
   `X-Device-ID` headers. The upload response includes `file_path`.
 - Portal bundle (public, no bearer token): `GET /portal-bundle/version`,
-  `GET /portal-bundle/download`.
+  `GET /portal-bundle/download`. The version response describes the uploaded
+  archive (`version`, `built_at`, `native_api`, `sha256`, `size_bytes`, `notes`).
 - Promotions and pricing: `PATCH|DELETE /promotions/{id}`;
   `DELETE /promotions/codes/{id}`; `POST /promotions/products` and
   `DELETE /promotions/products/{id}`; `PATCH|DELETE /pricing/price-lists/{id}`;

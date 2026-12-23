@@ -97,8 +97,8 @@ and the native database bridge rejects raw/legacy SQL methods in this mode.
 Heartbeat, OTA download and cloud backup services are not started by this entry
 point. Existing ONLINE behavior remains available by selecting ONLINE in `.env`.
 
-ONLINE opens the same packaged portal on Android (hosted on iOS); OTA bundle installation and cloud backup are
-not wired. The bundle prototype lacks verified atomic installation and rollback.
+ONLINE opens the same packaged portal on Android (hosted on iOS) and can replace it through
+[in-app updates](IN_APP_UPDATES.md); FULLY_OFFLINE never does. Cloud backup is not wired.
 The cloud prototype does not represent hosted portal state and is not a safe
 recovery path. See [backup and recovery](BACKUP_RECOVERY.md).
 

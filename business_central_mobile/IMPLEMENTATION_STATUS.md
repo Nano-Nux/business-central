@@ -5,7 +5,7 @@
 ONLINE heartbeat sends the status request using the hosted portal token and
 reads the backend response envelope. Expired/revoked tokens are handled by the
 portal; a previously locked device with an expired token needs a recovery path.
-ONLINE OTA and cloud backup prototypes are not wired and are not operational.
+Android ONLINE installs in-app portal updates (docs/IN_APP_UPDATES.md); device acceptance is pending. The cloud backup prototype is not wired.
 FULLY_OFFLINE encrypted export has no supported restore: snapshot attribution is
 incomplete and the low-level merge cannot safely replace a database. See
 `docs/BACKUP_RECOVERY.md`. Device acceptance remains outstanding. Historical
