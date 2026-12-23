@@ -579,7 +579,23 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 		var line saleLine
 		line.variantID = requested.VariantID
 		line.quantity = strconv.FormatFloat(quantity, 'f', 6, 64)
-		err = tx.QueryRow(ctx, `SELECT pv.name,pv.base_unit_id,pv.is_stock_tracked,COALESCE((SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1),0)::text FROM product_variants pv JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id WHERE pv.merchant_id=$1::uuid AND pv.id=$2 AND p.is_active`, c.MerchantID, requested.VariantID).Scan(&line.description, &line.unitID, &line.stockTracked, &line.unitPrice)
+		var requiresAsset bool
+		err = tx.QueryRow(ctx, `
+			SELECT pv.name, pv.base_unit_id, pv.is_stock_tracked,
+			       COALESCE(vip.track_serials OR vip.track_unique_assets, false),
+			       COALESCE((
+			            SELECT pp.amount
+			              FROM product_prices pp
+			              JOIN price_lists pl ON pl.merchant_id = pp.merchant_id AND pl.id = pp.price_list_id
+			             WHERE pp.merchant_id = pv.merchant_id AND pp.variant_id = pv.id AND pl.is_default
+			               AND pp.valid_from <= now() AND (pp.valid_until IS NULL OR pp.valid_until > now())
+			             ORDER BY pp.valid_from DESC LIMIT 1
+			       ), 0)::text
+			  FROM product_variants pv
+			  JOIN products p ON p.merchant_id = pv.merchant_id AND p.id = pv.product_id
+			  LEFT JOIN variant_inventory_policies vip ON vip.merchant_id = pv.merchant_id AND vip.variant_id = pv.id
+			 WHERE pv.merchant_id = $1::uuid AND pv.id = $2 AND p.is_active`,
+			c.MerchantID, requested.VariantID).Scan(&line.description, &line.unitID, &line.stockTracked, &requiresAsset, &line.unitPrice)
 		if err != nil {
 			return SaleOrder{}, app.NewError("VALIDATION_ERROR", "A sale item is missing, inactive, or not available to this merchant.", 400)
 		}
@@ -596,6 +612,9 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 		}
 		line.gross = money(quantity * price)
 		subtotal = money(subtotal + line.gross)
+		if line.stockTracked && requiresAsset && strings.TrimSpace(requested.AssetID) == "" {
+			return SaleOrder{}, app.Validation("Select the specific stock item for this sale.", nil)
+		}
 		if strings.TrimSpace(requested.AssetID) != "" {
 			line.assetID = strings.TrimSpace(requested.AssetID)
 			var assetStatus string

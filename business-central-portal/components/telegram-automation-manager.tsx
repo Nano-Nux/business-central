@@ -86,7 +86,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   const { t } = useTranslation();
   const [result, setResult] = useState("");
   return (
-    <button
+    <button type="button"
       className="button button-secondary"
       onClick={async () => {
         try {
@@ -158,7 +158,7 @@ function GroupUsers({ groupID, busy, action }: { groupID: string; busy: string; 
                   {u.can_create_orders ? t("telegram.authorized") : t("telegram.revoked")}
                 </Badge>
                 {u.can_create_orders && (
-                  <button
+                  <button type="button"
                     className={styles.dangerLink}
                     disabled={!!busy}
                     onClick={() =>
@@ -302,7 +302,7 @@ function TelegramWorkspace({
     );
   }
   const connectButton = isMerchant ? (
-    <button
+    <button type="button"
       className="button button-primary"
       onClick={createPairing}
       disabled={!shopID || !botName || !!busy}
@@ -422,7 +422,7 @@ function TelegramWorkspace({
                 />
               )}
             </div>
-            <button className={styles.textButton} onClick={() => setView("guide")}>
+            <button type="button" className={styles.textButton} onClick={() => setView("guide")}>
               {t("telegram.view_setup_instructions")} <Icon name="arrow" size={14} />
             </button>
           </div>
@@ -437,7 +437,7 @@ function TelegramWorkspace({
               ["guide", t("telegram.setup_guide"), null],
             ] as const
           ).map(([id, label, count]) => (
-            <button
+            <button type="button"
               key={id}
               aria-pressed={view === id}
               onClick={() => setView(id)}
@@ -493,7 +493,7 @@ function TelegramWorkspace({
               </div>
               <div className={styles.emptyActions}>
                 {connectButton}
-                <button className="button button-secondary" onClick={() => setView("guide")}>
+                <button type="button" className="button button-secondary" onClick={() => setView("guide")}>
                   <Icon name="book" size={16} />
                   {t("telegram.read_setup_guide")}
                 </button>
@@ -507,7 +507,7 @@ function TelegramWorkspace({
                   <span>{groups.data.length}</span>
                 </div>
                 {groups.data.map((g) => (
-                  <button
+                  <button type="button"
                     key={g.id}
                     aria-pressed={selected?.id === g.id}
                     className={`${styles.groupCard} ${selected?.id === g.id ? styles.selectedGroup : ""}`}
@@ -630,7 +630,7 @@ function TelegramWorkspace({
                     </button>
                   </div>
                   <div className={styles.groupActions}>
-                    <button
+                    <button type="button"
                       className="button button-secondary"
                       disabled={!!busy}
                       onClick={() =>
@@ -644,7 +644,7 @@ function TelegramWorkspace({
                         ? t("telegram.refreshing")
                         : t("telegram.refresh_health")}
                     </button>
-                    <button
+                    <button type="button"
                       className="button button-secondary"
                       disabled={!!busy}
                       onClick={() =>
@@ -660,7 +660,7 @@ function TelegramWorkspace({
                         : t("telegram.pause")}
                     </button>
                     {isMerchant && (
-                      <button
+                      <button type="button"
                         className="button button-secondary"
                         disabled={!!busy || !botName}
                         onClick={() =>
@@ -677,7 +677,7 @@ function TelegramWorkspace({
                         {t("telegram.rotate_code")}
                       </button>
                     )}
-                    <button
+                    <button type="button"
                       className={styles.dangerLink}
                       disabled={!!busy}
                       onClick={() =>
@@ -755,7 +755,7 @@ function TelegramWorkspace({
           <div className={styles.helper}>
             <Icon name="help" size={18} />
             <p>{t("telegram.groups_belong_to_shop")}</p>
-            <button className={styles.textButton} onClick={() => setView("guide")}>
+            <button type="button" className={styles.textButton} onClick={() => setView("guide")}>
               {t("telegram.open_setup_guide")} <Icon name="arrow" size={14} />
             </button>
           </div>
@@ -776,7 +776,7 @@ function TelegramWorkspace({
               ["CONFIRMED", t("telegram.confirmed")],
               ["CANCELLED", t("telegram.cancelled_expired")],
             ].map(([status, label]) => (
-              <button
+              <button type="button"
                 key={status}
                 aria-pressed={orderStatus === status}
                 onClick={() => setOrderStatus(status)}
@@ -897,7 +897,7 @@ function TelegramWorkspace({
                       <span>{t("telegram.reserved_stock_awaiting_review")}</span>
                       {isMerchant && (
                         <div>
-                          <button
+                          <button type="button"
                             className="button button-secondary"
                             disabled={!!busy}
                             onClick={() =>
@@ -910,7 +910,7 @@ function TelegramWorkspace({
                               ? t("telegram.cancelling")
                               : t("common.cancel")}
                           </button>
-                          <button
+                          <button type="button"
                             className="button button-primary"
                             disabled={!!busy}
                             onClick={() =>

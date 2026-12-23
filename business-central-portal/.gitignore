@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+/test-results/
 
 # next.js
 /.next/
@@ -19,6 +20,7 @@
 
 # production
 /build
+/mobile-dist/
 
 # misc
 .DS_Store

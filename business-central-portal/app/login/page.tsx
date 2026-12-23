@@ -6,6 +6,9 @@ import { useAuth } from "@/lib/auth";
 import { Icon } from "@/components/icons";
 import { BrandIcon } from "@/components/brand-icon";
 import type { User } from "@/lib/types";
+import { api, post } from "@/lib/api";
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+import type { Session } from "@/lib/types";
 
 function dashboardFor(user: User) {
   const isMerchant = user.roles.some((role) => {
@@ -26,6 +29,23 @@ export default function LoginPage() {
   const suppressPasswordClickUntilRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [setup, setSetup] = useState(false);
+  const [setupReady, setSetupReady] = useState(() => !usingFullyOfflineNativeDatabase());
+  const [merchantName, setMerchantName] = useState("");
+  const [shopName, setShopName] = useState("");
+  const [currency, setCurrency] = useState("USD");
+
+  useEffect(() => {
+    if (!usingFullyOfflineNativeDatabase()) return;
+    api<{ configured: boolean }>("/local/setup-status")
+      .then((status) => {
+        setSetup(!status.configured);
+        setSetupReady(true);
+      })
+      .catch((reason) =>
+        setError(reason instanceof Error ? reason.message : "Local setup is unavailable."),
+      );
+  }, []);
 
   useEffect(() => {
     if (ready && user) router.replace(dashboardFor(user));
@@ -48,6 +68,19 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
+      if (setup) {
+        const next = await post<Session>("/local/setup", {
+          merchant_name: merchantName,
+          shop_name: shopName,
+          currency_code: currency,
+          email: email.trim(),
+          password,
+        });
+        localStorage.setItem("bc.session", JSON.stringify(next));
+        window.dispatchEvent(new CustomEvent("bc-session", { detail: next }));
+        router.replace(dashboardFor(next.user));
+        return;
+      }
       const account = await login(email.trim(), password, merchantId.trim());
       router.replace(dashboardFor(account));
     } catch (reason) {
@@ -112,9 +145,37 @@ export default function LoginPage() {
             Business Central
           </div>
           <p className="eyebrow">Welcome back</p>
-          <h2>Sign in to your workspace</h2>
+          <h2>{setup ? "Set up your workspace" : "Sign in to your workspace"}</h2>
           <p className="login-intro">Use your merchant or staff account to continue.</p>
           <form className="login-form" onSubmit={submit}>
+            {setup && (
+              <>
+                <label className="field">
+                  <span>Business name</span>
+                  <input
+                    required
+                    value={merchantName}
+                    onChange={(event) => setMerchantName(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Shop name</span>
+                  <input
+                    required
+                    value={shopName}
+                    onChange={(event) => setShopName(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span>Currency</span>
+                  <select value={currency} onChange={(event) => setCurrency(event.target.value)}>
+                    {["USD", "MMK", "THB"].map((code) => (
+                      <option key={code}>{code}</option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
             <label className="field">
               <span>Email address</span>
               <input
@@ -136,6 +197,7 @@ export default function LoginPage() {
                   ref={passwordInputRef}
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
+                  minLength={setup ? 8 : undefined}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="Enter your password"
@@ -181,7 +243,7 @@ export default function LoginPage() {
                 {error}
               </div>
             )}
-            <button className="login-submit" disabled={loading}>
+            <button type="submit" className="login-submit" disabled={loading || !setupReady}>
               {loading ? (
                 <>
                   <span className="spinner" />
@@ -189,7 +251,7 @@ export default function LoginPage() {
                 </>
               ) : (
                 <>
-                  Sign in <Icon name="arrow" size={18} />
+                  {setup ? "Create workspace" : "Sign in"} <Icon name="arrow" size={18} />
                 </>
               )}
             </button>

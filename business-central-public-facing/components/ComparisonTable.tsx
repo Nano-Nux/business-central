@@ -7,14 +7,14 @@ export default function ComparisonTable() {
   const comparisons = [
     {
       capability: "Register & Checkout Speed",
-      bc: "Sub-Second Barcode Scanning & Instant Total",
+      bc: "Barcode Scanning & Checkout Totals",
       legacyPos: "Cloud latency lag (1-3 sec delays)",
       genericErp: "Clunky accounting-first screens",
       nicheRepair: "Manual ticket creation required",
     },
     {
       capability: "Offline Selling Protection",
-      bc: "Zero-Downtime Offline + Auto Background Sync",
+      bc: "Eligible Offline Cash Sales + Reconnect Sync",
       legacyPos: "Basic cache (frequent conflicts)",
       genericErp: "None (Strictly Cloud-Only)",
       nicheRepair: "None (Internet Required)",

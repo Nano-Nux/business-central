@@ -29,6 +29,7 @@ import {
   Pagination,
   useListPagination,
 } from "./ui";
+import { confirmDialog } from "@/components/app-dialogs";
 
 const attributesPath = "/catalog/attributes?page_index=0&page_size=100";
 
@@ -130,7 +131,7 @@ export function AttributeManager() {
   }
 
   async function deleteDefinition(item: AttributeDefinition) {
-    if (!confirm(`Delete ${item.name}? Remove its options and assignments first.`)) return;
+    if (!await confirmDialog(`Delete ${item.name}? Remove its options and assignments first.`)) return;
     if (item.options.length > 0) {
       setError("Remove this attribute's options before deleting the definition.");
       return;
@@ -148,7 +149,7 @@ export function AttributeManager() {
   }
 
   async function deleteOption(item: AttributeOption) {
-    if (!confirm(`Delete option ${item.label}?`)) return;
+    if (!await confirmDialog(`Delete option ${item.label}?`)) return;
     try {
       ensureOfflineStorage();
       if (offline.scope && offline.storageAvailable) {

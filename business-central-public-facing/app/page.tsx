@@ -10,7 +10,6 @@ import OfflineSyncDeepDive from "@/components/OfflineSyncDeepDive";
 import RoiCalculator from "@/components/RoiCalculator";
 import ComparisonTable from "@/components/ComparisonTable";
 import PricingSection from "@/components/PricingSection";
-import TestimonialsAndMetrics from "@/components/TestimonialsAndMetrics";
 import FaqSection from "@/components/FaqSection";
 import DemoModal from "@/components/DemoModal";
 import Footer from "@/components/Footer";
@@ -57,8 +56,6 @@ export default function Home() {
         {/* 7. Detailed Comparison Table */}
         <ComparisonTable />
 
-        {/* 8. Verified Customer Testimonials & Metrics */}
-        <TestimonialsAndMetrics />
 
         {/* 9. Transparent Pricing */}
         <PricingSection onOpenDemoModal={() => setDemoModalOpen(true)} />
@@ -80,8 +77,7 @@ export default function Home() {
                 </h2>
 
                 <p className="mt-4 text-slate-300 text-sm sm:text-base max-w-xl mx-auto leading-relaxed">
-                  Join forward-thinking retailers and electronics service chains running on sub-second checkout,
-                  strict FIFO stock valuation, and zero-downtime offline mobility.
+                  Join forward-thinking retailers and electronics service chains looking for barcode checkout, FIFO stock valuation, and offline tools for supported workflows.
                 </p>
 
                 <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3.5">

@@ -10,10 +10,10 @@ Next.js progressive web application for the platform administrator.
 - Manage shops within a selected merchant tenant.
 - Register the shared Telegram bot webhook and inspect delivery status at `/telegram-groups`. Platform administrators enter the deployed backend's public HTTPS webhook URL; the backend keeps the bot token and webhook secret private.
 
-The current admin navigation has no standalone merchant page. Merchant
-creation is available from the Add User form when the Merchant role is
-selected; existing merchants are also loaded as tenant selectors for users,
-roles, and shops. The admin application does not own business rules or
+The Merchants page lists merchants and provides status, AI enablement, usage
+limit, and backup controls. Merchant creation is available from the Add User
+form when the Merchant role is selected; existing merchants are also loaded
+as tenant selectors for users, roles, and shops. The admin application does not own business rules or
 persistence; it uses APIs from `business-central-backend`. Read the
 repository-level `BUSINESS_CONTEXT.md` and `SYSTEM_MAP.md` before development.
 

@@ -1,55 +1,72 @@
 # Business Central Mobile
 
-Flutter offline-first container for merchant owners, managers, and staff. Following the architectural convergence, `business_central_mobile` embeds `business-central-portal` inside a hardened WebView shell backed by a native Drift SQLite database and native hardware bridges, providing 100% UI/UX and workflow parity with zero duplicate native screen implementations.
+## Current embedded offline setup (2026-10-23)
 
-## Architecture Overview
+See [FULLY_OFFLINE setup, build, coverage and acceptance](docs/FULLY_OFFLINE.md).
+`./tool/build_offline.ps1` builds the shared portal assets and an offline debug
+APK. The bundled portal uses authenticated SQLite requests for retail, serialized
+inventory, repair/service workflows, customers, staff, settings, invoices and
+reports. Fresh installation provisions a local merchant/shop/owner; repair is
+enabled and can be controlled by the local owner in Device modules.
+Device backup supports encrypted export. Online-merchant import, replacement-device
+recovery UI and physical-device acceptance remain separate limitations documented
+in the setup guide. Older standalone bridge descriptions below are historical;
+FULLY_OFFLINE exposes authenticated `localRequest`, not raw SQL.
 
+Flutter offline-first container for merchant owners and staff. It shares portal screens through a WebView shell backed by native Drift SQLite and hardware bridges. Embedded workflows reuse portal UI; workflow completeness is tracked separately in the parity matrix.
+
+## Architecture overview
+
+```text
+ONLINE:        Flutter WebView -> packaged portal (Android) / hosted portal (iOS) -> backend
+                    |                 |
+                    |                 +-> portal temporary-offline storage/queue
+                    +-> native hardware, preferences and license heartbeat
+
+FULLY_OFFLINE: Flutter WebView -> packaged portal via loopback server
+                    |                 |
+                    |                 +-> authenticated localRequest bridge
+                    |                         -> native Drift SQLite
+                    +-> native hardware and preference bridges
 ```
-+-------------------------------------------------------------+
-|               business-central-portal (Next.js)              |
-|        Unified UI, POS, Inventory, Settings, and Auth       |
-+-------------------------------------------------------------+
-                              |
-                     JavaScript Bridges
-                              |
-    +-------------------------+-------------------------+
-    |                         |                         |
-[Database Channel]     [Hardware Bridges]      [Storage Bridge]
-window.BusinessCentral- Native Printer, Scanner,  Theme & Layout
-NativeDatabase          File Selector           Persistence
-    |                         |                         |
-+-------------------------+-------------------------+
-|                  business_central_mobile                    |
-|                                                             |
-|  - Drift SQLite (app.db): Offline schema, atomic checkout, |
-|    audit events, canonical records, metadata                |
-|  - Native thermal printing (ESC/POS over Bluetooth)         |
-|  - Native camera barcode scanner (mobile_scanner)           |
-|  - Embedded shelf HTTP loopback server (OTA portal bundle)  |
-|  - Silent License Validator & Remote Lockdown Heartbeat     |
-|  - Cloud Disaster Recovery (Argon2id/AES-GCM Encrypted)     |
-+-------------------------------------------------------------+
-```
 
-## Runtime Operation & Storage Bridge
+The packaged portal uses the same operational screens and calls the native
+SQLite runtime for supported local workflows. It does not contact the backend or
+synchronize. ONLINE uses the packaged portal on Android (the hosted portal on
+iOS) and its backend-authoritative workflows; its temporary-offline behavior is owned by the portal. Both modes use
+native printer, scanner, file-selection and preference integrations where
+supported. Physical-device acceptance is still pending.
 
-The mobile container operates offline-first using local SQLite (`AppDatabase` / `app.db`):
+## Android ONLINE startup without internet
 
-- **Option A JavaScript Bridge (`BusinessCentralDatabaseChannel`)**:
-  The embedded portal accesses local Drift SQLite directly via `window.BusinessCentralNativeDatabase`:
-  - `saveSettings` / `getSettings`: Stored in `AppMetadata`.
-  - `saveProduct` / `getProduct`: Full catalog syncing into `CachedCatalogProducts` and `CachedCatalogVariants`.
-  - `saveCustomer` / `getCustomer`: Canonical customer records in `LocalCanonicalRecords`.
-  - `atomicCheckout`: High-integrity offline transaction that creates local order, line items, and deducts variant stock in SQLite atomically.
-  - `query` / `execute`: Raw parameterized SQL execution for extensions and custom views.
+Android opens the packaged portal in both modes, so the app starts with no
+connection. In ONLINE the loopback server passes `APPLICATION_BACKEND_URL` and
+`APPLICATION_FILE_SERVER_URL` to the portal through `/runtime-config.js`; the
+portal's existing cache and queue handle temporary disconnection. The backend's
+`CORS_ORIGIN` must allow `http://127.0.0.1:18765` (`*` does).
 
-- **Native Storage Bridge (`BusinessCentralStorageChannel`)**:
-  Exposes `window.BusinessCentralNativeStorage` for seamless theme and layout preference persistence into `AppMetadata`:
-  - `bc.theme` $\leftrightarrow$ `theme` companion synchronization.
-  - `bc.layout` $\leftrightarrow$ `layout` companion synchronization.
+Closing the app (backing out or swiping it away) signs the person out of the
+screen, and the next launch asks for a password. Home, switching apps and screen
+off do not. If Android itself ends the app in the background, that counts as
+closed. Cached data and unsynchronized changes are kept. Without internet, the
+password works for each account that has signed in online on that device since
+its last explicit sign-out. The saved session is encrypted with a key derived
+from the password; see `business-central-portal/lib/device-access.ts`.
 
-- **Unified Flow (No Separate Staff PINs)**:
-  Mobile shares the identical auth, role, and operational flows with `business-central-portal`. No separate staff PIN screens or competing native domain models exist.
+Portal changes reach Android users only through an app release: run
+`npm run build:mobile` in the portal before `flutter build`. Versions that
+opened the hosted portal used separate browser storage, so users must
+synchronize pending changes before upgrading and then sign in again.
+
+## Runtime operation and storage bridge
+
+In FULLY_OFFLINE mode `BusinessCentralDatabaseChannel` accepts authenticated
+`localRequest` operations and rejects raw and legacy database methods. The
+ONLINE WebView retains legacy native database bridge methods, including raw
+parameterized SQL, for compatibility; those methods do not constitute the hosted
+portal's authoritative business store. Native storage persists appearance
+preferences and, in ONLINE mode, passes portal session tokens to the license
+heartbeat. The portal owns login, refresh and logout.
 
 ## Hardware & Peripheral Bridges
 
@@ -57,19 +74,28 @@ The mobile container operates offline-first using local SQLite (`AppDatabase` / 
   Injected as `window.BusinessCentralNativePrinter`. Relies on `thermal_printer_flutter` for native Bluetooth discovery, connection, and raw ESC/POS byte printing.
 - **Barcode Scanning (`BusinessCentralScannerChannel`)**:
   Injected as `window.BusinessCentralNativeScanner`. Launches native camera scanning via `mobile_scanner`, avoiding browser secure-context camera limitations on local HTTP origins.
-- **Native File Selector (`BusinessCentralFileSelectorChannel`)**:
-  Injected as `window.BusinessCentralNativeFileSelector` for native file picking and export dialogs.
+- **Native File Selector**:
+  The Android WebView file input uses the native file picker. Encrypted backup export uses the device share sheet.
 
-## The 3 Internet-Only Touchpoints
+## ONLINE services and recovery status
 
-While daily checkout, inventory, and operations run fully offline without any backend connection, mobile retains three strictly defined internet touchpoints:
+ONLINE opens the portal, packaged on Android and hosted on iOS. The portal owns session refresh and the supported
+temporary-offline workflows. The native heartbeat checks the backend merchant
+status when it has a token; expired or forbidden tokens are left to portal
+sign-in rather than treated as proof of suspension. A previously locked device
+with an expired token still needs a supported reauthentication path.
 
-1. **Silent License Validator & Heartbeat**:
-   Periodically pings `GET /api/v1/merchants/me/status` when network is available. If the platform administrator marks the merchant as `SUSPENDED` (or backend returns `401 Unauthorized`), mobile instantly triggers a full-screen lockdown modal to enforce license compliance.
-2. **OTA Portal Bundle Manager & Embedded Server**:
-   Checks `GET /api/v1/portal-bundle/version` for portal static web app updates. Downloads and verifies bundle tarballs, serving them locally offline via an embedded shelf HTTP server on `127.0.0.1:<port>`.
-3. **Cloud Disaster Recovery Backup**:
-   Generates deterministic, password-protected Argon2id/AES-GCM encrypted database backups (`LocalEncryptedBackupService`). Uploads backups to `POST /api/v1/merchants/:id/backups` and restores via `GET /api/v1/merchants/:id/backups/latest` for seamless device replacement and disaster recovery.
+The native OTA and cloud-backup classes are not wired into ONLINE startup or
+settings. The bundle manager currently checks a version and serves local assets;
+it does not download, verify and atomically install updates with rollback. The
+cloud prototype exports native SQLite data as plaintext, uses a multipart field
+that does not match the backend, and restores by merging; the hosted portal's
+operational state is not represented by that native snapshot. These prototypes
+are not a working backup or update workflow.
+
+FULLY_OFFLINE exports encrypted operational snapshots, but does not offer a
+restore or replacement-device recovery workflow. See [backup and recovery](docs/BACKUP_RECOVERY.md)
+for the required work and the current limitations.
 
 ## Testing & Quality
 
@@ -80,18 +106,18 @@ flutter analyze
 flutter test
 ```
 
-All 58 tests verify:
+The test suite includes coverage for:
 - Native Database Bridge schema mutations & atomic transactions.
 - Native Storage Bridge companion keys and persistence.
 - Hardware bridges (printer, scanner, file picker).
 - Silent license lockdown & unlock transitions.
 - Embedded shelf HTTP static bundle serving and version detection.
-- Argon2id/AES-GCM encrypted backup round-trips.
+- Encrypted backup export and low-level restore behavior (not replacement-device recovery).
 - WebView navigation policies, internal origin confinement, and retry mechanisms.
 
 ## Independent POS delivery payment
 
-See [delivery payment workflow, financial rules, migration and offline behavior](../DELIVERY_PAYMENT.md).
+See [delivery payment workflow, financial rules, migration and offline behavior](../docs/DELIVERY_PAYMENT.md).
 
 Embedded transaction detail shares full Edit/permanent Delete with the portal.
 `updateTransaction`/`deleteTransaction` validate active local owner membership,

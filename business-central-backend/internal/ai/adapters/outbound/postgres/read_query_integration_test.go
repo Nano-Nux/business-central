@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -74,23 +73,7 @@ func aiTestPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	if _, err = pool.Exec(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	// Use the actual AI persistence migration definitions in the private schema.
-	migration, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "migrations", "0044_ai_assistant.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range []string{"ai_conversations", "ai_messages"} {
-		ddl := regexp.MustCompile(`(?s)CREATE TABLE IF NOT EXISTS ` + table + ` \(.*?\);`).FindString(string(migration))
-		if ddl == "" {
-			t.Fatal("missing canonical AI table definition", table)
-		}
-		if _, err = pool.Exec(ctx, ddl); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err = pool.Exec(ctx, `ALTER TABLE ai_conversations ADD COLUMN shop_id UUID REFERENCES shops(id)`); err != nil {
-		t.Fatal(err)
-	}
+	// schema.sql already contains the AI persistence tables (migrations 0044-0047).
 	return pool
 }
 func TestConfiguredDatabaseAIReadSecurity(t *testing.T) {

@@ -1,8 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:io' show Platform;
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'webview/webview_application.dart';
 import 'config/app_configuration.dart';
+import 'core/bundle/packaged_portal.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,8 +15,12 @@ Future<void> main() async {
     } catch (_) {
       await dotenv.load(fileName: '.env.example');
     }
-    final portalUrl = dotenv.env['APPLICATION_WEBVIEW_URL']?.trim() ?? '';
     final configuration = AppConfiguration.fromEnvironment(dotenv.env);
+    // Android always opens the packaged portal, so the app starts without a
+    // connection. iOS ONLINE keeps using the hosted portal.
+    final portalUrl = configuration.isFullyOffline || Platform.isAndroid
+        ? await PackagedPortal.start(configuration)
+        : dotenv.env['APPLICATION_WEBVIEW_URL']?.trim() ?? '';
     runApp(
       WebViewApplication(
         portalUrl: portalUrl,

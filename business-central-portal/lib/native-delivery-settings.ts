@@ -1,15 +1,15 @@
-import { callNativeDatabase, usingFullyOfflineNativeDatabase } from "./native-database";
 import type { Shop } from "./types";
 import { isIndexedDbAvailable, putCachedEntity, type OfflineScope } from "./offline-db";
+import { nativeLocalApi } from "./native-local-api";
 
 export async function saveNativeDeliveryPreference(
   scope: OfflineScope,
   shop: Shop,
   enabled: boolean,
 ) {
-  await callNativeDatabase("saveSetting", {
-    key: nativeDeliverySettingKey(scope.merchantId, shop.id),
-    value: String(enabled),
+  await nativeLocalApi(`/shops/${shop.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ delivery_payment_status_auto_complete: enabled }),
   });
   if (isIndexedDbAvailable())
     await putCachedEntity(
@@ -31,16 +31,7 @@ export function nativeDeliverySettingKey(merchant: string, shop: string) {
   return `shop:${merchant}:${shop}:delivery_payment_status_auto_complete`;
 }
 
-export async function applyNativeDeliverySettings(merchant: string, shops: Shop[]) {
-  if (!usingFullyOfflineNativeDatabase()) return shops;
-  return Promise.all(
-    shops.map(async (shop) => {
-      const value = await callNativeDatabase<string | null>("getSetting", {
-        key: nativeDeliverySettingKey(merchant, shop.id),
-      });
-      return value === null
-        ? shop
-        : { ...shop, delivery_payment_status_auto_complete: value === "true" };
-    }),
-  );
+export async function applyNativeDeliverySettings(_merchant: string, shops: Shop[]) {
+  // The authenticated native /shops response already includes local settings.
+  return shops;
 }

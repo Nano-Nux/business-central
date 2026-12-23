@@ -1,3 +1,17 @@
+let themeStorageFailureReported = false;
+
+/**
+ * Theme persistence is best effort: storage can be unavailable (private mode,
+ * quota, disabled cookies, native bridge not ready) and the in-memory theme
+ * still applies. Report the first failure so it is visible during debugging
+ * without flooding the console on every write.
+ */
+function reportThemeStorageFailure(error: unknown): void {
+  if (themeStorageFailureReported) return;
+  themeStorageFailureReported = true;
+  console.warn("Theme preferences could not be persisted; using in-memory theme only.", error);
+}
+
 export const THEME_STORAGE_KEY = "bc.theme";
 export const DEFAULT_THEME = "default-theme";
 
@@ -835,7 +849,9 @@ export function getCustomThemeConfig(): CustomThemeConfig {
     if (storedMode === "light" || storedMode === "dark") {
       mode = storedMode;
     }
-  } catch {}
+  } catch (error) {
+    reportThemeStorageFailure(error);
+  }
 
   return { color, mode };
 }
@@ -848,20 +864,26 @@ export function setCustomThemeConfig(color: string, mode: "light" | "dark"): voi
   try {
     localStorage.setItem(CUSTOM_THEME_COLOR_KEY, validColor);
     localStorage.setItem(CUSTOM_THEME_MODE_KEY, validMode);
-  } catch {}
+  } catch (error) {
+    reportThemeStorageFailure(error);
+  }
 
   try {
     const maxAge = 60 * 60 * 24 * 365;
     document.cookie = `${CUSTOM_THEME_COLOR_KEY}=${encodeURIComponent(validColor)}; path=/; max-age=${maxAge}; SameSite=Lax`;
     document.cookie = `${CUSTOM_THEME_MODE_KEY}=${encodeURIComponent(validMode)}; path=/; max-age=${maxAge}; SameSite=Lax`;
-  } catch {}
+  } catch (error) {
+    reportThemeStorageFailure(error);
+  }
 
   const bridge = nativeStorageBridge();
   if (bridge) {
     try {
       void bridge.set(CUSTOM_THEME_COLOR_KEY, validColor);
       void bridge.set(CUSTOM_THEME_MODE_KEY, validMode);
-    } catch {}
+    } catch (error) {
+      reportThemeStorageFailure(error);
+    }
   }
 }
 
@@ -914,7 +936,9 @@ export function setCachedMerchantCustomThemes(themes: MerchantCustomTheme[]): vo
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(MERCHANT_CUSTOM_THEMES_CACHE_KEY, JSON.stringify(themes));
-  } catch {}
+  } catch (error) {
+    reportThemeStorageFailure(error);
+  }
 }
 
 export function getActiveMerchantCustomTheme(): MerchantCustomTheme | null {
@@ -1005,7 +1029,9 @@ export function applyMerchantCustomTheme(theme: MerchantCustomTheme): void {
   const themeId = theme.id.startsWith("custom-theme-") ? theme.id : `custom-theme-${theme.id}`;
   try {
     localStorage.setItem(ACTIVE_MERCHANT_CUSTOM_THEME_KEY, JSON.stringify(theme));
-  } catch {}
+  } catch (error) {
+    reportThemeStorageFailure(error);
+  }
   applyMerchantCustomThemeVariables(theme);
   applyTheme(themeId);
 }
@@ -1306,7 +1332,9 @@ export function getStoredTheme(): string {
         try {
           localStorage.setItem(THEME_STORAGE_KEY, normalized);
           localStorage.setItem("theme", normalized);
-        } catch {}
+        } catch (error) {
+          reportThemeStorageFailure(error);
+        }
         return normalized;
       }
     }
@@ -1323,7 +1351,9 @@ export function getStoredTheme(): string {
       try {
         localStorage.setItem(THEME_STORAGE_KEY, normalized);
         localStorage.setItem("theme", normalized);
-      } catch {}
+      } catch (error) {
+        reportThemeStorageFailure(error);
+      }
       return normalized;
     }
   }
@@ -1435,7 +1465,9 @@ export function applyTheme(themeId: string): void {
           active = found;
           try {
             localStorage.setItem(ACTIVE_MERCHANT_CUSTOM_THEME_KEY, JSON.stringify(found));
-          } catch {}
+          } catch (error) {
+            reportThemeStorageFailure(error);
+          }
         }
       }
       if (active) {
@@ -1498,7 +1530,9 @@ export function getStoredLayout(): string {
         try {
           localStorage.setItem(LAYOUT_STORAGE_KEY, normalized);
           localStorage.setItem("layout", normalized);
-        } catch {}
+        } catch (error) {
+          reportThemeStorageFailure(error);
+        }
         return normalized;
       }
     }
@@ -1515,7 +1549,9 @@ export function getStoredLayout(): string {
       try {
         localStorage.setItem(LAYOUT_STORAGE_KEY, normalized);
         localStorage.setItem("layout", normalized);
-      } catch {}
+      } catch (error) {
+        reportThemeStorageFailure(error);
+      }
       return normalized;
     }
   }

@@ -61,7 +61,9 @@ ssh -p 4998 root@147.135.16.160 \
    sh /tmp/business-central-deploy/setup-vps.sh'
 ```
 
-`CORS_ORIGIN='*'` allows browser clients from any origin. The current portal sends bearer tokens in the `Authorization` header and does not use cookie credentials, so this wildcard configuration is supported. Native mobile clients generally do not enforce browser CORS.
+With `APP_ENV=production` the backend refuses to start unless `CORS_ORIGIN` is set explicitly; prefer the exact portal/admin origins. `CORS_ORIGIN='*'` allows browser clients from any origin. The current portal sends bearer tokens in the `Authorization` header and does not use cookie credentials, so this wildcard configuration is supported. Native mobile clients generally do not enforce browser CORS.
+
+The backend trusts `X-Real-IP` only from a loopback proxy (the bundled nginx), so per-client rate limits see the real client address. Sign-in (`POST /api/v1/auth/login`) is limited to `AUTH_RATE_LIMIT_PER_MINUTE` attempts per IP per minute (default 10; refresh gets six times that) and returns `429 AUTH_RATE_LIMITED` when exceeded. If another proxy or load balancer sits in front of nginx, keep nginx overwriting `X-Real-IP` with the address it received.
 
 When the backend uses a protected public SeaweedFS filer endpoint, set
 `SEAWEEDFS_FILER_AUTHORIZATION` in the backend environment to the complete

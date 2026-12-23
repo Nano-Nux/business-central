@@ -48,6 +48,7 @@ async function publicMock(
     fail?: "before" | "after";
     slots?: (typeof slot)[];
     bookingError?: string;
+    failBookingRefresh?: boolean;
     reply?: string;
     timezone?: string;
     disconnected?: boolean;
@@ -130,6 +131,12 @@ async function publicMock(
       ];
       return respond(conversation.bookings[0]);
     }
+    if (messageOptions.failBookingRefresh && conversation.bookings.length)
+      return route.fulfill({
+        status: 503,
+        headers,
+        json: { error: { message: "Could not refresh conversation." } },
+      });
     return respond(conversation);
   });
   return { conversation, requests };
@@ -442,6 +449,36 @@ test("uncertain booking survives reload and retries with the identical request I
   ).toBeVisible();
   expect(mock.requests).toHaveLength(2);
   expect(mock.requests[1]).toEqual(mock.requests[0]);
+});
+
+test("a confirmed booking remains visible when its conversation refresh fails", async ({
+  page,
+}) => {
+  const mock = await publicMock(page, false, { failBookingRefresh: true });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Open Nanonux AI support chat" })
+    .click();
+  await expect(page.getByText(greeting.content)).toBeVisible();
+  await fillBooking(page);
+  const refresh = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/conversations/${id}`) &&
+      response.status() === 503,
+  );
+  await page
+    .getByRole("button", { name: "Confirm appointment", exact: true })
+    .click();
+  await refresh;
+  await expect(
+    page.getByText("Appointment confirmed", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Nanonux Business Central AI receptionist" })
+      .getByRole("alert"),
+  ).toHaveCount(0);
+  expect(mock.requests).toHaveLength(1);
 });
 
 async function adminMock(page: Page) {

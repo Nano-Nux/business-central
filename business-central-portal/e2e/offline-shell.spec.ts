@@ -198,7 +198,7 @@ test("offline checkout survives a 24-hour outage and page restart", async ({ con
 
   await context.setOffline(true);
   await page.goto("/pos", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "New sale" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Point of sale" })).toBeVisible({ timeout: 30_000 });
   const product = page.getByRole("button", { name: "Add Standard to cart" });
   await product.click();
   await product.click();
@@ -206,7 +206,7 @@ test("offline checkout survives a 24-hour outage and page restart", async ({ con
   await expect(
     page.locator("#current-order-panel").getByText("2 items", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Checkout" }).click();
+  await page.getByRole("button", { name: /^Check out/ }).click();
   await expect(page.getByRole("heading", { name: "Provisional offline receipt" })).toBeVisible();
   await expect(page.getByRole("img", { name: /PENDING SYNCHRONIZATION/ })).toBeVisible();
 

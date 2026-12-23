@@ -125,7 +125,7 @@ function ProductStockRow({
   return (
     <tr>
       <td>
-        <button className="product-cell-btn product-link" onClick={() => onEdit(product)}>
+        <button type="button" className="product-cell-btn product-link" onClick={() => onEdit(product)}>
           <div className="cell-main">
             <strong>{product.name}</strong>
             {product.barcode && <small>{product.barcode}</small>}

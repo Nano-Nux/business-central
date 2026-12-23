@@ -21,7 +21,7 @@ export default function PricingSection({ onOpenDemoModal }: PricingSectionProps)
       features: [
         "1 Store Location & up to 3 Active Registers",
         "Modules: CORE + POS + INVENTORY",
-        "Continuous Offline Selling Protection",
+        "Offline Cash Checkout",
         "Unified Customer Database & Product Catalog",
         "Standard Receipt Printer & Cash Drawer Support",
         "Standard Email & Chat Support",

@@ -15,6 +15,7 @@ type Config struct {
 	Port                           string
 	PublicBaseURL                  string
 	CORSOrigin                     string
+	AuthRateLimitPerMinute         int
 	SeaweedFSFilerURL              string
 	SeaweedFSFilerAuthorization    string
 	JWTSecret                      []byte
@@ -92,13 +93,24 @@ func Load() (Config, error) {
 	port := envOr("PORT", "8080")
 	environment := envOr("APP_ENV", "development")
 	publicBaseURL := envOr("PUBLIC_BASE_URL", fmt.Sprintf("http://localhost:%s", port))
-	corsOrigin := envOr("CORS_ORIGIN", "*")
+	corsOrigin := strings.TrimSpace(os.Getenv("CORS_ORIGIN"))
+	if corsOrigin == "" {
+		if strings.EqualFold(environment, "production") {
+			return Config{}, errors.New("CORS_ORIGIN must be set explicitly in production (comma-separated portal/admin origins)")
+		}
+		corsOrigin = "*"
+	}
+	authRateLimit, err := strconv.Atoi(envOr("AUTH_RATE_LIMIT_PER_MINUTE", "10"))
+	if err != nil || authRateLimit < 0 {
+		return Config{}, errors.New("AUTH_RATE_LIMIT_PER_MINUTE must be a non-negative integer")
+	}
 	return Config{
 		DatabaseURL:                    databaseURL,
 		Host:                           envOr("HOST", "0.0.0.0"),
 		Port:                           port,
 		PublicBaseURL:                  strings.TrimRight(publicBaseURL, "/"),
 		CORSOrigin:                     corsOrigin,
+		AuthRateLimitPerMinute:         authRateLimit,
 		SeaweedFSFilerURL:              envOr("SEAWEEDFS_FILER_URL", "http://localhost:8888"),
 		SeaweedFSFilerAuthorization:    strings.TrimSpace(os.Getenv("SEAWEEDFS_FILER_AUTHORIZATION")),
 		JWTSecret:                      []byte(secret),

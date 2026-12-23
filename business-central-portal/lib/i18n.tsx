@@ -1,11 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from "react";
-import {
-  type SupportedLanguage,
-  type TranslationKey,
-  resolveTranslation,
-} from "./translations";
+import { type SupportedLanguage, type TranslationKey, resolveTranslation } from "./translations";
 
 export type { SupportedLanguage, TranslationKey };
 
@@ -81,6 +77,8 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const initial = getInitialLanguage();
+    // Read browser-only preferences after hydration to preserve server markup.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLanguageState(initial);
     setIsReady(true);
     if (typeof document !== "undefined") {

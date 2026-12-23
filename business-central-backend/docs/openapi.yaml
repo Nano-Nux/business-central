@@ -46,6 +46,18 @@ tags:
     description: Online mobile synchronization and conflict handling.
   - name: Telegram
     description: Shared-bot shop-group pairing and canonical Telegram draft orders.
+  - name: Configuration
+    description: Platform business-type configuration.
+  - name: Authorization
+    description: Merchant roles and permission assignments.
+  - name: Backups
+    description: Merchant backup upload and download.
+  - name: Portal Bundle
+    description: Public portal bundle version and download.
+  - name: Promotions
+    description: Promotions, promotion codes, and product assignments.
+  - name: Pricing
+    description: Price lists and product prices.
 paths:
   /api/v1/public/receptionist/status:
     $ref: './receptionist.openapi.json#/paths/~1api~1v1~1public~1receptionist~1status'
@@ -124,6 +136,7 @@ paths:
         '502': { description: TELEGRAM_API_ERROR - registration or follow-up status read failed }
   /api/v1/telegram/bot:
     get:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: Get the configured shared Telegram bot username
       description: Requires tenant.read. Returns TELEGRAM_BOT_NAME without a leading @; an unconfigured name is an empty string. No credentials are returned.
@@ -179,6 +192,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
   /api/v1/telegram/groups:
     get:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: List merchant-scoped Telegram group connections
       operationId: listTelegramGroups
@@ -186,6 +200,7 @@ paths:
         '200': { description: Telegram group connections }
   /api/v1/telegram/shops/{shopId}/pairing-codes:
     post:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: Create a one-time shop pairing code
       description: Requires tenant.write and the system merchant or owner role.
@@ -200,6 +215,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/telegram/groups/{id}/rotate-pairing-code:
     post:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: Rotate a group pairing code
       description: Requires tenant.write and the system merchant or owner role.
@@ -211,6 +227,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/telegram/orders:
     get:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: List merchant-scoped Telegram orders including drafts
       operationId: listTelegramOrders
@@ -229,6 +246,7 @@ paths:
                     items: { $ref: '#/components/schemas/TelegramOrder' }
   /api/v1/telegram/orders/{orderId}/confirm:
     post:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: Confirm a canonical Telegram draft order
       description: Requires tenant.write and the system merchant or owner role.
@@ -248,6 +266,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/telegram/orders/{orderId}/cancel:
     post:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: Cancel a canonical Telegram draft order
       description: Requires tenant.write and the system merchant or owner role.
@@ -267,6 +286,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
   /api/v1/admin/telegram/groups:
     get:
+      security: [{ bearerAuth: [] }]
       tags: [Telegram]
       summary: List all Telegram connections for platform administration
       operationId: adminListTelegramGroups
@@ -319,6 +339,1025 @@ paths:
         '400': { description: Missing or invalid boolean }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Group not found in authorized merchant/shop scope }
+  /api/v1/business-types:
+    get:
+      tags: [Configuration]
+      summary: List business types
+      operationId: listBusinessTypes
+      security: []
+      responses:
+        '200':
+          description: Business types
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessTypeCollectionEnvelope' }
+  /api/v1/admin/business-types:
+    get:
+      tags: [Configuration]
+      summary: List business types for platform administration
+      operationId: adminListBusinessTypes
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Business types
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessTypeCollectionEnvelope' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Configuration]
+      summary: Create a business type
+      description: Requires platform administrator access.
+      operationId: adminCreateBusinessType
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BusinessTypeRequest' }
+      responses:
+        '201':
+          description: Created business type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessTypeEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/business-types/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ResourceID' }
+    get:
+      tags: [Configuration]
+      summary: Get a business type
+      description: Requires platform administrator access.
+      operationId: adminGetBusinessType
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Business type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessTypeEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Configuration]
+      summary: Update a business type
+      description: Requires platform administrator access.
+      operationId: adminUpdateBusinessType
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BusinessTypeUpdateRequest' }
+      responses:
+        '200':
+          description: Updated business type
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BusinessTypeEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Configuration]
+      summary: Delete a business type
+      description: Requires platform administrator access.
+      operationId: adminDeleteBusinessType
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Business type deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/ai/stats:
+    get:
+      tags: [AI]
+      summary: Get platform-wide AI assistant statistics
+      description: Requires platform administrator access.
+      operationId: getAdminAIStats
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Aggregate AI assistant statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/AIAdminStats' }
+                  meta: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/ai/purge:
+    post:
+      tags: [AI]
+      summary: Delete all AI assistant chat history
+      description: Requires platform administrator access. Deletes every AI conversation and message across merchants, then writes a deletion log entry. Allowed time is 60 seconds.
+      operationId: purgeAIChats
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Purge counts and the deletion log entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/AIPurgeResult' }
+                  meta: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/ai/deletion-logs:
+    get:
+      tags: [AI]
+      summary: List AI chat deletion logs
+      description: Requires platform administrator access. Newest first. The limit query parameter defaults to 50 and ignores values that are not positive integers.
+      operationId: listAIDeletionLogs
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: limit, required: false, schema: { type: integer, minimum: 1, default: 50 } }
+      responses:
+        '200':
+          description: AI deletion logs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/AIDeletionLog' }
+                  meta: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/telegram/shops/{shopId}/groups:
+    get:
+      tags: [Telegram]
+      summary: List Telegram group connections for one shop
+      description: Requires tenant.read. Scoped to the caller's merchant.
+      operationId: listShopTelegramGroups
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: shopId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Group connections for the shop
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupCollectionEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/telegram/groups/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Telegram]
+      summary: Get a merchant-scoped Telegram group connection
+      description: Requires tenant.read.
+      operationId: getTelegramGroup
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Group connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Telegram]
+      summary: Disconnect a Telegram group
+      description: Requires tenant.write and the system merchant or owner role.
+      operationId: disconnectTelegramGroup
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Group disconnected }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/telegram/groups/{id}/refresh:
+    post:
+      tags: [Telegram]
+      summary: Refresh a Telegram group from the Telegram API
+      description: Requires tenant.write.
+      operationId: refreshTelegramGroup
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Refreshed group connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/telegram/groups/{id}/status:
+    patch:
+      tags: [Telegram]
+      summary: Set a Telegram group to ACTIVE or PAUSED
+      description: Requires tenant.write. Any other status value is rejected with VALIDATION_ERROR.
+      operationId: setTelegramGroupStatus
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramStatusRequest' }
+      responses:
+        '200':
+          description: Updated group connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/telegram/groups/{id}/users:
+    get:
+      tags: [Telegram]
+      summary: List Telegram users observed in a group
+      description: Requires tenant.read.
+      operationId: listTelegramGroupUsers
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Group users and seller permissions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupUserCollectionEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/telegram/groups/{id}/users/{telegramUserId}/revoke:
+    post:
+      tags: [Telegram]
+      summary: Revoke order-creation permission for a Telegram user
+      description: Requires tenant.write and the system merchant or owner role.
+      operationId: revokeTelegramGroupUser
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: telegramUserId, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Permission revoked }
+        '400': { description: telegramUserId is not a valid integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Telegram]
+      summary: Get any Telegram group connection for platform administration
+      description: Requires platform administrator access.
+      operationId: adminGetTelegramGroup
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Group connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Telegram]
+      summary: Disconnect any Telegram group for platform administration
+      description: Requires platform administrator access.
+      operationId: adminDisconnectTelegramGroup
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Group disconnected }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}/refresh:
+    post:
+      tags: [Telegram]
+      summary: Refresh any Telegram group for platform administration
+      description: Requires platform administrator access.
+      operationId: adminRefreshTelegramGroup
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Refreshed group connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}/refresh-members:
+    post:
+      tags: [Telegram]
+      summary: Refresh Telegram group members for platform administration
+      description: Requires platform administrator access. Served by the same handler as the admin refresh route.
+      operationId: adminRefreshTelegramGroupMembers
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Refreshed group connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}/status:
+    patch:
+      tags: [Telegram]
+      summary: Set any Telegram group to ACTIVE or PAUSED
+      description: Requires platform administrator access. Any other status value is rejected with VALIDATION_ERROR.
+      operationId: adminSetTelegramGroupStatus
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramStatusRequest' }
+      responses:
+        '200':
+          description: Updated group connection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}/rotate-pairing-code:
+    post:
+      tags: [Telegram]
+      summary: Rotate a group pairing code for platform administration
+      description: Requires platform administrator access.
+      operationId: adminRotateTelegramPairingCode
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: New pairing code and expiration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { type: object, description: Pairing code and expiration }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}/users:
+    get:
+      tags: [Telegram]
+      summary: List group users for platform administration
+      description: Requires platform administrator access.
+      operationId: adminListTelegramGroupUsers
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Group users and seller permissions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramGroupUserCollectionEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}/users/{telegramUserId}/revoke:
+    post:
+      tags: [Telegram]
+      summary: Revoke order-creation permission for platform administration
+      description: Requires platform administrator access.
+      operationId: adminRevokeTelegramGroupUser
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: telegramUserId, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Permission revoked }
+        '400': { description: telegramUserId is not a valid integer }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/groups/{id}/orders:
+    get:
+      tags: [Telegram]
+      summary: List orders for one Telegram group
+      description: Requires platform administrator access.
+      operationId: adminListTelegramGroupOrders
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Telegram orders for the group
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/TelegramOrder' }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/telegram/groups/{id}/audit:
+    get:
+      tags: [Telegram]
+      summary: List audit events for one Telegram group
+      description: Requires platform administrator access.
+      operationId: adminListTelegramGroupAudit
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/TelegramAuditEvent' }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/telegram/groups/{id}/retry-sync:
+    post:
+      tags: [Telegram]
+      summary: Retry Telegram synchronization for a group
+      description: Requires platform administrator access.
+      operationId: adminRetryTelegramSync
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Synchronization retry accepted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/admin/telegram/orders:
+    get:
+      tags: [Telegram]
+      summary: List Telegram orders across all groups for platform administration
+      description: Requires platform administrator access.
+      operationId: adminListTelegramOrders
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Telegram orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/TelegramOrder' }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/telegram/orders/{orderId}/confirm:
+    post:
+      tags: [Telegram]
+      summary: Confirm a Telegram draft order for platform administration
+      description: Requires platform administrator access.
+      operationId: adminConfirmTelegramOrder
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Confirmed whole order with every item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramOrderEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/admin/telegram/orders/{orderId}/cancel:
+    post:
+      tags: [Telegram]
+      summary: Cancel a Telegram draft order for platform administration
+      description: Requires platform administrator access.
+      operationId: adminCancelTelegramOrder
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Cancelled whole order with every item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelegramOrderEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/catalog/barcodes:
+    post:
+      tags: [Catalog]
+      summary: Register a barcode for a product, variant, or other target
+      description: Requires tenant.write.
+      operationId: createCatalogBarcode
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CatalogBarcodeRequest' }
+      responses:
+        '201':
+          description: Created barcode
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/CatalogBarcode' }
+                  meta: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/catalog/barcodes/{id}:
+    delete:
+      tags: [Catalog]
+      summary: Delete a barcode
+      description: Requires tenant.write.
+      operationId: deleteCatalogBarcode
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        '204': { description: Barcode deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/pos/barcode-lookup:
+    get:
+      tags: [Catalog]
+      summary: Look up sellable items by barcode
+      description: Requires tenant.read. Returns POS catalog items (same item shape as GET /api/v1/pos/catalog) that match the barcode.
+      operationId: lookupPOSBarcode
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: barcode, required: true, schema: { type: string } }
+        - { in: query, name: shop_id, required: false, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Matching sellable items
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { type: object }
+                  meta:
+                    type: object
+                    properties:
+                      total: { type: integer }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/inventory/assets:
+    get:
+      tags: [Inventory]
+      summary: List serial-tracked stock assets
+      description: Requires tenant.read. Paginated with the shared list query parameters. Filtering matches product name, variant name, SKU, asset tag, status, and barcode.
+      operationId: listStockAssets
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Query' }
+        - { $ref: '#/components/parameters/Filter' }
+        - { $ref: '#/components/parameters/PageIndex' }
+        - { $ref: '#/components/parameters/PageSize' }
+      responses:
+        '200':
+          description: Paginated stock assets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/StockAsset' }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/inventory/stock-conversion-rules:
+    get:
+      tags: [Inventory]
+      summary: List stock conversion rules
+      description: Requires tenant.read.
+      operationId: listStockConversionRules
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Stock conversion rules
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/StockConversionRule' }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Inventory]
+      summary: Create or save a stock conversion rule
+      description: Requires a merchant-scoped user with tenant.write. Defines how many destination units one source unit produces.
+      operationId: saveStockConversionRule
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockConversionRuleRequest' }
+      responses:
+        '201':
+          description: Saved stock conversion rule
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/StockConversionRule' }
+                  meta: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/inventory/stock-conversions:
+    get:
+      tags: [Inventory]
+      summary: List applied stock conversions
+      description: Requires tenant.read.
+      operationId: listStockConversions
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Applied stock conversions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/StockConversion' }
+                  meta: { type: object }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Inventory]
+      summary: Apply a stock conversion
+      description: Requires tenant.write. Consumes source stock and produces destination stock at the given location in one transaction. Send Idempotency-Key to make retries safe.
+      operationId: applyStockConversion
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StockConversionRequest' }
+      responses:
+        '201':
+          description: Applied stock conversion
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/StockConversion' }
+                  meta: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/inventory/stock-conversions/preview:
+    get:
+      tags: [Inventory]
+      summary: Preview a stock conversion without applying it
+      description: Requires tenant.read. Returns before and after balances for the source and destination variants.
+      operationId: previewStockConversion
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: query, name: rule_id, required: true, schema: { type: string, format: uuid } }
+        - { in: query, name: location_id, required: true, schema: { type: string, format: uuid } }
+        - { in: query, name: quantity, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Conversion preview
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/StockConversionPreview' }
+                  meta: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/merchants/{id}/backups:
+    parameters:
+      - { in: path, name: id, required: true, description: Merchant ID, schema: { type: string, format: uuid } }
+    get:
+      tags: [Backups]
+      summary: List merchant backups
+      description: Requires tenant.read for the same merchant, or platform administrator access.
+      operationId: listMerchantBackups
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Backup records, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/MerchantBackup' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Backups]
+      summary: Upload a merchant backup
+      description: Requires tenant.write for the same merchant, or platform administrator access. Send the file as multipart field backup, or as a raw request body. device_id and sha256 may be form fields or the X-Device-ID and X-Backup-Checksum headers. The sha256 checksum must match the uploaded bytes. Transport limit is 26 MiB.
+      operationId: uploadMerchantBackup
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [backup, device_id, sha256]
+              properties:
+                backup: { type: string, format: binary }
+                device_id: { type: string }
+                sha256: { type: string, description: Hex SHA-256 of the file }
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '201':
+          description: Stored backup record
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/MerchantBackup' }
+        '400': { description: "Missing device_id, missing sha256, empty file, or CHECKSUM_MISMATCH" }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { description: PAYLOAD_TOO_LARGE }
+  /api/v1/merchants/{id}/backups/latest:
+    parameters:
+      - { in: path, name: id, required: true, description: Merchant ID, schema: { type: string, format: uuid } }
+    get:
+      tags: [Backups]
+      summary: Download the latest merchant backup
+      description: Requires tenant.read for the same merchant, or platform administrator access. Returns the file bytes as application/octet-stream with X-Backup-ID, X-Backup-Checksum, and X-Device-ID headers.
+      operationId: downloadLatestMerchantBackup
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Backup file
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/merchants/{id}/backups/{backupId}/download:
+    parameters:
+      - { in: path, name: id, required: true, description: Merchant ID, schema: { type: string, format: uuid } }
+      - { in: path, name: backupId, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Backups]
+      summary: Download a specific merchant backup
+      description: Requires tenant.read for the same merchant, or platform administrator access. Returns the file bytes as application/octet-stream with the same headers as the latest-backup route.
+      operationId: downloadMerchantBackup
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Backup file
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/portal-bundle/version:
+    get:
+      tags: [Portal Bundle]
+      summary: Get the current portal bundle version
+      description: Public route. No bearer token is required. When no bundle file exists, available is false and the version is the fallback 1.0.0.
+      operationId: getPortalBundleVersion
+      security: []
+      responses:
+        '200':
+          description: Portal bundle metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/PortalBundleVersion' }
+  /api/v1/portal-bundle/download:
+    get:
+      tags: [Portal Bundle]
+      summary: Download the portal bundle
+      description: Public route. Returns portal_bundle.zip as application/zip.
+      operationId: downloadPortalBundle
+      security: []
+      responses:
+        '200':
+          description: Portal bundle archive
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        '404': { description: Portal bundle file not found }
+  /api/v1/promotions/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ResourceID' }
+    patch:
+      tags: [Promotions]
+      summary: Update a promotion
+      description: Requires tenant.write. Only promotions for the caller's merchant are changed. There is no GET route for a single promotion.
+      operationId: updatePromotion
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionRequest' }
+      responses:
+        '200':
+          description: Updated promotion
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResourceEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Promotions]
+      summary: Delete a promotion
+      description: Requires tenant.write.
+      operationId: deletePromotion
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Promotion deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/promotions/codes/{id}:
+    delete:
+      tags: [Promotions]
+      summary: Delete a promotion code
+      description: Requires tenant.write.
+      operationId: deletePromotionCode
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        '204': { description: Promotion code deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/promotions/products:
+    post:
+      tags: [Promotions]
+      summary: Assign a product or variant to a promotion
+      description: Requires tenant.write. Returns no body.
+      operationId: assignPromotionProduct
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionProductRequest' }
+      responses:
+        '204': { description: Product assigned to the promotion }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/promotions/products/{id}:
+    delete:
+      tags: [Promotions]
+      summary: Remove a product or variant from a promotion
+      description: Requires tenant.write.
+      operationId: removePromotionProduct
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+      responses:
+        '204': { description: Product removed from the promotion }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/pricing/price-lists/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/ResourceID' }
+    patch:
+      tags: [Pricing]
+      summary: Update a price list
+      description: Requires tenant.write. There is no GET route for a single price list; list price lists with GET /api/v1/pricing/price-lists.
+      operationId: updatePriceList
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListRequest' }
+      responses:
+        '200':
+          description: Updated price list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResourceEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Pricing]
+      summary: Delete a price list
+      description: Requires tenant.write.
+      operationId: deletePriceList
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Price list deleted }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/pricing/prices:
+    delete:
+      tags: [Pricing]
+      summary: Remove a product price from a price list
+      description: Requires tenant.write. The price to remove is identified by price_list_id and variant_id in the JSON request body.
+      operationId: deletePrice
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price_list_id, variant_id]
+              properties:
+                price_list_id: { $ref: '#/components/schemas/UUID' }
+                variant_id: { $ref: '#/components/schemas/UUID' }
+      responses:
+        '204': { description: Price removed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post: { tags: [Catalog], summary: Create or replace a product price, operationId: upsertPrice, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [price_list_id, variant_id, amount], properties: { price_list_id: { type: string, format: uuid }, variant_id: { type: string, format: uuid }, amount: { type: string }, valid_from: { type: string, format: date-time }, valid_until: { type: string, format: date-time } } } } } }, responses: { '200': { description: Product price saved, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
+  /api/v1/roles:
+    get:
+      tags: [Authorization]
+      summary: List roles for the current merchant
+      description: Requires membership.manage. Scoped to the caller's merchant.
+      operationId: listTenantRoles
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Roles with permission codes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleCollectionEnvelope' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/roles/{roleId}:
+    patch:
+      tags: [Authorization]
+      summary: Update a role for the current merchant
+      description: Requires rbac.manage and a tenant context. Updates the role's code, name, or permission codes.
+      operationId: updateTenantRole
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { in: path, name: roleId, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateRoleRequest' }
+      responses:
+        '200':
+          description: Updated role
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /health:
     get:
       tags: [System]
@@ -1131,6 +2170,38 @@ paths:
       operationId: deleteUnitConversion
       security: [{ bearerAuth: [] }]
       responses: { '204': { description: Conversion deleted }, '404': { $ref: '#/components/responses/NotFound' } }
+  /api/v1/merchants/me/status:
+    get:
+      tags: [Merchants]
+      summary: Read the current merchant's status
+      operationId: getMerchantStatus
+      security: [{ bearerAuth: [] }]
+      description: >
+        An active identity and membership with a valid access token and merchant
+        read access (tenant.read or tenant.write) can read their own merchant's
+        status even when the merchant is suspended.
+        The status exception applies to this read only. Other merchant
+        requests continue to require an active merchant.
+      responses:
+        '200':
+          description: Current merchant status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [merchant_id, name, is_active, status]
+                    properties:
+                      merchant_id: { type: string, format: uuid }
+                      name: { type: string }
+                      is_active: { type: boolean }
+                      status: { type: string, enum: [ACTIVE, SUSPENDED] }
+                  meta: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/merchant:
     get: { tags: [Merchants], summary: Get the authenticated merchant profile, operationId: getCurrentMerchant, security: [{ bearerAuth: [] }], responses: { '200': { description: Merchant profile, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
     patch: { tags: [Merchants], summary: Update the authenticated merchant profile, operationId: updateCurrentMerchant, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { type: object } } } }, responses: { '200': { description: Merchant updated, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
@@ -1603,6 +2674,68 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
   /api/v1/inventory/stock-in:
     post: { tags: [Inventory], summary: Receive stock into a location, operationId: stockIn, security: [{ bearerAuth: [] }], description: "Requires an active merchant/owner role and tenant.write; legacy stock_in permission alone is insufficient. Creates a canonical receipt and FIFO cost layer. When unit_cost is omitted, the latest receipt cost for the merchant-owned variant is reused; the first receipt requires an explicit cost. For direct stock-in, omit purchase_order_id, purchase_order_line_id, and receipt_number. When receiving a purchase order, both IDs and receipt_number are required.", requestBody: { required: true, content: { application/json: { schema: { type: object, required: [variant_id, destination_location_id, quantity, event_key], properties: { purchase_order_id: { type: string, format: uuid }, purchase_order_line_id: { type: string, format: uuid }, variant_id: { type: string, format: uuid }, destination_location_id: { type: string, format: uuid }, unit_id: { type: string, format: uuid }, receipt_number: { type: string }, batch_number: { type: string }, expires_at: { type: string, format: date-time }, quantity: { type: string }, unit_cost: { type: string, description: "Optional after the first receipt; defaults to the variant's latest receipt cost." }, event_key: { type: string } } } } } }, responses: { '201': { description: Stock received and FIFO cost layer created, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
+  /api/v1/inventory/serialized-receipts:
+    post:
+      tags: [Inventory]
+      summary: Receive individually identified stock
+      operationId: receiveSerializedStock
+      security: [{ bearerAuth: [] }]
+      description: >
+        Requires an active merchant or owner role and tenant.write for the destination shop.
+        Each unit creates a receipt movement, an asset, a FIFO cost layer and an optional
+        serial trace. An exact retry in the same merchant returns the original IDs after
+        checking the caller's current access. A variant that already tracks serials
+        continues to require serial numbers regardless of the request flag. Existing
+        quantity-only stock and active assets missing required serial numbers must be
+        reconciled before enabling the corresponding tracking policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variant_id, destination_location_id, unit_cost, event_key, units]
+              properties:
+                variant_id: { type: string, format: uuid }
+                destination_location_id: { type: string, format: uuid }
+                unit_cost: { type: string, pattern: '^[0-9]{1,13}(\.[0-9]{1,2})?$', example: '3.00' }
+                event_key: { type: string, minLength: 1, maxLength: 180 }
+                track_serials: { type: boolean, default: false }
+                units:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    anyOf:
+                      - required: [asset_tag]
+                      - required: [serial_number]
+                    properties:
+                      asset_tag: { type: string, maxLength: 255, description: Defaults to the serial number. }
+                      serial_number: { type: string, maxLength: 255, description: Required for serial-tracked variants. }
+                      barcode: { type: string, maxLength: 255, description: Defaults to the asset tag. }
+      responses:
+        '201':
+          description: Receipt committed or exact replay returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [event_key, asset_ids, movement_ids]
+                    properties:
+                      event_key: { type: string }
+                      asset_ids: { type: array, items: { type: string, format: uuid } }
+                      movement_ids: { type: array, items: { type: string, format: uuid } }
+                  meta: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/inventory/stock-checkout:
     post: { tags: [Inventory], summary: Check stock out for a sale, operationId: stockCheckout, security: [{ bearerAuth: [] }], description: Requires an existing order_line_id., requestBody: { required: true, content: { application/json: { schema: { type: object, required: [order_line_id, variant_id, source_location_id, quantity, event_key], properties: { order_line_id: { type: string, format: uuid }, variant_id: { type: string, format: uuid }, source_location_id: { type: string, format: uuid }, quantity: { type: string }, event_key: { type: string } } } } } }, responses: { '201': { description: Stock checked out, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
   /api/v1/inventory/stock-reductions:
@@ -1627,7 +2760,7 @@ paths:
                 event_key: { type: string, minLength: 1, maxLength: 255 }
       responses:
         '201': { description: Stock reduced and movement recorded, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } }
-        '400': { description: Invalid quantity, scope or inventory policy }
+        '400': { description: "Invalid quantity, scope or inventory policy" }
         '403': { description: Merchant owner role required }
         '409': { description: Insufficient unreserved stock or reused event key with different content }
   /api/v1/pricing/price-lists:
@@ -1636,8 +2769,6 @@ paths:
   /api/v1/pricing/price-lists/{id}/prices:
     parameters: [{ $ref: '#/components/parameters/ResourceID' }]
     get: { tags: [Catalog], summary: List prices in a price list, operationId: listPrices, security: [{ bearerAuth: [] }], parameters: [{ $ref: '#/components/parameters/Query' }, { $ref: '#/components/parameters/Filter' }, { $ref: '#/components/parameters/PageIndex' }, { $ref: '#/components/parameters/PageSize' }], responses: { '200': { description: Product prices, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionEnvelope' } } } } } }
-  /api/v1/pricing/prices:
-    post: { tags: [Catalog], summary: Create or replace a product price, operationId: upsertPrice, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [price_list_id, variant_id, amount], properties: { price_list_id: { type: string, format: uuid }, variant_id: { type: string, format: uuid }, amount: { type: string }, valid_from: { type: string, format: date-time }, valid_until: { type: string, format: date-time } } } } } }, responses: { '200': { description: Product price saved, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
   /api/v1/promotions:
     get: { tags: [Catalog], summary: List merchant promotions, operationId: listPromotions, security: [{ bearerAuth: [] }], parameters: [{ $ref: '#/components/parameters/Query' }, { $ref: '#/components/parameters/Filter' }, { $ref: '#/components/parameters/PageIndex' }, { $ref: '#/components/parameters/PageSize' }], responses: { '200': { description: Promotions, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionEnvelope' } } } } } }
     post: { tags: [Catalog], summary: Create a promotion, operationId: createPromotion, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, promotion_type, value], properties: { name: { type: string }, promotion_type: { type: string, enum: [PERCENTAGE, FIXED_AMOUNT] }, value: { type: string }, minimum_subtotal: { type: string }, usage_limit: { type: integer } } } } } }, responses: { '201': { description: Promotion created, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
@@ -2683,6 +3814,282 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    BusinessType:
+      type: object
+      required: [id, code, name, description, is_active, created_at, updated_at]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        code: { type: string }
+        name: { type: string }
+        description: { type: string }
+        is_active: { type: boolean }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+    BusinessTypeEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/BusinessType' }
+        meta: { type: object }
+    BusinessTypeCollectionEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/BusinessType' }
+        meta: { type: object }
+    BusinessTypeRequest:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        description: { type: string }
+        is_active: { type: boolean }
+    BusinessTypeUpdateRequest:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        is_active: { type: boolean }
+    TelegramGroupConnection:
+      type: object
+      description: Telegram group connection. Admin responses may also include merchant_name and shop_name.
+      required: [id, merchant_id, shop_id, group_title, connection_status, auto_confirm_orders]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        merchant_id: { $ref: '#/components/schemas/UUID' }
+        shop_id: { $ref: '#/components/schemas/UUID' }
+        telegram_chat_id: { type: integer, format: int64 }
+        group_title: { type: string }
+        group_type: { type: string }
+        connection_status: { type: string, description: Set to ACTIVE or PAUSED through the status routes; other values are set by the system }
+        bot_membership_status: { type: string }
+        bot_admin_status: { type: boolean }
+        auto_confirm_orders: { type: boolean }
+        member_count: { type: integer, nullable: true }
+        connected_at: { $ref: '#/components/schemas/Timestamp' }
+        last_seen_at: { $ref: '#/components/schemas/Timestamp' }
+    TelegramGroupEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data: { $ref: '#/components/schemas/TelegramGroupConnection' }
+        meta: { type: object }
+    TelegramGroupCollectionEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/TelegramGroupConnection' }
+        meta: { type: object }
+    TelegramGroupUser:
+      type: object
+      required: [id, telegram_user_id, telegram_role, can_create_orders]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        telegram_user_id: { type: integer, format: int64 }
+        display_name_snapshot: { type: string, nullable: true }
+        username_snapshot: { type: string, nullable: true }
+        telegram_role: { type: string }
+        can_create_orders: { type: boolean }
+        permission_revoked_at: { $ref: '#/components/schemas/Timestamp' }
+        last_seen_at: { $ref: '#/components/schemas/Timestamp' }
+    TelegramGroupUserCollectionEnvelope:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/TelegramGroupUser' }
+        meta: { type: object }
+    TelegramAuditEvent:
+      type: object
+      required: [id, action, entity_type, occurred_at]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: string, nullable: true }
+        actor_membership_id: { type: string, nullable: true }
+        after_data: { type: object }
+        occurred_at: { $ref: '#/components/schemas/Timestamp' }
+    TelegramStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ACTIVE, PAUSED]
+    AIDeletionLog:
+      type: object
+      required: [id, deleted_by_email, deleted_by_name, deleted_at, messages_count, conversations_count, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        deleted_by_identity_id: { type: string, format: uuid, nullable: true }
+        deleted_by_email: { type: string }
+        deleted_by_name: { type: string }
+        deleted_at: { $ref: '#/components/schemas/Timestamp' }
+        messages_count: { type: integer }
+        conversations_count: { type: integer }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    AIAdminStats:
+      type: object
+      required: [total_messages, total_conversations, total_merchants_with_ai]
+      properties:
+        total_messages: { type: integer }
+        total_conversations: { type: integer }
+        total_merchants_with_ai: { type: integer }
+        last_deletion: { $ref: '#/components/schemas/AIDeletionLog' }
+    AIPurgeResult:
+      type: object
+      required: [deleted_messages, deleted_conversations, log]
+      properties:
+        deleted_messages: { type: integer }
+        deleted_conversations: { type: integer }
+        log: { $ref: '#/components/schemas/AIDeletionLog' }
+    CatalogBarcode:
+      type: object
+      required: [id, code, target_type, target_id, is_primary, is_active]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        code: { type: string }
+        target_type: { type: string }
+        target_id: { $ref: '#/components/schemas/UUID' }
+        is_primary: { type: boolean }
+        is_active: { type: boolean }
+    CatalogBarcodeRequest:
+      type: object
+      required: [code, target_type, target_id]
+      properties:
+        code: { type: string }
+        target_type: { type: string }
+        target_id: { $ref: '#/components/schemas/UUID' }
+        is_primary: { type: boolean }
+    StockAsset:
+      type: object
+      required: [id, merchant_id, variant_id, product_name, variant_name, sku, asset_tag, status]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        merchant_id: { $ref: '#/components/schemas/UUID' }
+        variant_id: { $ref: '#/components/schemas/UUID' }
+        product_name: { type: string }
+        variant_name: { type: string }
+        sku: { type: string }
+        location_id: { type: string, format: uuid, nullable: true }
+        location_name: { type: string }
+        asset_tag: { type: string }
+        status: { type: string }
+        barcode_id: { type: string, format: uuid, nullable: true }
+        barcode: { type: string, nullable: true }
+    StockConversionRule:
+      type: object
+      required: [id, merchant_id, product_id, source_variant_id, destination_variant_id, destination_quantity, is_active]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        merchant_id: { $ref: '#/components/schemas/UUID' }
+        product_id: { $ref: '#/components/schemas/UUID' }
+        product_name: { type: string }
+        source_variant_id: { $ref: '#/components/schemas/UUID' }
+        source_variant_name: { type: string }
+        source_sku: { type: string }
+        destination_variant_id: { $ref: '#/components/schemas/UUID' }
+        destination_variant_name: { type: string }
+        destination_sku: { type: string }
+        destination_quantity: { type: integer }
+        is_active: { type: boolean }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+    StockConversionRuleRequest:
+      type: object
+      required: [source_variant_id, destination_variant_id, destination_quantity]
+      properties:
+        source_variant_id: { $ref: '#/components/schemas/UUID' }
+        destination_variant_id: { $ref: '#/components/schemas/UUID' }
+        destination_quantity: { type: integer }
+        is_active: { type: boolean }
+    StockConversionRequest:
+      type: object
+      required: [rule_id, location_id, quantity]
+      properties:
+        rule_id: { $ref: '#/components/schemas/UUID' }
+        location_id: { $ref: '#/components/schemas/UUID' }
+        quantity: { type: integer, description: Number of source units to convert }
+        notes: { type: string }
+    StockConversion:
+      type: object
+      required: [id, rule_id, location_id, source_variant_id, destination_variant_id, source_quantity, destination_quantity, total_cost, applied_at]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        rule_id: { $ref: '#/components/schemas/UUID' }
+        location_id: { $ref: '#/components/schemas/UUID' }
+        source_variant_id: { $ref: '#/components/schemas/UUID' }
+        destination_variant_id: { $ref: '#/components/schemas/UUID' }
+        source_quantity: { type: integer }
+        destination_quantity: { type: integer }
+        total_cost: { type: string, description: Decimal string }
+        created_by_membership_id: { type: string, format: uuid }
+        applied_at: { $ref: '#/components/schemas/Timestamp' }
+    StockConversionPreview:
+      type: object
+      properties:
+        rule_id: { $ref: '#/components/schemas/UUID' }
+        location_id: { $ref: '#/components/schemas/UUID' }
+        source_quantity: { type: integer }
+        destination_quantity: { type: integer }
+        source_before: { type: string }
+        source_after: { type: string }
+        destination_before: { type: string }
+        destination_after: { type: string }
+    MerchantBackup:
+      type: object
+      required: [id, merchant_id, device_id, file_path, file_size_bytes, sha256_checksum, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/UUID' }
+        merchant_id: { $ref: '#/components/schemas/UUID' }
+        device_id: { type: string }
+        file_path: { type: string, description: Server-side storage path returned by the current implementation }
+        file_size_bytes: { type: integer, format: int64 }
+        sha256_checksum: { type: string }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    PortalBundleVersion:
+      type: object
+      required: [version, available, sha256, size_bytes, download_url, released_at]
+      properties:
+        version: { type: string }
+        available: { type: boolean }
+        sha256: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        download_url: { type: string }
+        released_at: { $ref: '#/components/schemas/Timestamp' }
+    PromotionRequest:
+      type: object
+      required: [name, promotion_type, value]
+      properties:
+        name: { type: string }
+        promotion_type: { type: string, enum: [PERCENTAGE, FIXED_AMOUNT] }
+        value: { type: string }
+        minimum_subtotal: { type: string }
+        usage_limit: { type: integer }
+        starts_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at: { $ref: '#/components/schemas/Timestamp' }
+        is_active: { type: boolean }
+    PromotionProductRequest:
+      type: object
+      required: [promotion_id, product_id]
+      properties:
+        promotion_id: { $ref: '#/components/schemas/UUID' }
+        product_id: { $ref: '#/components/schemas/UUID' }
+        variant_id: { $ref: '#/components/schemas/UUID' }
+    PriceListRequest:
+      type: object
+      required: [code, currency_code]
+      properties:
+        code: { type: string }
+        currency_code: { type: string }
+        is_default: { type: boolean }
     TelegramOrderItem:
       type: object
       required: [line_number, variant_id, sku, description, quantity, unit_price, line_total]
@@ -3023,8 +4430,8 @@ components:
         manufacture_date: { type: string, format: date, nullable: true, description: Optional product manufacture date in YYYY-MM-DD format. }
         expired_date: { type: string, format: date, nullable: true, description: Optional product expiration date in YYYY-MM-DD format. }
         is_active: { type: boolean }
-        original_price: { type: number, format: double, nullable: true, description: Optional purchase cost for POS MINI mode, persisted on standard variant. }
-        sell_price: { type: number, format: double, nullable: true, description: Optional retail selling price for POS MINI mode, persisted under default RETAIL price list. }
+        original_price: { type: number, format: double, nullable: true, description: "Optional purchase cost for POS MINI mode, persisted on standard variant." }
+        sell_price: { type: number, format: double, nullable: true, description: "Optional retail selling price for POS MINI mode, persisted under default RETAIL price list." }
         category_ids:
           type: array
           description: Complete category selection to apply atomically. Omit during update to preserve existing assignments; send an empty array to remove all assignments.

@@ -319,6 +319,29 @@ type StockInRequest struct {
 	EventKey              string     `json:"event_key"`
 }
 
+// Serialized receipts create one canonical receipt movement and trace link per
+// physical unit. They are not ordinary quantity-only stock adjustments.
+type SerializedStockUnit struct {
+	AssetTag     string `json:"asset_tag"`
+	SerialNumber string `json:"serial_number,omitempty"`
+	Barcode      string `json:"barcode,omitempty"`
+}
+
+type SerializedReceiptRequest struct {
+	VariantID             string                `json:"variant_id"`
+	DestinationLocationID string                `json:"destination_location_id"`
+	UnitCost              string                `json:"unit_cost"`
+	EventKey              string                `json:"event_key"`
+	TrackSerials          bool                  `json:"track_serials"`
+	Units                 []SerializedStockUnit `json:"units"`
+}
+
+type SerializedReceipt struct {
+	EventKey    string   `json:"event_key"`
+	AssetIDs    []string `json:"asset_ids"`
+	MovementIDs []string `json:"movement_ids"`
+}
+
 type ReceivableLine struct {
 	PurchaseOrderID       string  `json:"purchase_order_id"`
 	PurchaseOrderLineID   string  `json:"purchase_order_line_id"`

@@ -22,8 +22,8 @@ export default function OfflineSyncDeepDive() {
             Offline Protection &amp; Edge Resilience
           </h2>
           <p className="mt-3 text-slate-600 text-sm sm:text-base leading-relaxed">
-            Most cloud POS systems freeze when your internet cuts out. Business Central buffers transactions locally on your device,
-            reconciles changes automatically the second connection returns, and even supports a 100% standalone offline mode for remote sites.
+            During an outage, online mode can queue eligible changes for sync when the backend is reachable again.
+            Standalone mobile mode runs separately on the device and never syncs to the cloud.
           </p>
         </div>
 
@@ -34,15 +34,14 @@ export default function OfflineSyncDeepDive() {
             <div>
               <div className="flex items-center justify-between mb-4">
                 <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-xs">
-                  Mode 01 &bull; Online + Instant Fallback
+                  Mode 01 &bull; Online + Local Fallback
                 </span>
                 <span className="text-xs font-semibold text-emerald-800 bg-emerald-50/80 px-2.5 py-0.5 rounded-full border border-emerald-200">Default Production</span>
               </div>
 
-              <h3 className="text-xl font-bold text-slate-900 mb-2 group-hover:text-emerald-950 transition-colors">Continuous Background Synchronization</h3>
+              <h3 className="text-xl font-bold text-slate-900 mb-2 group-hover:text-emerald-950 transition-colors">Reconnect and Synchronize</h3>
               <p className="text-xs sm:text-sm text-slate-600 mb-6 leading-relaxed">
-                Operates connected to your cloud store database. If the store router reboots or broadband cuts out,
-                the register immediately keeps ringing up sales locally without disrupting cashier operations.
+                An online register normally uses the cloud database. During a connection outage, supported cash sales can be saved locally for later confirmation.
               </p>
 
               <div className="space-y-3 text-xs mb-6">
@@ -51,8 +50,8 @@ export default function OfflineSyncDeepDive() {
                     <CheckCircle2 className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="font-bold text-slate-900">Encrypted Local Buffer</div>
-                    <div className="text-slate-500 mt-0.5 leading-relaxed">Orders, repair tickets, and part deductions buffer safely on device memory.</div>
+                    <div className="font-bold text-slate-900">Local Operation Queue</div>
+                    <div className="text-slate-500 mt-0.5 leading-relaxed">Eligible sales and repair changes are stored on the device until the backend can validate them.</div>
                   </div>
                 </div>
 
@@ -61,8 +60,8 @@ export default function OfflineSyncDeepDive() {
                     <CheckCircle2 className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="font-bold text-slate-900">Intelligent Conflict Resolution</div>
-                    <div className="text-slate-500 mt-0.5 leading-relaxed">Multiple registers reconcile cleanly without duplicate orders or manual sync errors.</div>
+                    <div className="font-bold text-slate-900">Sync Review</div>
+                    <div className="text-slate-500 mt-0.5 leading-relaxed">Rejected changes and conflicts are visible for staff review.</div>
                   </div>
                 </div>
 
@@ -71,8 +70,8 @@ export default function OfflineSyncDeepDive() {
                     <CheckCircle2 className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="font-bold text-slate-900">Instant Background Sync</div>
-                    <div className="text-slate-500 mt-0.5 leading-relaxed">Syncs silently the exact second connectivity returns.</div>
+                    <div className="font-bold text-slate-900">Automatic Reconnection</div>
+                    <div className="text-slate-500 mt-0.5 leading-relaxed">The portal retries pending changes when it can reach the backend.</div>
                   </div>
                 </div>
               </div>
@@ -80,7 +79,7 @@ export default function OfflineSyncDeepDive() {
 
             <div className="pt-4 border-t border-emerald-100 flex items-center justify-between text-xs font-semibold">
               <span className="text-slate-500">Protocol: Automatic Reconnection</span>
-              <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-bold shadow-xs">Zero Lost Sales</span>
+              <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-bold shadow-xs">Eligible Cash Sales</span>
             </div>
           </div>
 
@@ -126,7 +125,7 @@ export default function OfflineSyncDeepDive() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-900">Complete Data Sovereignty</div>
-                    <div className="text-slate-500 mt-0.5 leading-relaxed">Store transactions remain 100% localized to your secure hardware.</div>
+                    <div className="text-slate-500 mt-0.5 leading-relaxed">Store transactions remain in the on-device database.</div>
                   </div>
                 </div>
               </div>
@@ -134,7 +133,7 @@ export default function OfflineSyncDeepDive() {
 
             <div className="pt-4 border-t border-sky-100 flex items-center justify-between text-xs font-semibold">
               <span className="text-slate-500">Network Dependency: None</span>
-              <span className="px-2.5 py-1 rounded-full bg-sky-600 text-white font-bold shadow-xs">100% Local Execution</span>
+              <span className="px-2.5 py-1 rounded-full bg-sky-600 text-white font-bold shadow-xs">Local Execution</span>
             </div>
           </div>
         </div>
@@ -147,9 +146,9 @@ export default function OfflineSyncDeepDive() {
                 <RotateCcw className="w-5 h-5" />
               </div>
               <div>
-                <div className="font-bold text-white text-sm">Transaction Protection &amp; Double-Charge Prevention</div>
+                <div className="font-bold text-white text-sm">Recognizing Retries</div>
                 <div className="text-slate-300 mt-0.5 leading-relaxed">
-                  Every transaction carries a unique cryptographic identifier, ensuring that when offline registers reconnect, payments and inventory are never charged or deducted twice.
+                  Queued operations carry a stable identifier so the backend can recognize a retry.
                 </div>
               </div>
             </div>
@@ -157,11 +156,11 @@ export default function OfflineSyncDeepDive() {
             <div className="flex items-center gap-3 text-xs shrink-0 flex-wrap">
               <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-bold">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                Zero Double-Billing
+                Replay Detection
               </span>
               <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-950/80 border border-sky-500/40 text-sky-300 font-bold">
                 <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-                Zero Ghost Deductions
+                Server Validation
               </span>
             </div>
           </div>

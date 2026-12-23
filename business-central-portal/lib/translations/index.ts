@@ -60,10 +60,10 @@ export function resolveTranslation(
 function resolvePath(obj: unknown, path: string): unknown {
   if (!obj || typeof obj !== "object") return undefined;
   const keys = path.split(".");
-  let current: any = obj;
+  let current: unknown = obj;
   for (const key of keys) {
     if (current && typeof current === "object" && key in current) {
-      current = current[key];
+      current = (current as Record<string, unknown>)[key];
     } else {
       return undefined;
     }

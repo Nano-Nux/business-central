@@ -228,3 +228,23 @@
     border-radius: 14px 14px 0 0;
   }
 }
+
+/* In-app confirm/alert dialogs (components/app-dialogs.tsx) */
+.app-dialog-backdrop {
+  z-index: 1000;
+}
+.modal.app-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+.app-dialog-message {
+  margin: 0 0 20px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.app-dialog .modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}

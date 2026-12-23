@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:drift/drift.dart';
-
 import '../database/app_database.dart';
 import '../network/network_boundary.dart';
 
@@ -13,12 +11,17 @@ class SilentLicenseValidator {
     required this.networkClient,
     required this.database,
     this.onLockdown,
+    this.onUnlocked,
   });
 
   final NetworkClient networkClient;
   final AppDatabase database;
   final LockdownCallback? onLockdown;
+  final void Function()? onUnlocked;
   Timer? _heartbeatTimer;
+  int _checkSequence = 0;
+
+  void invalidatePendingChecks() => _checkSequence++;
 
   static const keyLocked = 'bc.license_locked';
   static const keyReason = 'bc.license_lock_reason';
@@ -75,19 +78,22 @@ class SilentLicenseValidator {
     await (database.delete(
       database.appMetadata,
     )..where((t) => t.key.equals(keyReason))).go();
+    onUnlocked?.call();
   }
 
   Future<void> checkLicense({String? overrideToken}) async {
+    final sequence = ++_checkSequence;
     try {
       String? token = overrideToken;
       if (token == null || token.isEmpty) {
+        final current = await (database.select(
+          database.appMetadata,
+        )..where((t) => t.key.equals('bc.access_token'))).getSingleOrNull();
         final row =
-            await (database.select(database.appMetadata)..where(
-                  (t) =>
-                      t.key.equals('bc.access_token') |
-                      t.key.equals('access_token'),
-                ))
-                .getSingleOrNull();
+            current ??
+            await (database.select(
+              database.appMetadata,
+            )..where((t) => t.key.equals('access_token'))).getSingleOrNull();
         token = row?.value;
       }
 
@@ -104,11 +110,12 @@ class SilentLicenseValidator {
           'Content-Type': 'application/json',
         },
       );
+      if (sequence != _checkSequence) return;
 
-      if (response.statusCode == 401 || response.statusCode == 403) {
-        await lock('Merchant account has been suspended or deactivated.');
-        return;
-      }
+      // An expired or revoked access token is not evidence of suspension.
+      // The hosted portal owns refresh and sign-in; its next token triggers a
+      // new check through NativeStorageBridge. Preserve any existing lock.
+      if (response.statusCode == 401 || response.statusCode == 403) return;
 
       if (response.statusCode == 200 && response.data != null) {
         Map<String, dynamic> data;
@@ -118,8 +125,18 @@ class SilentLicenseValidator {
           data = jsonDecode(response.data.toString()) as Map<String, dynamic>;
         }
 
-        final isActive = data['is_active'] as bool? ?? true;
-        final status = data['status']?.toString().toUpperCase();
+        final payload = data['data'];
+        if (payload is! Map ||
+            payload['is_active'] is! bool ||
+            payload['status'] is! String) {
+          return;
+        }
+        final isActive = payload['is_active'] as bool;
+        final status = (payload['status'] as String).toUpperCase();
+        if (!['ACTIVE', 'SUSPENDED'].contains(status) ||
+            isActive != (status == 'ACTIVE')) {
+          return;
+        }
 
         if (!isActive || status == 'SUSPENDED') {
           await lock(

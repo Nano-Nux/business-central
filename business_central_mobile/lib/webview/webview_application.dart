@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -389,6 +389,8 @@ class _PortalWebViewState extends State<_PortalWebView> {
   @override
   void initState() {
     super.initState();
+    _databaseBridge.localRuntimeOnly = widget.fullyOffline;
+    _storageBridge.preferenceKeysOnly = widget.fullyOffline;
     final configuredUri = Uri.tryParse(widget.portalUrl);
     final uri = configuredUri?.replace(
       queryParameters: {
@@ -473,6 +475,7 @@ class _PortalWebViewState extends State<_PortalWebView> {
             onMessageReceived: _refreshBridge.handleMessage,
           )
           ..loadRequest(uri);
+    _installJavaScriptDialogHandlers();
 
     final backendUri = Uri.tryParse(widget.backendUrl ?? '');
     if (!widget.fullyOffline &&
@@ -481,13 +484,22 @@ class _PortalWebViewState extends State<_PortalWebView> {
         backendUri.hasAuthority) {
       _licenseValidator = SilentLicenseValidator(
         networkClient: OnlineNetworkClient(backendUri),
-        database: AppDatabase(),
+        database: AppDatabase.shared(),
         onLockdown: (reason) {
           if (mounted) {
             setState(() {
               _isLockedDown = true;
               _lockReason = reason;
             });
+          }
+        },
+        onUnlocked: () {
+          if (mounted && _isLockedDown) {
+            setState(() {
+              _isLockedDown = false;
+              _lockReason = null;
+            });
+            _controller.reload();
           }
         },
       );
@@ -514,6 +526,81 @@ class _PortalWebViewState extends State<_PortalWebView> {
     } catch (_) {
       // Ignore injection failures during early navigation transitions
     }
+  }
+
+  /// Native JavaScript dialogs (alert/confirm/prompt) are not shown by the
+  /// platform WebViews unless handlers are installed; without them confirm()
+  /// returns false and destructive actions silently do nothing.
+  void _installJavaScriptDialogHandlers() {
+    unawaited(
+      _controller.setOnJavaScriptAlertDialog((request) async {
+        await _showJavaScriptDialog(request.message, confirm: false);
+      }),
+    );
+    unawaited(
+      _controller.setOnJavaScriptConfirmDialog((request) async {
+        return _showJavaScriptDialog(request.message, confirm: true);
+      }),
+    );
+    unawaited(
+      _controller.setOnJavaScriptTextInputDialog((request) async {
+        if (!mounted) return request.defaultText ?? '';
+        final controller = TextEditingController(text: request.defaultText);
+        final value = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(request.message),
+                TextField(controller: controller, autofocus: true),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(controller.text),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+        controller.dispose();
+        return value ?? '';
+      }),
+    );
+  }
+
+  Future<bool> _showJavaScriptDialog(
+    String message, {
+    required bool confirm,
+  }) async {
+    if (!mounted) return false;
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        content: Text(message),
+        actions: [
+          if (confirm)
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 
   Future<void> _launchExternal(Uri target) async {
@@ -602,12 +689,6 @@ class _PortalWebViewState extends State<_PortalWebView> {
                   FilledButton.icon(
                     onPressed: () async {
                       await _licenseValidator?.checkLicense();
-                      final locked =
-                          await _licenseValidator?.isLocked() ?? false;
-                      if (!locked && mounted) {
-                        setState(() => _isLockedDown = false);
-                        _controller.reload();
-                      }
                     },
                     icon: const Icon(Icons.refresh),
                     label: const Text('Check Status'),

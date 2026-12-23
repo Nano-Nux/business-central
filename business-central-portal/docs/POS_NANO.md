@@ -102,7 +102,7 @@ POS selection remain unchanged.
 ## Mobile and validation
 
 The embedded mobile portal shares these pages. Native Flutter screen parity
-is pending and recorded in `PORTAL_MOBILE_PARITY.md`; this change adds no native
+is pending and recorded in `../../docs/PORTAL_MOBILE_PARITY.md`; this change adds no native
 network calls or SQLite schema changes. FULLY_OFFLINE behavior is unchanged.
 
 `lib/navigation.test.ts` verifies core pages, permissions, service availability

@@ -73,7 +73,9 @@ type Dependencies struct {
 	Synchronization synchronizationinbound.Synchronization
 	Telegram        telegraminbound.Telegram
 	CORSOrigin      string
-	Receptionist    *receptionisthttp.Handler
+	// AuthRateLimit caps login/refresh attempts per client IP per minute; 0 disables it.
+	AuthRateLimit int
+	Receptionist  *receptionisthttp.Handler
 }
 
 func New(db *pgxpool.Pool, dependencies Dependencies) *API {
@@ -83,7 +85,7 @@ func New(db *pgxpool.Pool, dependencies Dependencies) *API {
 func NewWithDocs(db *pgxpool.Pool, dependencies Dependencies, docsRoot string) *API {
 	api := &API{
 		db:              db,
-		auth:            authhttp.NewHandler(dependencies.Authentication),
+		auth:            authhttp.NewHandler(dependencies.Authentication).WithRateLimit(dependencies.AuthRateLimit),
 		bundle:          NewBundleHandler(dependencies.BundlesDir),
 		catalog:         cataloghttp.NewHandler(dependencies.Catalog, dependencies.Authentication),
 		media:           mediahttp.NewHandler(dependencies.Media, dependencies.Authentication),
@@ -102,7 +104,16 @@ func NewWithDocs(db *pgxpool.Pool, dependencies Dependencies, docsRoot string) *
 	}
 	// Resource validators enforce the 500 KB image limit. The wider transport limit
 	// also accommodates synchronization and legacy repair JSON payloads.
-	api.app = fiber.New(fiber.Config{ErrorHandler: api.errorHandler, BodyLimit: 26 << 20})
+	// The deployment runs behind a local nginx that overwrites X-Real-IP with the
+	// client address. Trusting only loopback proxies keeps c.IP() accurate for
+	// rate limits without letting remote clients spoof their address.
+	api.app = fiber.New(fiber.Config{
+		ErrorHandler:     api.errorHandler,
+		BodyLimit:        26 << 20,
+		TrustProxy:       true,
+		TrustProxyConfig: fiber.TrustProxyConfig{Loopback: true},
+		ProxyHeader:      "X-Real-IP",
+	})
 	origin := dependencies.CORSOrigin
 	if strings.TrimSpace(origin) == "" {
 		origin = "*"
@@ -176,7 +187,15 @@ func (api *API) authenticate(c fiber.Ctx) error {
 	if authErr != nil {
 		return authErr
 	}
-	if err := api.auth.ValidateSession(c.Context(), claims); err != nil {
+	validateSession := api.auth.ValidateSession
+	if c.Method() == fiber.MethodGet && c.Path() == "/api/v1/merchants/me/status" {
+		if validator, ok := api.auth.Authentication.(interface {
+			ValidateMerchantStatusSession(context.Context, *authdto.Claims) error
+		}); ok {
+			validateSession = validator.ValidateMerchantStatusSession
+		}
+	}
+	if err := validateSession(c.Context(), claims); err != nil {
 		if apiErr, ok := err.(*app.Error); ok {
 			return apiErr
 		}

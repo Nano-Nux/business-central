@@ -16,8 +16,11 @@ QueryExecutor openDatabaseExecutor({String? encryptionKey}) {
 
       return NativeDatabase.createBackgroundConnection(
         File(databasePath),
-        setup: (rawDatabase) =>
-            rawDatabase.execute('PRAGMA foreign_keys = ON;'),
+        setup: (rawDatabase) {
+          // A closing app can briefly still hold the file when it is reopened.
+          rawDatabase.execute('PRAGMA busy_timeout = 10000;');
+          rawDatabase.execute('PRAGMA foreign_keys = ON;');
+        },
       );
     }),
   );

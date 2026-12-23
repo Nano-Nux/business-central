@@ -1,5 +1,28 @@
 # Mobile Implementation Status
 
+## Current audit limitations
+
+ONLINE heartbeat sends the status request using the hosted portal token and
+reads the backend response envelope. Expired/revoked tokens are handled by the
+portal; a previously locked device with an expired token needs a recovery path.
+ONLINE OTA and cloud backup prototypes are not wired and are not operational.
+FULLY_OFFLINE encrypted export has no supported restore: snapshot attribution is
+incomplete and the low-level merge cannot safely replace a database. See
+`docs/BACKUP_RECOVERY.md`. Device acceptance remains outstanding. Historical
+claims below describe prior designs and are not evidence of current workflows.
+
+## 2026-10-23 embedded module integration
+
+The embedded build reuses portal pages/CSS and authenticates requests against
+native SQLite. Retail, serialized receiving/sales/repair parts, service catalog,
+repair intake/work items/custom fields/billing/payments/refunds, customers,
+staff/settings and fresh invoices/history/reports are connected locally.
+FULLY_OFFLINE has no backend replay queue. Tests cover atomic rollback,
+idempotency, authorization, FIFO and identity preservation. See
+`business_central_mobile/docs/FULLY_OFFLINE.md` (from repository root) for the
+build workflow and remaining device/import/recovery limitations. The historical
+standalone implementation notes below are not the embedded acceptance record.
+
 Last reviewed: 2026-09-23
 
 ## Current state

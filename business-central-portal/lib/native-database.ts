@@ -146,18 +146,19 @@ export function callNativeDatabase<T = unknown>(
 export const nativeDb = {
   // Catalog & Products
   getProducts: (search?: string, categoryId?: string) =>
-    callNativeDatabase<any[]>("getProducts", { search, categoryId }),
+    callNativeDatabase<Record<string, unknown>[]>("getProducts", { search, categoryId }),
 
   saveProduct: (product: Record<string, unknown>) =>
-    callNativeDatabase<any>("saveProduct", { product }),
+    callNativeDatabase<Record<string, unknown>>("saveProduct", { product }),
 
   deleteProduct: (id: string) => callNativeDatabase<boolean>("deleteProduct", { id }),
 
   // Customers
-  getCustomers: (search?: string) => callNativeDatabase<any[]>("getCustomers", { search }),
+  getCustomers: (search?: string) =>
+    callNativeDatabase<Record<string, unknown>[]>("getCustomers", { search }),
 
   saveCustomer: (customer: Record<string, unknown>) =>
-    callNativeDatabase<any>("saveCustomer", { customer }),
+    callNativeDatabase<Record<string, unknown>>("saveCustomer", { customer }),
 
   // POS Checkout (Atomic order creation + stock deduction)
   checkout: (orderData: Record<string, unknown>) =>
@@ -166,9 +167,10 @@ export const nativeDb = {
     }),
 
   // Orders
-  getOrders: (limit = 50, offset = 0) => callNativeDatabase<any[]>("getOrders", { limit, offset }),
+  getOrders: (limit = 50, offset = 0) =>
+    callNativeDatabase<Record<string, unknown>[]>("getOrders", { limit, offset }),
 
-  getOrder: (id: string) => callNativeDatabase<any | null>("getOrder", { id }),
+  getOrder: (id: string) => callNativeDatabase<Record<string, unknown> | null>("getOrder", { id }),
 
   // Settings
   getSetting: (key: string) => callNativeDatabase<string | null>("getSetting", { key }),
@@ -178,7 +180,7 @@ export const nativeDb = {
 
   // Raw SQL escape-hatch for complex reporting
   query: (sql: string, params: unknown[] = []) =>
-    callNativeDatabase<any[]>("rawQuery", { sql, params }),
+    callNativeDatabase<Record<string, unknown>[]>("rawQuery", { sql, params }),
 
   execute: (sql: string, params: unknown[] = []) =>
     callNativeDatabase<number>("rawExecute", { sql, params }),

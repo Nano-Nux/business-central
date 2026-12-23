@@ -1,5 +1,7 @@
 "use client";
 
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { patch, post, remove } from "@/lib/api";
@@ -35,6 +37,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
   const { merchant } = useAuth();
   const mini = merchant?.pos_complexity_level === "MINI";
   const offline = useOffline();
+  const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
 
   // Search, filter, and sorting
   const [searchQuery, setSearchQuery] = useState("");
@@ -110,7 +113,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
       return;
     }
 
-    if (offline.status === "offline") {
+    if (temporarilyOffline) {
       setFormError("Connect to the network to manage repair presets.");
       return;
     }
@@ -153,7 +156,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
   // Delete Preset
   async function handleDelete() {
     if (!deleteConfirmPreset) return;
-    if (offline.status === "offline") {
+    if (temporarilyOffline) {
       setToastMessage({
         text: "Connect to the network to delete repair presets.",
         isError: true,
@@ -227,7 +230,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
             type="button"
             icon="plus"
             onClick={() => openCreateModal()}
-            disabled={offline.status === "offline" || !currentShop}
+            disabled={temporarilyOffline || !currentShop}
           >
             New {label.toLowerCase()} preset
           </Button>
@@ -333,7 +336,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                   type="button"
                   className="preset-chip-btn"
                   onClick={() => openCreateModal(template.value)}
-                  disabled={offline.status === "offline"}
+                  disabled={temporarilyOffline}
                   title={template.value}
                 >
                   <span className="chip-icon">{alreadyExists ? "✓" : "+"}</span>
@@ -374,7 +377,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                 type="button"
                 icon="plus"
                 onClick={() => openCreateModal()}
-                disabled={offline.status === "offline" || !currentShop}
+                disabled={temporarilyOffline || !currentShop}
               >
                 Create first {label.toLowerCase()} preset
               </Button>
@@ -436,7 +439,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                       className="preset-action-btn"
                       onClick={() => openEditModal(preset)}
                       title="Edit preset description"
-                      disabled={offline.status === "offline"}
+                      disabled={temporarilyOffline}
                     >
                       <Icon name="edit" size={13} />
                       <span>Edit</span>
@@ -446,7 +449,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                       className="preset-action-btn danger"
                       onClick={() => setDeleteConfirmPreset(preset)}
                       title="Delete preset"
-                      disabled={offline.status === "offline"}
+                      disabled={temporarilyOffline}
                     >
                       <Icon name="trash" size={13} />
                       <span>Delete</span>
@@ -475,7 +478,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
           type="button"
           className="preset-mobile-fab"
           onClick={() => openCreateModal()}
-          disabled={offline.status === "offline" || !currentShop}
+          disabled={temporarilyOffline || !currentShop}
           aria-label={`Add new ${label.toLowerCase()} preset`}
         >
           <Icon name="plus" size={16} />
@@ -548,7 +551,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
             </Button>
             <Button
               type="submit"
-              disabled={offline.status === "offline" || isSubmitting || !presetValueInput.trim()}
+              disabled={temporarilyOffline || isSubmitting || !presetValueInput.trim()}
             >
               {isSubmitting ? "Saving..." : editingPreset ? "Update preset" : "Save preset"}
             </Button>

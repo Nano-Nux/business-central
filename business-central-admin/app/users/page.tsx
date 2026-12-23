@@ -87,15 +87,18 @@ export default function UsersPage() {
 
   useEffect(() => {
     if (!session || !merchantID) return;
+    let active = true;
     void Promise.all([
       withAuth((token) => listUsers(token, merchantID)),
       withAuth((token) => listRoles(token, merchantID)),
     ])
       .then(([userResult, roleResult]) => {
+        if (!active) return;
         setUsers(userResult.data);
         setRoles(roleResult.data);
       })
-      .catch((cause: Error) => setError(cause.message));
+      .catch((cause: Error) => { if (active) setError(cause.message); });
+    return () => { active = false; };
   }, [session, merchantID, withAuth]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -326,7 +329,7 @@ export default function UsersPage() {
             merchant.
           </p>
         </div>
-        <button
+        <button type="button"
           className="outline-button"
           disabled={busy}
           onClick={() => {
@@ -350,6 +353,7 @@ export default function UsersPage() {
             Merchant
             <select
               value={merchantID}
+              disabled={busy || showForm}
               onChange={(event) => {
                 setMerchantID(event.target.value);
                 setUsers([]);
@@ -382,7 +386,7 @@ export default function UsersPage() {
               <span className={`pill ${user.is_active ? "success" : "danger"}`}>
                 {user.is_active ? "Active" : "Inactive"}
               </span>
-              <button
+              <button type="button"
                 className="row-action"
                 disabled={busy}
                 onClick={() => openEdit(user)}
@@ -390,7 +394,7 @@ export default function UsersPage() {
                 Edit
               </button>
               {user.is_active ? (
-                <button
+                <button type="button"
                   className="row-action danger-text"
                   disabled={busy}
                   onClick={() => deactivate(user)}
@@ -398,7 +402,7 @@ export default function UsersPage() {
                   Deactivate
                 </button>
               ) : (
-                <button
+                <button type="button"
                   className="row-action"
                   disabled={busy}
                   onClick={() => activate(user)}
@@ -813,7 +817,7 @@ export default function UsersPage() {
                 </select>
               </label>
             )}
-            <button disabled={busy}>
+            <button type="submit" disabled={busy}>
               {busy
                 ? "Saving…"
                 : editing

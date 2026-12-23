@@ -10,7 +10,7 @@ export default function FaqSection() {
   const faqs = [
     {
       q: "How does offline protection work if our store internet cuts out?",
-      a: "Your registers never freeze. When your Wi-Fi or broadband drops, the register keeps scanning barcodes, ringing up customers, and printing receipts without delay. All transactions are securely stored locally on your device. The instant connectivity returns, everything syncs automatically to your central cloud dashboard with zero duplicate charges and zero lost inventory records.",
+      a: "Online mode saves eligible cash sales and other supported changes locally during an outage. The portal retries them when the backend becomes reachable. You can review pending, rejected, and conflicting operations. Standalone mobile mode keeps its transactions on the device.",
     },
     {
       q: "Can our store operate exclusively with POS and Inventory, without the Repair module?",
@@ -22,15 +22,15 @@ export default function FaqSection() {
     },
     {
       q: "How is Business Central hosted, backed up, and secured?",
-      a: "Business Central is delivered as a secure cloud platform with 99.99% uptime, automated continuous cloud backups, and end-to-end encryption. Your store data is protected by enterprise-grade tenant isolation, ensuring only authorized members of your team can access your financials and customer records. Dedicated private cloud hosting is also available for enterprise chains.",
+      a: "The hosted app scopes merchant data by tenant and user permissions. Standalone mobile supports an encrypted backup export. For hosting, backup retention, or device recovery requirements, confirm the available options with the team.",
     },
     {
       q: "Can we use Business Central in remote locations with zero internet?",
-      a: "Yes. Business Central offers a dedicated standalone offline mode designed for pop-up kiosks, remote field locations, and trade shows. You can ring up sales, manage stock, and print receipts indefinitely without any internet connection.",
+      a: "Yes. The standalone mobile build supports local checkout and inventory without an internet connection. Check supported printer and scanner combinations before using a device in the field.",
     },
     {
       q: "How easily can we migrate our data from our existing POS or repair software?",
-      a: "We provide simple, guided import tools and dedicated onboarding assistance. You can bring over all your existing customer lists, product catalogs with variants, supplier records, and opening stock levels from systems like Lightspeed, Square, Shopify, or RepairQ with zero downtime.",
+      a: "Ask the team which catalog, customer, and opening-stock records can be imported from your current system. The available import options depend on the source data and the runtime mode you choose.",
     },
     {
       q: "Does Business Central offer AI-assisted business features?",

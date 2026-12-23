@@ -57,6 +57,7 @@ func (h *Handler) RegisterRoutes(r fiber.Router) {
 	r.Get("/transaction-history/:id", h.getTransactionHistoryDetail)
 	r.Get("/inventory/receivable-lines", h.listReceivableLines)
 	r.Post("/inventory/stock-in", h.stockIn)
+	r.Post("/inventory/serialized-receipts", h.receiveSerializedStock)
 	r.Post("/inventory/stock-reductions", h.reduceStock)
 	r.Post("/inventory/stock-checkout", h.stockOut)
 	r.Get("/inventory/stock-conversion-rules", h.listStockConversionRules)
@@ -508,6 +509,16 @@ func (h *Handler) getTransactionHistoryDetail(c fiber.Ctx) error {
 		return noResource(err, "Transaction")
 	}
 	return c.JSON(map[string]any{"data": detail, "meta": map[string]any{}})
+}
+
+func (h *Handler) receiveSerializedStock(c fiber.Ctx) error {
+	if err := h.requireMerchant(c); err != nil {
+		return err
+	}
+	var request operationsdto.SerializedReceiptRequest
+	return h.operationsCreateStatus(c, &request, func(ctx context.Context, value any) (any, error) {
+		return h.Operations.ReceiveSerializedStock(ctx, claims(c), *value.(*operationsdto.SerializedReceiptRequest))
+	}, 201)
 }
 
 func (h *Handler) stockIn(c fiber.Ctx) error {

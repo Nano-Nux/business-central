@@ -614,7 +614,10 @@ for (const width of [390, 1280]) {
     await expect(productDialog.getByText("Add a brand", { exact: true })).toHaveCount(0);
     await page.goto("/history");
     const tabs = page.getByRole("navigation", { name: "History", exact: true });
-    await expect(tabs.locator('a[href="/history"]')).toHaveAttribute("aria-current", "page");
+    await expect(tabs.locator('a[href="/transaction-history"]')).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     await tabs.getByRole("link", { name: "Transaction history", exact: true }).click();
     await expect(
       tabs.getByRole("link", { name: "Transaction history", exact: true }),
@@ -622,7 +625,7 @@ for (const width of [390, 1280]) {
     await expect(
       main.getByRole("heading", { name: "Transaction history", exact: true }),
     ).toBeVisible();
-    await tabs.locator('a[href="/history"]').click();
+    await tabs.locator('a[href="/stock-movements"]').click();
     await expect(
       main.getByRole("heading", { name: "Stock Movement History", exact: true }),
     ).toBeVisible();

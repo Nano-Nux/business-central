@@ -212,7 +212,7 @@ explicitly recorded customer names are preserved. No database migration is neede
 
 ## Independent POS delivery payment
 
-See [delivery payment workflow, financial rules, migration and offline behavior](../DELIVERY_PAYMENT.md).
+See [delivery payment workflow, financial rules, migration and offline behavior](../docs/DELIVERY_PAYMENT.md).
 
 ## Name-only sellable-option creation
 
@@ -233,7 +233,7 @@ Migration 0055 enables merchant-owner full POS/Telegram transaction edits and
 permanent deletion through `PATCH`/`DELETE /pos/orders/:orderId`. These are
 atomic, version-checked, idempotent corrections with stock restoration and
 owned-history cleanup. No triggers are disabled and no payment provider is
-called. See `../API_CONTRACT.md` and `docs/openapi.yaml`. Database regression:
+called. See `../docs/API_CONTRACT.md` and `docs/openapi.yaml`. Database regression:
 `RUN_DB_TESTS=1 go test ./internal/pos/adapters/outbound/postgres -run TestConfiguredDatabaseTransactionCorrections`. It creates/drops only a private
 test schema and requires schema creation privileges.
 
@@ -268,7 +268,7 @@ the programmatic fallback remains English for non-Myanmar questions.
 
 ## Shop-scoped AI reads
 
-See [AI chat security, catalog, financial semantics and client rollout](../AI_CHAT_SECURITY.md). AI tools accept structured read proposals, never raw SQL. Shop selection is mandatory. Chat metadata remains writable by infrastructure; business-data tools are read-only.
+See [AI chat security, catalog, financial semantics and client rollout](../docs/AI_CHAT_SECURITY.md). AI tools accept structured read proposals, never raw SQL. Shop selection is mandatory. Chat metadata remains writable by infrastructure; business-data tools are read-only.
 
 The planner can now investigate through up to five sequential reads/corrections
 per question. Current-turn results retain query/period/currency provenance and
@@ -282,3 +282,73 @@ The HTTP DTOs, quota unit, database schema and offline behavior are unchanged.
 ## Nanonux public AI receptionist
 
 The separate `internal/receptionist` module serves public support chat and visitor-confirmed Google Calendar appointments. Admin reviews full conversation and booking history, configures approved knowledge/scheduling, and connects Google Calendar. It is disabled by default and has no merchant data tools. See [setup, API, safety boundaries and verification](internal/receptionist/README.md).
+
+## Serialized receiving and repair stock
+
+The shared stock UI uses `POST /api/v1/inventory/serialized-receipts` for atomic
+owner-only per-unit receiving. Repair parts accept optional `asset_id` and retain
+that identity in canonical order/movement records. Apply migration
+`0057_inventory_identity_trigger_scope.sql` to existing databases; fresh schema
+includes it. It fixes serial/asset trigger field guards and derives serial traces
+for asset movements. See root `API_CONTRACT.md` for the request and retry rules.
+
+## Migration sources
+
+The migration runner in `internal/database/migrations.go` is authoritative. It
+applies the ordered migration list that is not recorded in `schema_migrations`.
+Inline SQL and the embedded files in `internal/database/` are the executed
+sources. The `migrations/` folder is a reference copy and is not read by the
+runner.
+
+Known drift, verified against the runner: `migrations/` contains two files
+prefixed `0032` (`0032_catalog_variant_images.sql` is registered;
+`0032_remove_merchant_timezone.sql` is not, and its `DROP COLUMN IF EXISTS
+timezone` is a no-op). Eight runner versions have no reference file:
+`0004_currency_seeds`, `0011_repair_tax_and_fees`, `0018_mobile_synchronization`,
+`0028_business_types`, `0029_barcode_checkout`,
+`0037_user_identity_bootstrap_rls`, `0038_super_admin_support`, and
+`0052_stock_conversion`. See `../docs/DATABASE_DEVELOPMENT.md` for the full procedure.
+
+## Test environment variables
+
+Tests that need external services are skipped unless their variable is set.
+None of the variables below are needed for `go test ./...`.
+
+- `RUN_DB_TESTS=1` enables the PostgreSQL integration tests in `internal/database`,
+  the operations, POS, telegram, synchronization, AI, and merchant-status packages.
+  They read `DATABASE_URL`, and some fail when it is missing. Several tests create
+  and drop a private schema, so point them at an isolated database whose user can
+  create schemas.
+- `RUN_API_DB_TESTS=1` enables the HTTP API integration test in
+  `internal/adapters/inbound/http/api_integration_test.go`. It requires
+  `DATABASE_URL` and fails when it is missing.
+- `RUN_LIVE_AI_TESTS=1` with `GEMINI_API_KEY` enables live Gemini calls in
+  `internal/ai/adapters/outbound/gemini` and `internal/ai/application`. These
+  tests call the provider and are skipped in `-short` mode.
+- `RECEPTIONIST_TEST_DATABASE_URL` enables the receptionist repository
+  integration test. It must point to an isolated PostgreSQL database. The test
+  creates and drops a random private schema and role, so the user must be able to
+  create both.
+- `RECEPTIONIST_LIVE_EVAL_KEY` enables `TestLiveReceptionistConversationScenarios`,
+  which calls Gemini with synthetic conversations and a simulated calendar. It
+  never creates a real appointment.
+- `RECEPTIONIST_LIVE_EVAL_MODEL` optionally overrides the model used by that live
+  evaluation. When it is empty, the Gemini client's built-in default is used.
+
+## Schema snapshot migration baseline
+
+New databases created from the current `schema.sql` include a migration ledger
+through `0057`; the automatic migration runner applies only later migrations.
+Existing versioned databases continue to use their recorded ledger and receive
+`0057` through the runner.
+
+An older database initialized from an unversioned schema snapshot may have no
+`schema_migrations` ledger. Do not infer a baseline from table names or mark an
+unknown database as migrated: older migrations contain data updates as well as
+DDL. Restore an identifiable backup or investigate the schema and data history
+before choosing a recovery. For an empty database, the supported recovery is to
+create a new empty database and initialize it from the current `schema.sql`;
+then run the normal migration process. For a database containing data, retain a
+backup and have an operator verify its exact snapshot and all migration/data
+history before constructing a reviewed, database-specific recovery. There is no
+automatic baseline for ambiguous existing databases.

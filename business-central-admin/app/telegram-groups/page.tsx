@@ -181,7 +181,7 @@ export default function TelegramGroupsPage() {
           </div>
           <div className="merchant-list">
             {filtered.map((g) => (
-              <button
+              <button type="button"
                 key={g.id}
                 className={`merchant-row ${selected === g.id ? "selected" : ""}
                       {o.payment_status && <span> ? Payment: {o.payment_status}</span>}`}
@@ -216,7 +216,7 @@ export default function TelegramGroupsPage() {
                   </p>
                 </div>
                 <div>
-                  <button
+                  <button type="button"
                     disabled={!!busy}
                     onClick={() =>
                       act("refresh", (t) => refreshTelegramGroup(t, group.id))
@@ -224,7 +224,7 @@ export default function TelegramGroupsPage() {
                   >
                     Refresh metadata
                   </button>{" "}
-                  <button
+                  <button type="button"
                     disabled={!!busy}
                     onClick={() =>
                       act("retry", (t) =>
@@ -234,7 +234,7 @@ export default function TelegramGroupsPage() {
                   >
                     Retry sync
                   </button>{" "}
-                  <button
+                  <button type="button"
                     disabled={!!busy}
                     onClick={() =>
                       act("status", (t) =>
@@ -250,7 +250,7 @@ export default function TelegramGroupsPage() {
                   >
                     {group.connection_status === "PAUSED" ? "Resume" : "Pause"}
                   </button>{" "}
-                  <button
+                  <button type="button"
                     disabled={!!busy}
                     onClick={() =>
                       act("rotate", async (t) =>
@@ -262,7 +262,7 @@ export default function TelegramGroupsPage() {
                   >
                     Rotate code
                   </button>{" "}
-                  <button
+                  <button type="button"
                     disabled={!!busy}
                     onClick={() =>
                       act("disconnect", (t) =>
@@ -351,7 +351,7 @@ export default function TelegramGroupsPage() {
                     {u.can_create_orders ? "Authorized" : "Revoked"}
                   </span>
                   {u.can_create_orders && (
-                    <button
+                    <button type="button"
                       onClick={() =>
                         act(`revoke-${u.telegram_user_id}`, (t) =>
                           revokeTelegramSeller(t, group.id, u.telegram_user_id),

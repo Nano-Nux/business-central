@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -48,7 +49,8 @@ class PortalBundleManager {
       final response = await _dio.get<Map<String, dynamic>>(
         '$_normalizedBaseUrl/portal-bundle/version',
       );
-      return response.data;
+      final data = response.data?['data'];
+      return data is Map ? Map<String, dynamic>.from(data) : null;
     } catch (_) {
       return null;
     }
@@ -56,7 +58,11 @@ class PortalBundleManager {
 
   Future<bool> isUpdateAvailable() async {
     final remote = await checkVersion();
-    if (remote == null || remote['version'] == null) return false;
+    if (remote == null ||
+        remote['available'] != true ||
+        remote['version'] == null) {
+      return false;
+    }
     final remoteVersion = remote['version'].toString();
     final localVersion = await getInstalledVersion();
     if (localVersion == null) return true;
@@ -66,29 +72,62 @@ class PortalBundleManager {
   Future<String> startLocalServer({
     required Directory bundleDir,
     int port = 0,
+    bool fullyOffline = false,
+    String? apiUrl,
+    String? fileServerUrl,
   }) async {
     if (_localServer != null) {
       return localServerUrl!;
     }
 
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    final server = await _bind(port);
+    String configured(String? url) => jsonEncode(
+      fullyOffline ? '' : (url ?? '').replaceFirst(RegExp(r'/+$'), ''),
+    );
+    final runtimeConfig =
+        'globalThis.BusinessCentralApiUrl = ${configured(apiUrl)};\n'
+        'globalThis.BusinessCentralFileServerUrl = ${configured(fileServerUrl)};\n';
     _localServer = server;
 
     server.listen((HttpRequest request) async {
       try {
-        var path = request.uri.path;
+        var path = Uri.decodeComponent(request.uri.path);
+        if (path.split('/').contains('..') ||
+            path.contains('\\') ||
+            path.contains('\u0000')) {
+          request.response.statusCode = HttpStatus.forbidden;
+          await request.response.close();
+          return;
+        }
+        if (fullyOffline) {
+          request.response.headers.set(
+            'Content-Security-Policy',
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'",
+          );
+        }
+        request.response.headers.set('X-Content-Type-Options', 'nosniff');
+        request.response.headers.set('Cache-Control', 'no-cache');
+        if (path == '/runtime-config.js') {
+          request.response.headers.contentType = ContentType(
+            'application',
+            'javascript',
+            charset: 'utf-8',
+          );
+          request.response.write(runtimeConfig);
+          return;
+        }
         if (path.isEmpty || path == '/') {
           path = '/index.html';
         }
 
-        final safePath = path.replaceAll('..', '');
+        final safePath = path;
         var targetFile = File('${bundleDir.path}$safePath');
 
         if (!await targetFile.exists()) {
           final htmlFallback = File('${bundleDir.path}$safePath.html');
           if (await htmlFallback.exists()) {
             targetFile = htmlFallback;
-          } else {
+          } else if (!safePath.split('/').last.contains('.')) {
             targetFile = File('${bundleDir.path}/index.html');
           }
         }
@@ -127,6 +166,19 @@ class PortalBundleManager {
     });
 
     return 'http://127.0.0.1:${server.port}';
+  }
+
+  /// Reopening right after closing can briefly find the fixed port still held by
+  /// the previous Flutter engine.
+  Future<HttpServer> _bind(int port) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+      } on SocketException {
+        if (port == 0 || attempt >= 9) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
   }
 
   Future<void> stopLocalServer() async {

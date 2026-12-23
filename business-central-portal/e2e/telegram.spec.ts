@@ -172,6 +172,7 @@ async function mockTelegram(
         default_currency_code: "USD",
         timezone: "UTC",
         pos_complexity_level: "COMPLEX",
+        ai_assistant_enabled: true,
         is_active: true,
       };
     else if (path === "/shops")
@@ -414,7 +415,7 @@ test("Telegram actions retain their endpoints and update the workspace", async (
       "DELETE /telegram/groups/group-main",
     ]),
   );
-  await page.getByLabel("Telegram shop").selectOption(secondShopID);
+  await page.getByRole("combobox", { name: "Shop", exact: true }).selectOption(secondShopID);
   await expect(
     page.getByRole("heading", { name: "Bring your Telegram orders into one place" }),
   ).toBeVisible();

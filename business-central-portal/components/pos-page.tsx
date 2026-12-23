@@ -41,6 +41,13 @@ type SaleItem = Variant & {
   barcode_match?: string;
 };
 type CartItem = { item: SaleItem; quantity: number };
+function addToCart(cart: CartItem[], item: SaleItem): CartItem[] {
+  const same = (row: CartItem) =>
+    row.item.id === item.id && row.item.stock_asset_id === item.stock_asset_id;
+  return cart.some(same)
+    ? cart.map((row) => (same(row) ? { ...row, quantity: row.quantity + 1 } : row))
+    : [...cart, { item, quantity: 1 }];
+}
 function saleName(item: SaleItem, simple: boolean) {
   if (!simple) return item.name;
   const productName = item.product_name ?? item.name;
@@ -100,6 +107,7 @@ export function PosPage() {
     null,
   );
   const restoredDraftFor = useRef<string | null>(null);
+  const earlyItems = useRef<SaleItem[]>([]);
   const deliveryResource = useResource<Delivery>(
     currentShop ? `/shops/${currentShop.id}/deliveries?page_index=0&page_size=100` : "",
   );
@@ -116,6 +124,7 @@ export function PosPage() {
     const shopID = currentShop.id;
     let active = true;
     restoredDraftFor.current = null;
+    earlyItems.current = [];
     void getMetadata<{
       cart?: CartItem[];
       customerName?: string;
@@ -130,7 +139,8 @@ export function PosPage() {
     }>(offline.scope, `pos-draft:${shopID}`)
       .then((draft) => {
         if (!active || restoredDraftFor.current !== null) return;
-        setCart(draft?.cart ?? []);
+        // Keep anything tapped while the saved cart was still loading.
+        setCart(earlyItems.current.reduce(addToCart, draft?.cart ?? []));
         setCustomerName(draft?.customerName ?? "");
         setCustomerPhone(draft?.customerPhone ?? "");
         setDeliveryId(draft?.deliveryId ?? "");
@@ -212,18 +222,8 @@ export function PosPage() {
   function add(item: SaleItem) {
     setQuote(null);
     setError("");
-    setCart((current) => {
-      const found = current.find(
-        (row) => row.item.id === item.id && row.item.stock_asset_id === item.stock_asset_id,
-      );
-      return found
-        ? current.map((row) =>
-            row.item.id === item.id && row.item.stock_asset_id === item.stock_asset_id
-              ? { ...row, quantity: row.quantity + 1 }
-              : row,
-          )
-        : [...current, { item, quantity: 1 }];
-    });
+    if (restoredDraftFor.current === null) earlyItems.current.push(item);
+    setCart((current) => addToCart(current, item));
   }
   async function lookupBarcode(code: string) {
     const barcode = code.trim();
@@ -265,7 +265,7 @@ export function PosPage() {
     if (!currentShop) throw new Error("Select an active shop before checkout.");
     if (!cart.length || subtotal <= 0)
       throw new Error("Add at least one priced item before checkout.");
-    if (usingFullyOfflineNativeDatabase() || !navigator.onLine || offline.status === "offline") {
+    if (!usingFullyOfflineNativeDatabase() && (!navigator.onLine || offline.status === "offline")) {
       const snapshot = calculateOfflineCheckoutSnapshot({
         scope: offline.scope ?? { merchantId: "preview", membershipId: "preview" },
         shop: currentShop,
@@ -398,7 +398,11 @@ export function PosPage() {
     setPromotionId("");
     setQuote(null);
     setInvoicePreview(false);
-    await Promise.all([offline.refresh(), refreshOfflineCheckouts()]);
+    // Checkout is already committed at this point. A refresh failure must not
+    // be presented as a failed sale or encourage the cashier to retry it.
+    await Promise.all([offline.refresh(), refreshOfflineCheckouts(), catalog.reload()]).catch(
+      () => undefined,
+    );
   }
   async function pay(method: string, confirmedQuote: SaleQuote | null = quote) {
     setBusy(true);
@@ -666,7 +670,7 @@ export function PosPage() {
                 {t("pos.items_count", { count: cart.reduce((sum, row) => sum + row.quantity, 0) })}
               </span>
               {cart.length > 0 && (
-                <button
+                <button type="button"
                   onClick={() => {
                     setCart([]);
                     setQuote(null);
@@ -696,13 +700,13 @@ export function PosPage() {
                     <strong>{saleName(row.item, simple)}</strong>
                     <small>{formatMoney(row.item.price, currencyCode)}</small>
                     <div className="qty">
-                      <button
+                      <button type="button"
                         onClick={() => changeQuantity(row.item.id, -1, row.item.stock_asset_id)}
                       >
                         −
                       </button>
                       <span>{row.quantity}</span>
-                      <button
+                      <button type="button"
                         disabled={
                           row.item.is_stock_tracked && row.quantity >= availableQuantity(row.item)
                         }
@@ -968,12 +972,12 @@ export function PosPage() {
         )}
         {error && <div className="form-error">{error}</div>}
         <div className="payment-methods">
-          <button disabled={busy || !quote} onClick={() => pay(selectedPaymentTypeId)}>
+          <button type="button" disabled={busy || !quote} onClick={() => pay(selectedPaymentTypeId)}>
             <span>{currencyLabel(currencyCode)}</span>
             <strong>Cash</strong>
             <small>Record a cash payment</small>
           </button>
-          <button
+          <button type="button"
             disabled={busy || !quote}
             onClick={() => {
               setPaymentType("CARD");
@@ -984,7 +988,7 @@ export function PosPage() {
             <strong>Card</strong>
             <small>External card terminal</small>
           </button>
-          <button
+          <button type="button"
             disabled={busy || !quote}
             onClick={() => {
               setPaymentType("QR");
@@ -1079,7 +1083,7 @@ export function PosPage() {
           </div>
           {savedCheckouts.map((item) => (
             <article className="sync-operation-list" key={item.entityId}>
-              <button
+              <button type="button"
                 className="row-action"
                 onClick={() => {
                   const payload = item.payload as unknown as OfflineCheckoutProjection;
@@ -1102,7 +1106,7 @@ export function PosPage() {
                   order_number?: string;
                 } | null;
                 return canonical?.id ? (
-                  <button
+                  <button type="button"
                     className="button button-secondary"
                     onClick={() => router.push(`/transaction-history?invoice=${canonical.id}`)}
                   >

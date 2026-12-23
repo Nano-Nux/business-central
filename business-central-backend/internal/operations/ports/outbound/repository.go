@@ -10,6 +10,7 @@ import (
 
 // Repository is the pricing, promotion, and inventory persistence port.
 type Repository interface {
+	ReceiveSerializedStock(context.Context, *authdto.Claims, operationsdto.SerializedReceiptRequest) (operationsdto.SerializedReceipt, error)
 	ListPaymentTypeCategories(context.Context) ([]operationsdto.PaymentTypeCategory, error)
 	ListPaymentTypes(context.Context, *authdto.Claims, bool) ([]operationsdto.PaymentType, error)
 	CreatePaymentType(context.Context, *authdto.Claims, operationsdto.PaymentTypeRequest) (operationsdto.PaymentType, error)

@@ -1,5 +1,7 @@
 "use client";
 
+import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -117,7 +119,7 @@ function CustomerForm({ customer }: { customer: Customer }) {
   const [busy, setBusy] = useState(false);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!navigator.onLine) {
+    if (!navigator.onLine && !usingFullyOfflineNativeDatabase()) {
       setError("Customer editing requires an online connection.");
       return;
     }
@@ -302,6 +304,7 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
   const { merchant } = useAuth();
   const { currentShop } = useShop();
   const offline = useOffline();
+  const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
   const services = useResource<RepairServiceCatalog>(
     "/services/catalog?page_index=0&page_size=100",
   );
@@ -351,7 +354,7 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
       setError("Enter a refund amount greater than zero.");
       return;
     }
-    if (offline.status === "offline") {
+    if (temporarilyOffline) {
       setError("Refunds require an online connection.");
       return;
     }
@@ -406,7 +409,7 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
     setBusy(true);
     setError("");
     try {
-      if (offline.status === "offline" || !navigator.onLine) {
+      if (temporarilyOffline || (!navigator.onLine && !usingFullyOfflineNativeDatabase())) {
         throw new Error("Billing and payment changes require an online connection.");
       }
       if (serviceItems.loading) {
