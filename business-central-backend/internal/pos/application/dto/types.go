@@ -6,6 +6,8 @@ import (
 )
 
 type Shop struct {
+	// ShareMerchantProducts: true uses the merchant's shared product list, false only the shop's own products.
+	ShareMerchantProducts             bool            `json:"share_merchant_products"`
 	DeliveryPaymentStatusAutoComplete bool            `json:"delivery_payment_status_auto_complete"`
 	ID                                string          `json:"id"`
 	MerchantID                        string          `json:"merchant_id"`
@@ -56,6 +58,7 @@ type Session struct {
 	Variance     *string    `json:"variance,omitempty"`
 }
 type ShopRequest struct {
+	ShareMerchantProducts             *bool           `json:"share_merchant_products,omitempty"`
 	DeliveryPaymentStatusAutoComplete *bool           `json:"delivery_payment_status_auto_complete,omitempty"`
 	BusinessTypeID                    *string         `json:"business_type_id,omitempty"`
 	Name                              string          `json:"name"`

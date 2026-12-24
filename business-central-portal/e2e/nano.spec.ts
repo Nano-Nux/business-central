@@ -742,13 +742,13 @@ for (const mode of ["NANO", "MINI"]) {
         ["Manufacture date", "2026-05"],
       ]) {
         await table.getByLabel(`Filter ${label}`, { exact: true }).fill(value);
-        await expect(table.getByRole("cell", { name: "Box of 6", exact: true })).toBeVisible();
+        await expect(table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ })).toBeVisible();
       }
       await table.getByLabel("Filter Status", { exact: true }).selectOption("Active");
       await expect(table.getByText("No products found", { exact: true })).toBeVisible();
       await expect(table.getByLabel("Filter Brand", { exact: true })).toBeVisible();
       await table.getByLabel("Filter Status", { exact: true }).selectOption("Inactive");
-      await expect(table.getByRole("cell", { name: "Box of 6", exact: true })).toBeVisible();
+      await expect(table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ })).toBeVisible();
       await page.screenshot({ path: `playwright-column-filter-results/${mode}-${width}.png` });
       await table.getByRole("button", { name: "Clear filters", exact: true }).click();
       await expect(table.locator("tbody tr")).toHaveCount(10);

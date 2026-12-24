@@ -15,7 +15,34 @@ assets are then limited to that shop's locations; a transfer appears for both it
 source and destination shop. Members assigned to a shop always receive their own
 shop, whatever is requested. Omitting `shop_id` keeps the merchant-wide view for
 unassigned members, and a malformed value returns 400. Clients must send the
-selected shop. Products and prices remain shared by all shops of the merchant.
+selected shop. Which products
+a shop lists depends on its switch; see the next section.
+
+### Product list of a shop
+
+`share_merchant_products` on a shop decides which products it uses. `true` (the
+default) means the shared list of the merchant. `false` means only the shop's own
+products: its list starts empty and no other shop sees it. Stock is separate per
+shop in both cases. Categories, brands, units, and price-list names stay
+merchant-wide.
+
+- Only platform administrators may change the value (`POST`/`PATCH /shops`);
+  others receive `403`. Leaving it out keeps the current value.
+- The change is refused with `409` while the shop still has stock of a product
+  that it would stop seeing. Old sales and invoices never change.
+- `POST /catalog/products` accepts `shop_id`. The product joins the list that this
+  shop uses. `owner_shop_id` in product responses names the shop of a private
+  product and is absent for shared products. A product never moves between lists.
+- `GET /catalog/products`, `/pos/catalog`, `/pricing/price-lists/{id}/prices`,
+  `/inventory/storage`, and `/inventory/stock-conversion-rules` accept `shop_id`
+  and return the products of that shop. Without it, an unassigned member gets
+  every list. Members assigned to a shop always get their own shop's list, and a
+  product of another list answers `404`.
+- Storage also keeps showing a product while the shop still has stock of it.
+- Barcode lookup, quotes, checkout, stock receipt, repairs, stock conversion,
+  Telegram orders, and the assistant only find products of the shop's list.
+- SKU and barcode are unique inside one product list, so a private list may repeat
+  a code of the shared list.
 
 `POST /api/v1/inventory/stock-in` now requires merchant/owner role and
 `tenant.write`; the legacy `stock_in` permission cannot grant nonmerchant access.
@@ -185,8 +212,8 @@ Business types are platform reference data. Public reads use
 `GET /api/v1/business-types`; platform administrators manage them through
 `GET/POST /api/v1/admin/business-types` and
 `GET/PATCH/DELETE /api/v1/admin/business-types/{id}`. Shop create/update
-requests accept `business_type_id`, and shop responses include
-`business_type_id` and `business_type_name`. The business type currently only
+requests accept `business_type_id` and `share_merchant_products`, and shop
+responses include them with `business_type_name`. The business type currently only
 classifies a shop; relationships to catalog, units, conversions, price lists,
 and product variants are intentionally deferred.
 with `X-Merchant-ID`.

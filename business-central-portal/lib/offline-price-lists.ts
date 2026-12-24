@@ -1,6 +1,7 @@
 import {
   getCachedResource,
   getEntityVersion,
+  listCachedResources,
   listOperations,
   putCachedResource,
   queueOperationWithEntity,
@@ -55,11 +56,14 @@ export async function queuePriceListUpdate(
 }
 
 export async function queuePriceListDelete(scope: OfflineScope, list: PriceList) {
-  const prices = await getCachedResource<unknown[]>(
-    scope,
-    `/pricing/price-lists/${list.id}/prices?page_index=0&page_size=200`,
-  ).catch(() => null);
-  if (prices?.data.length) {
+  // Prices of every shop's products count, not only those of the current shop.
+  const resources = await listCachedResources<unknown[]>(scope).catch(() => []);
+  const hasPrices = resources.some(
+    (resource) =>
+      resource.path.startsWith(`/pricing/price-lists/${list.id}/prices?`) &&
+      resource.data.length > 0,
+  );
+  if (hasPrices) {
     throw new Error("Remove all prices from this list before deleting it.");
   }
   const dependency = await pendingPriceListCreate(scope, list.id);

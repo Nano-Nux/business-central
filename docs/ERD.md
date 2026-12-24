@@ -33,6 +33,7 @@ erDiagram
     locations ||--o{ locations : contains
     shops ||--o{ locations : anchors
     merchants ||--o{ products : owns
+    shops |o--o{ products : "keeps private (owner_shop_id)"
     products ||--o{ product_variants : contains
     products ||--o{ catalog_product_images : displays
     product_variants ||--o{ catalog_variant_images : displays

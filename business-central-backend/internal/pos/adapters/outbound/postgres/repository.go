@@ -56,7 +56,8 @@ func (s *Service) ListLocations(ctx context.Context, c *authdto.Claims) ([]Locat
 func (s *Service) ListCatalog(ctx context.Context, c *authdto.Claims, shopID string) ([]CatalogItem, error) {
 	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS (
 		SELECT set_config('app.user_id',$2::text,true),set_config('app.merchant_id',$1::text,true)
-	) SELECT pv.id,p.id,p.name,pv.name,pv.sku,COALESCE((SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),pv.barcode),pv.base_unit_id,
+	), shop AS MATERIALIZED (SELECT shop_product_list($1::uuid,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid)) AS list)
+	SELECT pv.id,p.id,p.name,pv.name,pv.sku,COALESCE((SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),pv.barcode),pv.base_unit_id,
 		COALESCE(price.amount,0)::text,COALESCE(price.currency_code,m.default_currency_code),
 		COALESCE((SELECT sum(ib.quantity_on_hand) FROM inventory_balances ib JOIN locations il ON il.merchant_id=ib.merchant_id AND il.id=ib.location_id WHERE ib.merchant_id=pv.merchant_id AND ib.variant_id=pv.id AND il.shop_id=COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid,il.shop_id)),0)::text,
 		pv.is_stock_tracked,price.amount IS NOT NULL
@@ -64,6 +65,7 @@ func (s *Service) ListCatalog(ctx context.Context, c *authdto.Claims, shopID str
 	JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id
 	JOIN merchants m ON m.id=pv.merchant_id
 	CROSS JOIN x
+	CROSS JOIN shop
 	LEFT JOIN LATERAL (
 		SELECT pp.amount,pl.currency_code FROM product_prices pp
 		JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id
@@ -71,7 +73,7 @@ func (s *Service) ListCatalog(ctx context.Context, c *authdto.Claims, shopID str
 		  AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now())
 		ORDER BY pp.valid_from DESC LIMIT 1
 	) price ON true
-		WHERE pv.merchant_id=$1::uuid AND p.is_active AND (NULLIF($4,'')::uuid IS NULL OR EXISTS(SELECT 1 FROM shops s WHERE s.merchant_id=$1::uuid AND s.id=NULLIF($4,'')::uuid AND s.is_active)) ORDER BY p.name,pv.name`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
+		WHERE pv.merchant_id=$1::uuid AND p.is_active AND product_in_list(pv.owner_shop_id,shop.list) AND (NULLIF($4,'')::uuid IS NULL OR EXISTS(SELECT 1 FROM shops s WHERE s.merchant_id=$1::uuid AND s.id=NULLIF($4,'')::uuid AND s.is_active)) ORDER BY p.name,pv.name`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +93,7 @@ func (s *Service) LookupBarcode(ctx context.Context, c *authdto.Claims, barcode,
 	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH scope AS (SELECT COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($2,'')::uuid),NULLIF($4,'')::uuid) AS shop_id), matches AS (
 SELECT br.code,br.product_id,br.variant_id,br.asset_id,br.batch_id,
 CASE WHEN br.asset_id IS NOT NULL THEN 'STOCK' WHEN br.variant_id IS NOT NULL THEN 'VARIANT' ELSE 'PRODUCT' END AS match_type
-FROM barcode_registry br WHERE br.merchant_id=$1::uuid AND br.normalized_code=lower(btrim($3)) AND br.is_active
+FROM barcode_registry br CROSS JOIN scope WHERE br.merchant_id=$1::uuid AND br.normalized_code=lower(btrim($3)) AND br.is_active AND shop_lists_product(br.merchant_id,scope.shop_id,br.owner_shop_id)
 ), resolved AS (
 SELECT m.*,COALESCE(m.asset_id,ia.id) AS resolved_asset_id,COALESCE(m.variant_id,ia.variant_id,ib.variant_id,pv.id) AS resolved_variant_id
 FROM matches m LEFT JOIN inventory_assets ia ON ia.merchant_id=$1::uuid AND ia.id=m.asset_id LEFT JOIN inventory_batches ib ON ib.merchant_id=$1::uuid AND ib.id=m.batch_id LEFT JOIN product_variants pv ON pv.merchant_id=$1::uuid AND pv.product_id=m.product_id
@@ -488,7 +490,8 @@ func (s *Service) QuoteSale(ctx context.Context, c *authdto.Claims, r CreateSale
 			return SaleQuote{}, app.Validation("Sale quantities must be greater than zero.", nil)
 		}
 		var priceText *string
-		if err = tx.QueryRow(ctx, `SELECT (SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1)::text FROM product_variants pv JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id WHERE pv.merchant_id=$1::uuid AND pv.id=$2 AND p.is_active`, c.MerchantID, requested.VariantID).Scan(&priceText); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT (SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1)::text FROM product_variants pv JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id WHERE pv.merchant_id=$1::uuid AND pv.id=$2 AND p.is_active
+			AND shop_lists_product(pv.merchant_id,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),(SELECT shop_id FROM locations WHERE merchant_id=$1::uuid AND id=NULLIF($4,'')::uuid),NULLIF($5,'')::uuid),pv.owner_shop_id)`, c.MerchantID, requested.VariantID, c.MembershipID, strings.TrimSpace(r.LocationID), strings.TrimSpace(r.ShopID)).Scan(&priceText); err != nil {
 			return SaleQuote{}, app.Validation("A sale item is missing, inactive, or unavailable.", nil)
 		}
 		if priceText == nil {
@@ -718,8 +721,9 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 			  FROM product_variants pv
 			  JOIN products p ON p.merchant_id = pv.merchant_id AND p.id = pv.product_id
 			  LEFT JOIN variant_inventory_policies vip ON vip.merchant_id = pv.merchant_id AND vip.variant_id = pv.id
-			 WHERE pv.merchant_id = $1::uuid AND pv.id = $2 AND (p.is_active OR $3)`,
-			c.MerchantID, requested.VariantID, alreadyHappened).Scan(&line.description, &line.unitID, &line.stockTracked, &requiresAsset, &listPrice)
+			 WHERE pv.merchant_id = $1::uuid AND pv.id = $2
+			   AND ($3 OR (p.is_active AND shop_lists_product(pv.merchant_id, $4::uuid, pv.owner_shop_id)))`,
+			c.MerchantID, requested.VariantID, alreadyHappened, r.ShopID).Scan(&line.description, &line.unitID, &line.stockTracked, &requiresAsset, &listPrice)
 		if err != nil {
 			return SaleOrder{}, app.NewError("VALIDATION_ERROR", "A sale item is missing, inactive, or not available to this merchant.", 400)
 		}
@@ -1190,7 +1194,7 @@ func (s *Service) CreateRefund(ctx context.Context, c *authdto.Claims, orderID s
 }
 
 func (s *Service) ListShops(ctx context.Context, c *authdto.Claims) ([]Shop, error) {
-	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2::text,true),set_config('app.merchant_id',$1::text,true)) SELECT s.id,s.merchant_id,s.business_type_id,COALESCE(bt.name,''),s.name,s.code,s.address,s.timezone,s.is_active,COALESCE((SELECT array_agg(sm.module_code ORDER BY sm.module_code) FROM shop_modules sm WHERE sm.merchant_id=s.merchant_id AND sm.shop_id=s.id),ARRAY[]::text[]),COALESCE(ps.include_tax,FALSE),COALESCE(ps.tax_rate,0)::text,COALESCE(ps.tax_label,'Tax'),COALESCE(ps.receipt_note,''),COALESCE(ps.delivery_payment_status_auto_complete,FALSE),COALESCE(s.footer_note,''),COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=s.merchant_id AND entity_type='SHOP_SETTINGS' AND entity_id=s.id),0) FROM shops s LEFT JOIN business_types bt ON bt.id=s.business_type_id LEFT JOIN payment_settings ps ON ps.merchant_id=s.merchant_id AND ps.shop_id=s.id CROSS JOIN x WHERE s.merchant_id=$1::uuid AND ((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid) IS NULL OR s.id=(SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid)) ORDER BY s.name`, c.MerchantID, c.IdentityID, c.MembershipID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2::text,true),set_config('app.merchant_id',$1::text,true)) SELECT s.id,s.merchant_id,s.business_type_id,COALESCE(bt.name,''),s.name,s.code,s.address,s.timezone,s.is_active,s.share_merchant_products,COALESCE((SELECT array_agg(sm.module_code ORDER BY sm.module_code) FROM shop_modules sm WHERE sm.merchant_id=s.merchant_id AND sm.shop_id=s.id),ARRAY[]::text[]),COALESCE(ps.include_tax,FALSE),COALESCE(ps.tax_rate,0)::text,COALESCE(ps.tax_label,'Tax'),COALESCE(ps.receipt_note,''),COALESCE(ps.delivery_payment_status_auto_complete,FALSE),COALESCE(s.footer_note,''),COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=s.merchant_id AND entity_type='SHOP_SETTINGS' AND entity_id=s.id),0) FROM shops s LEFT JOIN business_types bt ON bt.id=s.business_type_id LEFT JOIN payment_settings ps ON ps.merchant_id=s.merchant_id AND ps.shop_id=s.id CROSS JOIN x WHERE s.merchant_id=$1::uuid AND ((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid) IS NULL OR s.id=(SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid)) ORDER BY s.name`, c.MerchantID, c.IdentityID, c.MembershipID)
 	if err != nil {
 		return nil, err
 	}
@@ -1198,7 +1202,7 @@ func (s *Service) ListShops(ctx context.Context, c *authdto.Claims) ([]Shop, err
 	out := []Shop{}
 	for rows.Next() {
 		var v Shop
-		if err := rows.Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.BusinessTypeName, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.ModuleCodes, &v.IncludeTax, &v.TaxRate, &v.TaxLabel, &v.ReceiptNote, &v.DeliveryPaymentStatusAutoComplete, &v.FooterNote, &v.SyncVersion); err != nil {
+		if err := rows.Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.BusinessTypeName, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.ShareMerchantProducts, &v.ModuleCodes, &v.IncludeTax, &v.TaxRate, &v.TaxLabel, &v.ReceiptNote, &v.DeliveryPaymentStatusAutoComplete, &v.FooterNote, &v.SyncVersion); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -1348,7 +1352,7 @@ func publishSyncChangeAtVersion(ctx context.Context, tx pgx.Tx, merchantID, shop
 }
 func (s *Service) GetShop(ctx context.Context, c *authdto.Claims, id string) (Shop, error) {
 	var v Shop
-	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$3::text,true),set_config('app.merchant_id',$1::text,true)) SELECT s.id,s.merchant_id,s.business_type_id,COALESCE(bt.name,''),s.name,s.code,s.address,s.timezone,s.is_active,COALESCE((SELECT array_agg(sm.module_code ORDER BY sm.module_code) FROM shop_modules sm WHERE sm.merchant_id=s.merchant_id AND sm.shop_id=s.id),ARRAY[]::text[]),COALESCE(ps.include_tax,FALSE),COALESCE(ps.tax_rate,0)::text,COALESCE(ps.tax_label,'Tax'),COALESCE(ps.receipt_note,''),COALESCE(ps.delivery_payment_status_auto_complete,FALSE),COALESCE(s.footer_note,''),COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=s.merchant_id AND entity_type='SHOP_SETTINGS' AND entity_id=s.id),0) FROM shops s LEFT JOIN business_types bt ON bt.id=s.business_type_id LEFT JOIN payment_settings ps ON ps.merchant_id=s.merchant_id AND ps.shop_id=s.id CROSS JOIN x WHERE s.merchant_id=$1::uuid AND s.id=$2::uuid`+memberShop("s.id", "$4"), c.MerchantID, id, c.IdentityID, c.MembershipID).Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.BusinessTypeName, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.ModuleCodes, &v.IncludeTax, &v.TaxRate, &v.TaxLabel, &v.ReceiptNote, &v.DeliveryPaymentStatusAutoComplete, &v.FooterNote, &v.SyncVersion)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$3::text,true),set_config('app.merchant_id',$1::text,true)) SELECT s.id,s.merchant_id,s.business_type_id,COALESCE(bt.name,''),s.name,s.code,s.address,s.timezone,s.is_active,s.share_merchant_products,COALESCE((SELECT array_agg(sm.module_code ORDER BY sm.module_code) FROM shop_modules sm WHERE sm.merchant_id=s.merchant_id AND sm.shop_id=s.id),ARRAY[]::text[]),COALESCE(ps.include_tax,FALSE),COALESCE(ps.tax_rate,0)::text,COALESCE(ps.tax_label,'Tax'),COALESCE(ps.receipt_note,''),COALESCE(ps.delivery_payment_status_auto_complete,FALSE),COALESCE(s.footer_note,''),COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=s.merchant_id AND entity_type='SHOP_SETTINGS' AND entity_id=s.id),0) FROM shops s LEFT JOIN business_types bt ON bt.id=s.business_type_id LEFT JOIN payment_settings ps ON ps.merchant_id=s.merchant_id AND ps.shop_id=s.id CROSS JOIN x WHERE s.merchant_id=$1::uuid AND s.id=$2::uuid`+memberShop("s.id", "$4"), c.MerchantID, id, c.IdentityID, c.MembershipID).Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.BusinessTypeName, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.ShareMerchantProducts, &v.ModuleCodes, &v.IncludeTax, &v.TaxRate, &v.TaxLabel, &v.ReceiptNote, &v.DeliveryPaymentStatusAutoComplete, &v.FooterNote, &v.SyncVersion)
 	return v, err
 }
 func (s *Service) CreateShop(ctx context.Context, c *authdto.Claims, r ShopRequest) (Shop, error) {
@@ -1368,7 +1372,7 @@ func (s *Service) CreateShop(ctx context.Context, c *authdto.Claims, r ShopReque
 		return Shop{}, err
 	}
 	var v Shop
-	err = tx.QueryRow(ctx, `INSERT INTO shops(merchant_id,business_type_id,name,code,address,timezone,is_active) VALUES($1,$2::uuid,$3,$4,$5,$6,COALESCE($7,true)) RETURNING id,merchant_id,business_type_id,name,code,address,timezone,is_active`, c.MerchantID, r.BusinessTypeID, strings.TrimSpace(r.Name), strings.TrimSpace(r.Code), string(a), r.Timezone, r.IsActive).Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive)
+	err = tx.QueryRow(ctx, `INSERT INTO shops(merchant_id,business_type_id,name,code,address,timezone,is_active,share_merchant_products) VALUES($1,$2::uuid,$3,$4,$5,$6,COALESCE($7,true),COALESCE($8,true)) RETURNING id,merchant_id,business_type_id,name,code,address,timezone,is_active,share_merchant_products`, c.MerchantID, r.BusinessTypeID, strings.TrimSpace(r.Name), strings.TrimSpace(r.Code), string(a), r.Timezone, r.IsActive, r.ShareMerchantProducts).Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.ShareMerchantProducts)
 	if err != nil {
 		return Shop{}, err
 	}
@@ -1417,8 +1421,17 @@ func (s *Service) UpdateShop(ctx context.Context, c *authdto.Claims, id string, 
 	if err = ctxSQL(ctx, tx, c); err != nil {
 		return Shop{}, err
 	}
+	if r.ShareMerchantProducts != nil && !c.PlatformAdmin {
+		var current bool
+		if err = tx.QueryRow(ctx, `SELECT share_merchant_products FROM shops WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, id).Scan(&current); err != nil {
+			return Shop{}, err
+		}
+		if current != *r.ShareMerchantProducts {
+			return Shop{}, app.NewError("FORBIDDEN", "Only a platform administrator can change which products a shop uses.", 403)
+		}
+	}
 	var v Shop
-	err = tx.QueryRow(ctx, `UPDATE shops SET business_type_id=COALESCE($3::uuid,business_type_id),name=$4,code=$5,address=$6,timezone=$7,is_active=COALESCE($8,is_active),footer_note=COALESCE($9,footer_note) WHERE merchant_id=$1::uuid AND id=$2::uuid RETURNING id,merchant_id,business_type_id,name,code,address,timezone,is_active,footer_note`, c.MerchantID, id, r.BusinessTypeID, strings.TrimSpace(r.Name), strings.TrimSpace(r.Code), string(a), r.Timezone, r.IsActive, r.FooterNote).Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.FooterNote)
+	err = tx.QueryRow(ctx, `UPDATE shops SET business_type_id=COALESCE($3::uuid,business_type_id),name=$4,code=$5,address=$6,timezone=$7,is_active=COALESCE($8,is_active),footer_note=COALESCE($9,footer_note),share_merchant_products=COALESCE($10,share_merchant_products) WHERE merchant_id=$1::uuid AND id=$2::uuid RETURNING id,merchant_id,business_type_id,name,code,address,timezone,is_active,footer_note,share_merchant_products`, c.MerchantID, id, r.BusinessTypeID, strings.TrimSpace(r.Name), strings.TrimSpace(r.Code), string(a), r.Timezone, r.IsActive, r.FooterNote, r.ShareMerchantProducts).Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.FooterNote, &v.ShareMerchantProducts)
 	if err != nil {
 		return Shop{}, err
 	}
@@ -1465,6 +1478,7 @@ func (s *Service) UpdateShop(ctx context.Context, c *authdto.Claims, id string, 
 		"tax_label":                             v.TaxLabel,
 		"receipt_note":                          v.ReceiptNote,
 		"delivery_payment_status_auto_complete": v.DeliveryPaymentStatusAutoComplete,
+		"share_merchant_products":               v.ShareMerchantProducts,
 	})
 	if err != nil {
 		return Shop{}, err

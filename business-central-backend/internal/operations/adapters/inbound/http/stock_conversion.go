@@ -13,7 +13,11 @@ func (h *Handler) listStockConversionRules(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	rules, err := h.Operations.ListStockConversionRules(ctx, claims(c))
+	shopID, err := stockShopID(c)
+	if err != nil {
+		return err
+	}
+	rules, err := h.Operations.ListStockConversionRules(ctx, claims(c), shopID)
 	if err != nil {
 		return databaseError(err)
 	}

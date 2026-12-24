@@ -127,7 +127,7 @@ func TestConfiguredDatabaseStockConversion(t *testing.T) {
 				t.Fatalf("mode switch renamed explicit variant: %q, %v", variantName, queryErr)
 			}
 		}
-		listed, listErr := service.ListStockConversionRules(ctx, merchantClaims)
+		listed, listErr := service.ListStockConversionRules(ctx, merchantClaims, "")
 		if listErr != nil || len(listed) != 1 || listed[0].ID != rule.ID {
 			t.Fatalf("rule lost after mode %s: %+v, %v", mode, listed, listErr)
 		}

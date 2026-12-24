@@ -244,7 +244,11 @@ func (h *Handler) listPrices(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	v, err := h.Operations.ListPrices(ctx, claims(c), c.Params("id"))
+	shopID, err := stockShopID(c)
+	if err != nil {
+		return err
+	}
+	v, err := h.Operations.ListPrices(ctx, claims(c), c.Params("id"), shopID)
 	if err != nil {
 		return app.Internal(err)
 	}

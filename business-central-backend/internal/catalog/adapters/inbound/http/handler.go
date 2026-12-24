@@ -29,16 +29,16 @@ func NewHandler(useCases cataloginbound.Catalog, authorization inbound.Authentic
 func (h *Handler) RegisterRoutes(r fiber.Router) {
 	r.Get("/catalog/products", h.listProducts)
 	r.Post("/catalog/products", h.createProduct)
-	r.Get("/catalog/products/:id", h.getProduct)
-	r.Patch("/catalog/products/:id", h.updateProduct)
-	r.Delete("/catalog/products/:id", h.deleteProduct)
-	r.Get("/catalog/products/:productId/variants", h.listVariants)
-	r.Post("/catalog/products/:productId/variants", h.createVariant)
-	r.Get("/catalog/variants/:id", h.getVariant)
-	r.Patch("/catalog/variants/:id", h.updateVariant)
-	r.Delete("/catalog/variants/:id", h.deleteVariant)
+	r.Get("/catalog/products/:id", h.listed("product", "id", h.getProduct))
+	r.Patch("/catalog/products/:id", h.listed("product", "id", h.updateProduct))
+	r.Delete("/catalog/products/:id", h.listed("product", "id", h.deleteProduct))
+	r.Get("/catalog/products/:productId/variants", h.listed("product", "productId", h.listVariants))
+	r.Post("/catalog/products/:productId/variants", h.listed("product", "productId", h.createVariant))
+	r.Get("/catalog/variants/:id", h.listed("variant", "id", h.getVariant))
+	r.Patch("/catalog/variants/:id", h.listed("variant", "id", h.updateVariant))
+	r.Delete("/catalog/variants/:id", h.listed("variant", "id", h.deleteVariant))
 	r.Post("/catalog/barcodes", h.createBarcode)
-	r.Delete("/catalog/barcodes/:id", h.deleteBarcode)
+	r.Delete("/catalog/barcodes/:id", h.listed("barcode", "id", h.deleteBarcode))
 	r.Get("/catalog/attributes", h.listAttributeDefinitions)
 	r.Post("/catalog/attributes", h.createAttributeDefinition)
 	r.Get("/catalog/attributes/:definitionId/options", h.listAttributeOptions)
@@ -66,20 +66,32 @@ func (h *Handler) RegisterRoutes(r fiber.Router) {
 	r.Post("/catalog/categories", h.createCategory)
 	r.Patch("/catalog/categories/:id", h.updateCategory)
 	r.Delete("/catalog/categories/:id", h.deleteCategory)
-	r.Post("/catalog/products/:productId/categories/:categoryId", h.assignCategory)
-	r.Delete("/catalog/products/:productId/categories/:categoryId", h.removeCategory)
-	r.Get("/catalog/products/:productId/images", h.listImages)
-	r.Post("/catalog/products/:productId/images", h.createImage)
-	r.Post("/catalog/products/:productId/images/upload", h.uploadProductImage)
-	r.Get("/catalog/variants/:variantId/images", h.listVariantImages)
-	r.Post("/catalog/variants/:variantId/images", h.createVariantImage)
-	r.Post("/catalog/variants/:variantId/images/upload", h.uploadVariantImage)
-	r.Patch("/catalog/images/:id", h.updateImage)
-	r.Post("/catalog/images/:id/upload", h.uploadExistingImage)
-	r.Delete("/catalog/images/:id", h.deleteImage)
-	r.Get("/catalog/variants/:variantId/inventory-policy", h.getPolicy)
-	r.Put("/catalog/variants/:variantId/inventory-policy", h.upsertPolicy)
-	r.Delete("/catalog/variants/:variantId/inventory-policy", h.deletePolicy)
+	r.Post("/catalog/products/:productId/categories/:categoryId", h.listed("product", "productId", h.assignCategory))
+	r.Delete("/catalog/products/:productId/categories/:categoryId", h.listed("product", "productId", h.removeCategory))
+	r.Get("/catalog/products/:productId/images", h.listed("product", "productId", h.listImages))
+	r.Post("/catalog/products/:productId/images", h.listed("product", "productId", h.createImage))
+	r.Post("/catalog/products/:productId/images/upload", h.listed("product", "productId", h.uploadProductImage))
+	r.Get("/catalog/variants/:variantId/images", h.listed("variant", "variantId", h.listVariantImages))
+	r.Post("/catalog/variants/:variantId/images", h.listed("variant", "variantId", h.createVariantImage))
+	r.Post("/catalog/variants/:variantId/images/upload", h.listed("variant", "variantId", h.uploadVariantImage))
+	r.Patch("/catalog/images/:id", h.listed("image", "id", h.updateImage))
+	r.Post("/catalog/images/:id/upload", h.listed("image", "id", h.uploadExistingImage))
+	r.Delete("/catalog/images/:id", h.listed("image", "id", h.deleteImage))
+	r.Get("/catalog/variants/:variantId/inventory-policy", h.listed("variant", "variantId", h.getPolicy))
+	r.Put("/catalog/variants/:variantId/inventory-policy", h.listed("variant", "variantId", h.upsertPolicy))
+	r.Delete("/catalog/variants/:variantId/inventory-policy", h.listed("variant", "variantId", h.deletePolicy))
+}
+
+// listed answers "not found" for records that the member's own shop does not list.
+func (h *Handler) listed(kind, param string, next fiber.Handler) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ctx, cancel := contextWithTimeout(c)
+		defer cancel()
+		if err := h.Catalog.AuthorizeCatalogRecord(ctx, claims(c), kind, c.Params(param)); err != nil {
+			return noResource(err, "Catalog record")
+		}
+		return next(c)
+	}
 }
 
 func (h *Handler) catalogPermission(c fiber.Ctx, permission string) error {
@@ -95,6 +107,12 @@ func (h *Handler) createBarcode(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
+	switch target := strings.ToLower(strings.TrimSpace(r.TargetType)); target {
+	case "product", "variant":
+		if err := h.Catalog.AuthorizeCatalogRecord(ctx, claims(c), target, r.TargetID); err != nil {
+			return noResource(err, "Product")
+		}
+	}
 	item, err := h.Catalog.CreateBarcode(ctx, claims(c), r)
 	if err != nil {
 		return databaseError(err)
@@ -119,7 +137,11 @@ func (h *Handler) listProducts(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	v, err := h.Catalog.ListProducts(ctx, claims(c))
+	shopID, err := app.ShopQuery(c.Query("shop_id"))
+	if err != nil {
+		return err
+	}
+	v, err := h.Catalog.ListProducts(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)
 	}

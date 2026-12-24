@@ -20,6 +20,8 @@ import { useResource } from "@/lib/use-resource";
 import type { Product, Promotion, Variant } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
+import { useShop } from "@/lib/shop";
+import { forShop } from "@/lib/shop-path";
 import { formatMoney } from "@/lib/currency";
 import {
   queuePromotionCodeCreate,
@@ -62,8 +64,13 @@ function PromotionConfiguration({
   const scopes = useResource<PromotionScope>(
     `/promotions/${promotion.id}/products?page_index=0&page_size=100`,
   );
-  const products = useResource<Product>("/catalog/products?page_index=0&page_size=100");
-  const variants = useResource<CatalogVariant>("/pos/catalog?page_index=0&page_size=200");
+  const { currentShop } = useShop();
+  const products = useResource<Product>(
+    forShop("/catalog/products?page_index=0&page_size=100", currentShop?.id),
+  );
+  const variants = useResource<CatalogVariant>(
+    forShop("/pos/catalog?page_index=0&page_size=200", currentShop?.id),
+  );
   const [error, setError] = useState("");
   const [productId, setProductId] = useState("");
   async function addScope(event: FormEvent<HTMLFormElement>) {
@@ -177,7 +184,8 @@ function PromotionConfiguration({
               <span key={item.id}>
                 {item.product_name}
                 {item.variant_name ? ` Â· ${item.variant_name}` : " Â· All variants"}
-                <button type="button"
+                <button
+                  type="button"
                   disabled={offline.status === "offline" && !offline.storageAvailable}
                   onClick={async () => {
                     if (
@@ -227,7 +235,8 @@ function PromotionConfiguration({
             {codes.data.map((item) => (
               <span key={item.id}>
                 {item.code} Â· {item.redemption_count} used
-                <button type="button"
+                <button
+                  type="button"
                   disabled={offline.status === "offline" && !offline.storageAvailable}
                   onClick={async () => {
                     if (
@@ -408,11 +417,11 @@ export function PromotionManager() {
               </div>
               <h2>{item.name}</h2>
               <strong>
-            {(item.promotion_type ?? "").includes("PERCENT")
-              ? `${item.value}%`
-              : `${formatMoney(item.value, merchant?.default_currency_code)} `}
-            off
-          </strong>
+                {(item.promotion_type ?? "").includes("PERCENT")
+                  ? `${item.value}%`
+                  : `${formatMoney(item.value, merchant?.default_currency_code)} `}
+                off
+              </strong>
               <p>
                 {Number(item.minimum_subtotal) > 0
                   ? `Minimum ${formatMoney(item.minimum_subtotal, merchant?.default_currency_code)}`
@@ -421,14 +430,16 @@ export function PromotionManager() {
               <div className="promo-foot">
                 <small>{item.redemption_count} redemptions</small>
                 <div className="row-actions">
-                  <button type="button"
+                  <button
+                    type="button"
                     title="Products and codes"
                     disabled={offline.status === "offline" && !offline.storageAvailable}
                     onClick={() => setConfiguring(item)}
                   >
                     <Icon name="catalog" size={15} />
                   </button>
-                  <button type="button"
+                  <button
+                    type="button"
                     title="Edit"
                     disabled={offline.status === "offline" && !offline.storageAvailable}
                     onClick={() => {
@@ -438,7 +449,8 @@ export function PromotionManager() {
                   >
                     <Icon name="edit" size={15} />
                   </button>
-                  <button type="button"
+                  <button
+                    type="button"
                     className="danger"
                     title="Delete"
                     disabled={offline.status === "offline" && !offline.storageAvailable}

@@ -31,6 +31,8 @@ export type Shop = {
   address: Record<string, unknown>;
   timezone?: string;
   is_active: boolean;
+  /** true: the merchant's shared product list; false: only the shop's own products. */
+  share_merchant_products: boolean;
   module_codes: string[];
 };
 export type User = {

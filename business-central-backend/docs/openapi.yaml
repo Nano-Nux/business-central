@@ -960,6 +960,7 @@ paths:
       summary: List stock conversion rules
       description: Requires tenant.read.
       operationId: listStockConversionRules
+      parameters: [{ name: shop_id, in: query, schema: { type: string, format: uuid }, description: Return the products of this shop only. }]
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -1949,7 +1950,7 @@ paths:
       summary: List products in the current merchant
       operationId: listCatalogProducts
       security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: '#/components/parameters/Query' }, { $ref: '#/components/parameters/Filter' }, { $ref: '#/components/parameters/PageIndex' }, { $ref: '#/components/parameters/PageSize' }]
+      parameters: [{ name: shop_id, in: query, schema: { type: string, format: uuid }, description: Return the products of this shop only. }, { $ref: '#/components/parameters/Query' }, { $ref: '#/components/parameters/Filter' }, { $ref: '#/components/parameters/PageIndex' }, { $ref: '#/components/parameters/PageSize' }]
       responses:
         '200': { description: Merchant products, content: { application/json: { schema: { $ref: '#/components/schemas/ProductCollectionEnvelope' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -2770,7 +2771,7 @@ paths:
     post: { tags: [Catalog], summary: Create a price list, operationId: createPriceList, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, currency_code], properties: { code: { type: string }, currency_code: { type: string }, is_default: { type: boolean } } } } } }, responses: { '201': { description: Price list created, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
   /api/v1/pricing/price-lists/{id}/prices:
     parameters: [{ $ref: '#/components/parameters/ResourceID' }]
-    get: { tags: [Catalog], summary: List prices in a price list, operationId: listPrices, security: [{ bearerAuth: [] }], parameters: [{ $ref: '#/components/parameters/Query' }, { $ref: '#/components/parameters/Filter' }, { $ref: '#/components/parameters/PageIndex' }, { $ref: '#/components/parameters/PageSize' }], responses: { '200': { description: Product prices, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionEnvelope' } } } } } }
+    get: { tags: [Catalog], summary: List prices in a price list, operationId: listPrices, security: [{ bearerAuth: [] }], parameters: [{ name: shop_id, in: query, schema: { type: string, format: uuid }, description: Return the products of this shop only. }, { $ref: '#/components/parameters/Query' }, { $ref: '#/components/parameters/Filter' }, { $ref: '#/components/parameters/PageIndex' }, { $ref: '#/components/parameters/PageSize' }], responses: { '200': { description: Product prices, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionEnvelope' } } } } } }
   /api/v1/promotions:
     get: { tags: [Catalog], summary: List merchant promotions, operationId: listPromotions, security: [{ bearerAuth: [] }], parameters: [{ $ref: '#/components/parameters/Query' }, { $ref: '#/components/parameters/Filter' }, { $ref: '#/components/parameters/PageIndex' }, { $ref: '#/components/parameters/PageSize' }], responses: { '200': { description: Promotions, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionEnvelope' } } } } } }
     post: { tags: [Catalog], summary: Create a promotion, operationId: createPromotion, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, promotion_type, value], properties: { name: { type: string }, promotion_type: { type: string, enum: [PERCENTAGE, FIXED_AMOUNT] }, value: { type: string }, minimum_subtotal: { type: string }, usage_limit: { type: integer } } } } } }, responses: { '201': { description: Promotion created, content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
@@ -4429,6 +4430,7 @@ components:
       type: object
       required: [name]
       properties:
+        shop_id: { type: string, format: uuid, description: "Create only: the shop whose product list the product joins." }
         brand_id: { type: string, format: uuid, nullable: true }
         name: { type: string }
         description: { type: string, nullable: true }
@@ -4454,6 +4456,7 @@ components:
       type: object
       required: [id, merchant_id, name, product_type, is_active, category_ids, category_names, images, created_at, updated_at]
       properties:
+        owner_shop_id: { type: string, format: uuid, nullable: true, description: "The only shop that lists this product; absent for shared products." }
         id: { $ref: '#/components/schemas/UUID' }
         merchant_id: { $ref: '#/components/schemas/UUID' }
         brand_id: { type: string, format: uuid, nullable: true }
@@ -4705,6 +4708,7 @@ components:
       type: object
       required: [name, code]
       properties:
+        share_merchant_products: { type: boolean, default: true, description: "true uses the merchant's shared products; false uses only the shop's own products. Only platform administrators may change it." }
         delivery_payment_status_auto_complete: { type: boolean, default: false, description: "Shop-scoped default for new checkout delivery collection; controlled on Deliveries." }
         name: { type: string }
         code: { type: string }
@@ -4716,6 +4720,7 @@ components:
       type: object
       required: [id, merchant_id, name, code, address, is_active, module_codes]
       properties:
+        share_merchant_products: { type: boolean, default: true, description: "true uses the merchant's shared products; false uses only the shop's own products. Only platform administrators may change it." }
         delivery_payment_status_auto_complete: { type: boolean, default: false, description: "Shop-scoped default for new checkout delivery collection; controlled on Deliveries." }
         id: { $ref: '#/components/schemas/UUID' }
         merchant_id: { $ref: '#/components/schemas/UUID' }

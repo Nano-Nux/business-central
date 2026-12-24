@@ -400,7 +400,7 @@ test("pack load failures are distinct from empty packs and recover", async ({ pa
   await expect(page.getByRole("heading", { name: "No pack sizes yet", exact: true })).toHaveCount(
     0,
   );
-  await page.route("**/inventory/stock-conversion-rules", (route) =>
+  await page.route("**/inventory/stock-conversion-rules?**", (route) =>
     route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({ data: [rule], meta: {} }),

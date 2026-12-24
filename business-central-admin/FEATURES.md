@@ -14,7 +14,7 @@
 | Role administration | Implemented | Merchant-scoped custom role CRUD, system-role editing protections, and permission dropdown assignment through backend APIs |
 | Currency administration | Implemented | Platform currency CRUD through protected backend APIs |
 | Business type administration | Implemented | Platform business type CRUD and shop-level assignment; detailed catalog/unit/pricing configuration is planned |
-| Shop administration | Implemented | Shop CRUD scoped by selected merchant and `X-Merchant-ID` |
+| Shop administration | Implemented | Shop CRUD scoped by selected merchant and `X-Merchant-ID`, including the "Share merchant products" switch |
 | Audit visibility | Planned | Display relevant merchant/module changes |
 
 ## Public receptionist

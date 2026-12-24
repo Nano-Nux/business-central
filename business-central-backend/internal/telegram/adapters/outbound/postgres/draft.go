@@ -68,7 +68,7 @@ func (r *Repository) CreateDraft(ctx context.Context, in outbound.DraftInput) (o
 		JOIN product_prices pp ON pp.merchant_id=pv.merchant_id AND pp.price_list_id=pl.id AND pp.variant_id=pv.id AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now())
 		WHERE pv.merchant_id=$1::uuid AND ($2<>'' OR $3<>'')
 		AND ($2='' OR lower(regexp_replace(trim(p.name),'\s+',' ','g'))=$2 OR lower(regexp_replace(trim(pv.name),'\s+',' ','g'))=$2)
-		AND ($3='' OR lower(pv.sku)=lower($3)) ORDER BY pv.id LIMIT 3`, g.MerchantID, domain.NormalizeName(input.ProductName), input.SKU)
+		AND ($3='' OR lower(pv.sku)=lower($3)) AND shop_lists_product(pv.merchant_id,$4::uuid,pv.owner_shop_id) ORDER BY pv.id LIMIT 3`, g.MerchantID, domain.NormalizeName(input.ProductName), input.SKU, g.ShopID)
 		if queryErr != nil {
 			return outbound.DraftResult{}, app.Internal(queryErr)
 		}
