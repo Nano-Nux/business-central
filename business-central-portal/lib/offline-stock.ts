@@ -116,12 +116,18 @@ export async function queueStockReduction(
 
 // Keep the cached server balance intact. Pending deltas are derived from the
 // durable outbox, so refresh, rejection and discard cannot apply them twice.
-export function projectStorageStock(items: StorageItem[], operations: OfflineOperation[]) {
+// Only changes queued for the displayed shop count towards its stock.
+export function projectStorageStock(
+  items: StorageItem[],
+  operations: OfflineOperation[],
+  shopId: string,
+) {
   return items.map((item) => {
     const pending = operations.filter(
       (op) =>
         ["PENDING", "SYNCING", "FAILED"].includes(op.status) &&
         ["STOCK_RECEIPT", "STOCK_REDUCTION"].includes(op.entityType) &&
+        op.shopId === shopId &&
         op.payload.variant_id === item.id,
     );
     const delta = pending.reduce(

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ReactNode } from "react";
-import { Session } from "../lib/api";
+import { endAdminSession, Session } from "../lib/api";
 
 export type AdminSection =
   | "overview"
@@ -86,8 +86,9 @@ export function AdminShell({
           <button type="button"
             className="link-button"
             onClick={() => {
-              localStorage.removeItem("bc_admin_session");
-              window.location.href = "/login";
+              void endAdminSession(session).then(() => {
+                window.location.href = "/login";
+              });
             }}
           >
             Sign out

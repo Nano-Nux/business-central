@@ -2,13 +2,14 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	"business-central-backend/internal/auth/ports/inbound"
+	"business-central-backend/internal/database"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
 	"github.com/jackc/pgx/v5"
@@ -140,6 +141,9 @@ func (h *Handler) updateCurrentMerchant(c fiber.Ctx) error {
 	request.AIAssistantEnabled = nil
 	request.AIUsageLimit = nil
 	request.AIUsageCount = nil
+	// The subscription plan and POS mode are set by the platform administrator.
+	request.BusinessCentralPricingModel = nil
+	request.POSComplexityLevel = nil
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
 	ctx = app.WithIdempotencyKey(ctx, c.Get("Idempotency-Key"))
@@ -370,10 +374,19 @@ func (h *Handler) me(c fiber.Ctx) error {
 }
 
 func (h *Handler) logout(c fiber.Ctx) error {
-	token := strings.TrimSpace(strings.TrimPrefix(c.Get("Authorization"), "Bearer"))
+	// The refresh token belongs in the body; the Authorization header carries the
+	// short-lived access token.
+	var request struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if len(c.Body()) > 0 {
+		if err := c.Bind().JSON(&request); err != nil {
+			return app.NewError("VALIDATION_ERROR", "Request body must be valid JSON.", 400)
+		}
+	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	if authErr := h.Authentication.Logout(ctx, claims(c).IdentityID, token); authErr != nil {
+	if authErr := h.Authentication.Logout(ctx, claims(c).IdentityID, request.RefreshToken); authErr != nil {
 		return authErr
 	}
 	return c.Status(204).Send(nil)
@@ -586,6 +599,12 @@ func (h *Handler) updateUser(c fiber.Ctx) error {
 	if err := c.Bind().JSON(&request); err != nil {
 		return app.NewError("VALIDATION_ERROR", "Request body must be valid JSON.", 400)
 	}
+	// An explicit null removes the shop limit; leaving shop_id out keeps it.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(c.Body(), &fields) == nil && string(fields["shop_id"]) == "null" {
+		everyShop := ""
+		request.ShopID = &everyShop
+	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
 	user, err := h.Authentication.UpdateUser(ctx, cl, c.Params("id"), request)
@@ -641,18 +660,7 @@ func noRows(err error) error {
 	return databaseError(err)
 }
 
-func databaseError(err error) error {
-	if apiErr, ok := err.(*app.Error); ok {
-		return apiErr
-	}
-	if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique constraint") {
-		return app.NewError("CONFLICT", "The requested resource conflicts with an existing record.", 409)
-	}
-	if strings.Contains(err.Error(), "no rows") {
-		return app.NewError("NOT_FOUND", "User not found.", 404)
-	}
-	return &app.Error{Code: "INTERNAL_ERROR", Message: err.Error(), Status: 500, Internal: err}
-}
+func databaseError(err error) error { return database.APIError(err) }
 
 func noResource(err error, resource string) error {
 	if errors.Is(err, pgx.ErrNoRows) {

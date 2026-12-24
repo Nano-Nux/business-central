@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ var (
 	ErrInvalidMerchantID = errors.New("merchant ID is required")
 	ErrInvalidDeviceID   = errors.New("device ID is required")
 	ErrInvalidChecksum   = errors.New("SHA256 checksum is required and must be 64 hex characters")
-	ErrFileTooLarge       = errors.New("backup file exceeds maximum allowed size of 25MB")
+	ErrFileTooLarge      = errors.New("backup file exceeds maximum allowed size of 25MB")
 	ErrEmptyBackupFile   = errors.New("backup file cannot be empty")
 	ErrBackupNotFound    = errors.New("backup record not found")
 )
@@ -45,4 +46,17 @@ func ValidateBackupInput(merchantID, deviceID, checksum string, sizeBytes int64)
 		return ErrFileTooLarge
 	}
 	return nil
+}
+
+type actorKey struct{}
+
+// WithActor records the authenticated identity that backup metadata queries run
+// as, so PostgreSQL row-level security can verify tenant access.
+func WithActor(ctx context.Context, identityID string) context.Context {
+	return context.WithValue(ctx, actorKey{}, identityID)
+}
+
+func Actor(ctx context.Context) string {
+	value, _ := ctx.Value(actorKey{}).(string)
+	return value
 }

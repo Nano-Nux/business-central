@@ -40,6 +40,14 @@ export type CheckoutSnapshot = {
   grand_total: string;
 };
 
+/** What a person confirmed about a sale the server refused. */
+export type OfflineCheckoutReview = {
+  /** The card or QR money reached the shop. */
+  payment_received?: boolean;
+  /** Record the price the customer paid. Needs a manager or owner. */
+  keep_offline_totals?: boolean;
+};
+
 export type OfflineCheckoutProjection = {
   provisional_id: string;
   order_number?: string;
@@ -124,10 +132,23 @@ export function calculateOfflineCheckoutSnapshot(
       subtotal >= cents(promotion.minimum_subtotal);
     if (!available)
       throw new Error("The synchronized promotion is not available for this provisional checkout.");
+    const limitedTo = promotion.products ?? [];
+    const eligible = input.lines
+      .filter(
+        ({ item }) =>
+          limitedTo.length === 0 ||
+          limitedTo.some(
+            (scope) =>
+              scope.product_id === item.product_id &&
+              (!scope.variant_id || scope.variant_id === item.id),
+          ),
+      )
+      .reduce((sum, line) => sum + cents(line.item.price) * line.quantity, 0);
+    if (eligible <= 0) throw new Error("The promotion does not apply to an item in this order.");
     promotionDiscount =
       promotion.promotion_type.toUpperCase() === "PERCENTAGE"
-        ? Math.round((subtotal * Number(promotion.value)) / 100)
-        : Math.min(subtotal, cents(promotion.value));
+        ? Math.round((eligible * Number(promotion.value)) / 100)
+        : Math.min(eligible, cents(promotion.value));
   }
   const manualDiscount = cents(input.manualPromotion);
   if (manualDiscount < 0 || cents(input.deliveryFee) < 0)
@@ -140,7 +161,7 @@ export function calculateOfflineCheckoutSnapshot(
     ? Math.round((taxable * Number(input.shop.tax_rate || 0)) / 100)
     : 0;
   const total = taxable + tax + cents(input.deliveryFee);
-  if (total <= 0) throw new Error("The provisional checkout total must be greater than zero.");
+  if (total < 0) throw new Error("The provisional checkout total cannot be negative.");
   return {
     delivery_payment_status: projectionDeliveryStatus(input),
     currency_code: input.currencyCode,
@@ -401,6 +422,7 @@ export async function queueOfflineCheckout(input: QueueOfflineCheckoutInput) {
   return { operation, projection };
 }
 
+/** Sales made on this device. Sync also delivers those of other devices. */
 export async function listOfflineCheckouts(scope: OfflineScope) {
   if (usingFullyOfflineNativeDatabase() && !isIndexedDbAvailable()) return [];
   const [entities, operations] = await Promise.all([
@@ -413,6 +435,7 @@ export async function listOfflineCheckouts(scope: OfflineScope) {
       .map((operation) => [operation.entityId, operation]),
   );
   return entities
+    .filter((entity) => operationByEntity.has(entity.entityId))
     .map((entity) => {
       const operation = operationByEntity.get(entity.entityId);
       return {

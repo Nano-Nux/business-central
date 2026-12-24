@@ -481,6 +481,35 @@ Copy that dump off the VPS. Also copy `files/objects`, which holds the uploaded
 images as plain files. Test restoring a dump before treating this
 single-node server as production storage.
 
+### Release the 24 December 2026 version and switch the database user
+
+The first start of the new version updates the database. Do these steps in this
+order, at a quiet time. They need the files of this repository on the VPS.
+
+1. Make the dump above and copy it to another machine.
+2. Release the new backend, portal, and admin together. The backend updates the
+   database when it starts. Check that login and one sale work.
+3. Stop the backend. On the VPS, choose a new long password of letters and digits
+   and run:
+
+   ```sh
+   cd /opt/business-central-datastore
+   docker compose exec -T postgres psql -U business_central -d business_central -v app_password='NEW_PASSWORD' < harden-database-role.sql
+   ```
+
+   The last table must show `f`, `f`, and `0`. The file is
+   `deploy/harden-database-role.sql` in this repository.
+4. In the backend settings, change only the user and password in `DATABASE_URL`:
+   `postgres://business_central_app:NEW_PASSWORD@...`
+5. Start the backend. The log must no longer contain the line that starts with
+   `WARNING: the database user is a superuser`.
+6. If something fails, put the old `DATABASE_URL` back and restart. The old user keeps
+   working.
+
+Keep using `business_central` for dumps. `sslmode=disable` sends the password and all
+data unencrypted over the internet. Give PostgreSQL a certificate (`ssl=on`) and then
+use `sslmode=require`, or at least allow port 4999 only from the backend's addresses.
+
 ## 14. Updating the datastore bundle
 
 The datastore does not need GitHub Actions. When you intentionally change the

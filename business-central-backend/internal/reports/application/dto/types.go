@@ -37,6 +37,7 @@ type TopProduct struct {
 	SKU             string `json:"sku"`
 	ItemQuantity    string `json:"item_quantity"`
 	NetSales        string `json:"net_sales"`
+	Refunds         string `json:"refunds"`
 	CostOfGoodsSold string `json:"cost_of_goods_sold"`
 	GrossProfit     string `json:"gross_profit"`
 }

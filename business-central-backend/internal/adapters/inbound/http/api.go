@@ -94,7 +94,7 @@ func NewWithDocs(db *pgxpool.Pool, dependencies Dependencies, docsRoot string) *
 		media:           mediahttp.NewHandler(dependencies.Media, dependencies.Authentication),
 		pos:             poshttp.NewHandler(dependencies.POS, dependencies.Authentication),
 		operations:      operationshttp.NewHandler(dependencies.Operations, dependencies.Authentication),
-		reports:         reportshttp.NewHandler(dependencies.Reports),
+		reports:         reportshttp.NewHandler(dependencies.Reports, dependencies.Authentication),
 		services:        serviceshttp.NewHandler(dependencies.Services, dependencies.Authentication),
 		synchronization: synchronizationhttp.NewHandler(dependencies.Synchronization, dependencies.Authentication),
 		telegram:        telegramhttp.NewHandler(dependencies.Telegram, dependencies.Authentication),
@@ -147,7 +147,7 @@ func NewWithDocs(db *pgxpool.Pool, dependencies Dependencies, docsRoot string) *
 		dependencies.Receptionist.RegisterPublicRoutes(v1)
 	}
 
-	protected := v1.Group("", api.authenticate)
+	protected := v1.Group("", api.authenticate, api.hideCosts)
 	if dependencies.Receptionist != nil {
 		dependencies.Receptionist.RegisterAdminRoutes(protected)
 	}

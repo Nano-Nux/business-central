@@ -29,6 +29,12 @@ var publicReceptionist string
 //go:embed 0057_inventory_identity_trigger_scope.sql
 var inventoryIdentityTriggerScope string
 
+//go:embed 0058_tenant_rls_backups_and_integrity.sql
+var tenantRLSBackupsAndIntegrity string
+
+//go:embed 0059_sale_rules_and_indexes.sql
+var saleRulesAndIndexes string
+
 const userManagementPolicies = `
 CREATE OR REPLACE FUNCTION app_can_manage_memberships(p_merchant_id UUID) RETURNS BOOLEAN
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_catalog AS $$
@@ -1540,6 +1546,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		{version: "0055_transaction_corrections", sql: transactionCorrections},
 		{version: "0056_public_receptionist", sql: publicReceptionist},
 		{version: "0057_inventory_identity_trigger_scope", sql: inventoryIdentityTriggerScope},
+		{version: "0058_tenant_rls_backups_and_integrity", sql: tenantRLSBackupsAndIntegrity},
+		{version: "0059_sale_rules_and_indexes", sql: saleRulesAndIndexes},
 	}
 	for _, migration := range migrations {
 		var applied bool

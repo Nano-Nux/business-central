@@ -21,6 +21,7 @@ export type TransactionColumnFilters = Partial<Record<TransactionColumn, string>
 function paymentLabel(status?: string) {
   if (status === "UN_PAID") return "Un-paid";
   if (status === "COMPLETE") return "Complete";
+  if (status === "REFUNDED") return "Refunded";
   return status?.replaceAll("_", " ") || "Unknown";
 }
 

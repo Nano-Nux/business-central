@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 import 'package:crypto/crypto.dart';
 
 import 'package:drift/drift.dart';
@@ -9,6 +10,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../core/database/app_database.dart';
 import '../core/database/local_backup_file_service.dart';
+import '../core/database/local_backup_service.dart';
 import '../core/database/local_encrypted_backup_service.dart';
 
 part 'transaction_corrections.dart';
@@ -22,6 +24,14 @@ part 'local_portal_services.dart';
 part 'local_portal_repairs.dart';
 part 'local_portal_reporting.dart';
 part 'local_portal_assets.dart';
+
+Map<String, List<T>> _grouped<T>(Iterable<T> rows, String Function(T) key) {
+  final groups = <String, List<T>>{};
+  for (final row in rows) {
+    groups.putIfAbsent(key(row), () => []).add(row);
+  }
+  return groups;
+}
 
 class NativeDatabaseBridge {
   NativeDatabaseBridge({
@@ -651,21 +661,23 @@ class NativeDatabaseBridge {
         }
       }
 
-      await _db
-          .into(_db.localPayments)
-          .insert(
-            LocalPaymentsCompanion.insert(
-              id: _uuid.v4(),
-              merchantId: merchantId,
-              orderId: orderId,
-              method: paymentMethod,
-              status: receiptStatus,
-              amount: ((double.parse(grandTotal) - double.parse(deliveryFee)))
-                  .toStringAsFixed(2),
-              idempotencyKey: 'pay_$orderId',
-              createdAt: now,
-            ),
-          );
+      final orderAmount = double.parse(grandTotal) - double.parse(deliveryFee);
+      if (orderAmount > 0) {
+        await _db
+            .into(_db.localPayments)
+            .insert(
+              LocalPaymentsCompanion.insert(
+                id: _uuid.v4(),
+                merchantId: merchantId,
+                orderId: orderId,
+                method: paymentMethod,
+                status: receiptStatus,
+                amount: orderAmount.toStringAsFixed(2),
+                idempotencyKey: 'pay_$orderId',
+                createdAt: now,
+              ),
+            );
+      }
       if (deliveryPaymentStatus == 'COMPLETE' &&
           double.parse(deliveryFee) > 0) {
         await _db
@@ -791,22 +803,64 @@ class NativeDatabaseBridge {
     };
   }
 
+  /// The product name of every variant, for reports that group sales by product.
+  Future<Map<String, String>> _productNames(String merchant) async => {
+    for (final row in await _sql(
+      'SELECT v.id,p.name FROM cached_catalog_variants v JOIN cached_catalog_products p ON p.merchant_id=v.merchant_id AND p.id=v.product_id WHERE v.merchant_id=?',
+      [merchant],
+    ))
+      row['id'] as String: row['name'] as String,
+  };
+
   Future<Map<String, dynamic>> _deliveryHistory(
     Map<String, dynamic> payload, {
     bool detail = false,
+    bool everything = false,
   }) async {
     final merchant = payload['merchant_id']?.toString() ?? '';
     final shop = payload['shop_id']?.toString() ?? '';
     if (merchant.isEmpty || shop.isEmpty) {
       throw StateError('Merchant and shop scope are required.');
     }
+    final only = detail ? payload['id']?.toString() ?? '' : null;
     final orders =
         await (_db.select(_db.localOrders)
               ..where(
-                (t) => t.merchantId.equals(merchant) & t.shopId.equals(shop),
+                (t) =>
+                    t.merchantId.equals(merchant) &
+                    t.shopId.equals(shop) &
+                    (only == null ? const Constant(true) : t.id.equals(only)),
               )
               ..orderBy([(t) => OrderingTerm.desc(t.createdAt)]))
             .get();
+    // Read once for all orders instead of once for every order.
+    final linesByOrder = _grouped(
+      await (_db.select(_db.localOrderLines)..where(
+            (t) =>
+                t.merchantId.equals(merchant) &
+                (only == null ? const Constant(true) : t.orderId.equals(only)),
+          ))
+          .get(),
+      (line) => line.orderId,
+    );
+    final paymentsByOrder = _grouped(
+      await (_db.select(_db.localPayments)..where(
+            (t) =>
+                t.merchantId.equals(merchant) &
+                (only == null ? const Constant(true) : t.orderId.equals(only)),
+          ))
+          .get(),
+      (payment) => payment.orderId,
+    );
+    final refundsByOrder = _grouped(
+      await (_db.select(_db.localRefunds)..where(
+            (t) =>
+                t.merchantId.equals(merchant) &
+                (only == null ? const Constant(true) : t.orderId.equals(only)),
+          ))
+          .get(),
+      (refund) => refund.orderId,
+    );
     final entries = <Map<String, dynamic>>[];
     final query = payload['query']?.toString().toLowerCase() ?? '';
     final filter = payload['filter']?.toString() ?? '';
@@ -829,31 +883,16 @@ class NativeDatabaseBridge {
         continue;
       }
 
-      if (detail && order.id != payload['id']) continue;
       if (query.isNotEmpty &&
           !'${order.number} ${order.customerName ?? ''}'.toLowerCase().contains(
             query,
           )) {
         continue;
       }
-      final lines =
-          await (_db.select(_db.localOrderLines)..where(
-                (t) =>
-                    t.merchantId.equals(merchant) & t.orderId.equals(order.id),
-              ))
-              .get();
-      final payments =
-          await (_db.select(_db.localPayments)..where(
-                (t) =>
-                    t.merchantId.equals(merchant) & t.orderId.equals(order.id),
-              ))
-              .get();
-      final refunds =
-          await (_db.select(_db.localRefunds)..where(
-                (t) =>
-                    t.merchantId.equals(merchant) & t.orderId.equals(order.id),
-              ))
-              .get();
+      final lines = linesByOrder[order.id] ?? const <LocalOrderLine>[];
+      final payments = paymentsByOrder[order.id] ?? const <LocalPayment>[];
+      final refunds = refundsByOrder[order.id] ?? const <LocalRefund>[];
+      final closed = order.status == 'REFUNDED';
       final captured = payments.where(
         (p) => [
           'COMPLETED',
@@ -886,11 +925,15 @@ class NativeDatabaseBridge {
         'delivery_payment_status': order.deliveryPaymentStatus,
         'delivery_fee': order.deliveryFee,
         'paid_total': paid.toStringAsFixed(2),
-        'outstanding_total': (double.parse(order.grandTotal) - paid)
-            .toStringAsFixed(2),
-        'payment_status':
-            merchandisePaid >=
-                double.parse(order.grandTotal) - double.parse(order.deliveryFee)
+        // A refunded sale is closed: nothing is owed for it any more.
+        'outstanding_total': closed
+            ? '0.00'
+            : max(0, double.parse(order.grandTotal) - paid).toStringAsFixed(2),
+        'payment_status': closed
+            ? 'REFUNDED'
+            : merchandisePaid >=
+                  double.parse(order.grandTotal) -
+                      double.parse(order.deliveryFee)
             ? 'COMPLETE'
             : 'UN_PAID',
       };
@@ -1005,6 +1048,7 @@ class NativeDatabaseBridge {
       entries.add(entry);
     }
     if (detail) throw StateError('Transaction not found in this shop.');
+    if (everything) return {'data': entries};
     final page = (payload['page_index'] as num?)?.toInt() ?? 0;
     final size = ((payload['page_size'] as num?)?.toInt() ?? 10).clamp(1, 200);
     return {

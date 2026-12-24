@@ -9,6 +9,14 @@ view; `original_price` and `profit` are omitted from their API responses.
 `GET /api/v1/inventory/storage` adds `base_unit_id`, `allows_decimal`, and
 `is_stock_tracked` to drive the merchant form without duplicating inventory rules.
 
+`GET /api/v1/inventory/storage`, `/inventory/movements`, and `/inventory/assets`
+accept an optional `shop_id`. Stock count, average cost, profit, movements, and
+assets are then limited to that shop's locations; a transfer appears for both its
+source and destination shop. Members assigned to a shop always receive their own
+shop, whatever is requested. Omitting `shop_id` keeps the merchant-wide view for
+unassigned members, and a malformed value returns 400. Clients must send the
+selected shop. Products and prices remain shared by all shops of the merchant.
+
 `POST /api/v1/inventory/stock-in` now requires merchant/owner role and
 `tenant.write`; the legacy `stock_in` permission cannot grant nonmerchant access.
 Typed `STOCK_RECEIPT` synchronization enforces the same role and shop scope.
@@ -132,7 +140,11 @@ row, but confirmation settles their zero balance.
 orders as Paid invoices, using actual captured payments. Cancelled/expired Telegram
 orders are excluded. Invoice `channel` identifies TELEGRAM; nullable `customer`
 contains the recorded name or null. Print/PDF previews leave unnamed Telegram
-customer fields blank. All channels leave unnamed customers blank in the UI and
+customer fields blank. The list accepts `shop_id` and is paged like every other
+list. `amount_due` is the unpaid part, including a delivery fee that is still to
+be collected; status is `Paid` only when it is zero, otherwise `Partially paid` or
+`Pending`. `GET /api/v1/invoices/{id}` returns one invoice in the same shape and
+`404` when it does not exist or belongs to a shop the user cannot open. All channels leave unnamed customers blank in the UI and
 return `customer: null` on invoices; no fallback customer name is generated.
 POS quote/checkout accepts omitted, null, empty, or whitespace-only
 `customer_name` as unnamed. Temporary-offline projections and replay requests
@@ -245,10 +257,13 @@ directly from `DRAFT` to `FULFILLED`. Adding a stock-tracked repair part as
 the stock-out/FIFO allocation; this inventory effect does not wait for payment.
 A later final payment remains valid after completion and advances
 the canonical order through its legal lifecycle (`CONFIRMED`, `PROCESSING`,
-then `FULFILLED`). When a full final payment is recorded before manual
-completion, that payment closes the parent repair ticket, every work item, and
-the service order atomically. The repair ticket does not otherwise require
-payment in order to be completed.
+then `FULFILLED`). Paying in full never finishes work that is still open: the
+ticket becomes `PAID` and keeps its status. A final payment closes the ticket,
+its work items, and the service order only when the ticket is already
+`READY_FOR_PICKUP`. The order is `FULFILLED` when the ticket is both `PAID` and
+`COMPLETED`, in either order of events. Adding a part or service to a paid ticket
+makes it `DEPOSIT_PAID` again. The repair ticket does not otherwise require payment in
+order to be completed.
 
 Service forms use merchant-scoped versioned definitions at
 `/api/v1/services/forms/definitions` and values at
@@ -300,8 +315,8 @@ after quantities without changing stock; confirmation rechecks availability.
 Staff and merchants apply an active rule with
 `POST /api/v1/inventory/stock-conversions` (`rule_id`, `location_id`, positive
 whole `quantity`, optional `notes`) and a required `Idempotency-Key` header.
-`GET /api/v1/inventory/stock-conversions` returns the latest 100 applied
-shop-scoped conversions. The operation consumes source FIFO stock and creates
+`GET /api/v1/inventory/stock-conversions` returns applied conversions, newest
+first, with `shop_id` and normal paging. The operation consumes source FIFO stock and creates
 destination FIFO stock at the same location atomically; reservations and
 insufficient stock reject it. Cost is split in whole cents across at most two
 output layers so total inventory value is preserved. Staff responses omit
@@ -405,7 +420,10 @@ All routes below are under `/api/v1` unless noted.
   `GET /merchants/{id}/backups/latest`;
   `GET /merchants/{id}/backups/{backupId}/download`. Downloads return
   `application/octet-stream` with `X-Backup-ID`, `X-Backup-Checksum`, and
-  `X-Device-ID` headers. The upload response includes `file_path`.
+  `X-Device-ID` headers. The upload response includes `file_path`. Upload accepts
+  the multipart field `backup` or `file`. Listing and downloading need the
+  merchant/owner role or a platform administrator. Restoring starts from the first
+  item of the list, which is the newest.
 - Portal bundle (public, no bearer token): `GET /portal-bundle/version`,
   `GET /portal-bundle/download`. The version response describes the uploaded
   archive (`version`, `built_at`, `native_api`, `sha256`, `size_bytes`, `notes`).
@@ -695,3 +713,33 @@ repair location, quantity one, and USED status. The canonical order line retains
 `asset_id`; stock movement derives both asset and serial traces. The response
 part includes optional `asset_id`. Existing clients without serialized parts
 retain their existing request/response behavior.
+
+## Rule changes of 2026-12-24
+
+- Collections return 10 records unless `page_size` (1 to 100) is sent. Clients that
+  need the whole list must read every page until `meta.total`; the portal does this.
+- A sale may have a total of `0.00`. It moves stock and creates no payment.
+- `PATCH` and `DELETE /pos/orders/{orderId}` return `409 REFUND_EXISTS` when the sale
+  has a refund, because removing the refund would falsify the accounts.
+- Refund routes need `orders.refund`. Report routes need `reports.read`.
+- Checkout, repairs, and Telegram orders reuse the customer with the same phone
+  number instead of creating a new one. Phone numbers are compared by their digits.
+- An unavailable last item returns a stock message with a `409` status, not a `500`.
+- Database messages are never returned. Unknown failures return a general message.
+- A push of offline operations answers for each operation. One refused operation does
+  not stop the others. An offline sale keeps the time at which it was made.
+- Reports follow the definitions in [REPORTS.md](REPORTS.md).
+- Repeating a sale or refund with the same key and content returns the saved result.
+  A client must keep its key while a result is unclear (lost connection, `5xx`).
+- An item without a selling price cannot be sold or quoted (`400`). The POS product
+  list marks it with `has_price: false`.
+- A sale made offline is accepted although its product was withdrawn or its promotion
+  ended since. New sales are checked as before.
+- Correcting a sale keeps the dates of its payments and stock movements, its payment
+  method, and its promotion.
+- A sale whose money was all given back has `payment_status: REFUNDED` and no
+  outstanding amount. A refunded repair is closed: `409 REPAIR_REFUNDED`.
+- `GET /promotions` returns `products`. When it is not empty, only those products get
+  the discount, and a sale without any of them is refused.
+- `PATCH /users/{id}` accepts `merchant` from platform administrators and saves the
+  account and the business settings together.

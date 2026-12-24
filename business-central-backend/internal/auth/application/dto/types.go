@@ -120,64 +120,67 @@ type UpdateUserRequest struct {
 	IsActive    *bool     `json:"is_active,omitempty"`
 	RoleIDs     *[]string `json:"role_ids,omitempty"`
 	ShopID      *string   `json:"shop_id,omitempty"`
+	// Merchant lets a platform administrator save the business settings shown on
+	// the owner's account together with the account, or neither of them.
+	Merchant *UpdateMerchantRequest `json:"merchant,omitempty"`
 }
 
 type Merchant struct {
-	ID                         string    `json:"id"`
-	Name                       string    `json:"name"`
-	Slug                       string    `json:"slug"`
-	LegalName                  *string   `json:"legal_name,omitempty"`
-	DefaultCurrencyCode        string    `json:"default_currency_code"`
-	CountryCode                *string   `json:"country_code,omitempty"`
-	POSComplexityLevel         string    `json:"pos_complexity_level"`
-	BusinessCentralPricingModel string   `json:"business_central_pricing_model"`
-	AIAssistantEnabled         bool      `json:"ai_assistant_enabled"`
-	AIUsageLimit               int       `json:"ai_usage_limit"`
-	AIUsageCount               int       `json:"ai_usage_count"`
-	IsActive                   bool      `json:"is_active"`
-	CreatedAt                  time.Time `json:"created_at"`
-	UpdatedAt                  time.Time `json:"updated_at"`
+	ID                          string    `json:"id"`
+	Name                        string    `json:"name"`
+	Slug                        string    `json:"slug"`
+	LegalName                   *string   `json:"legal_name,omitempty"`
+	DefaultCurrencyCode         string    `json:"default_currency_code"`
+	CountryCode                 *string   `json:"country_code,omitempty"`
+	POSComplexityLevel          string    `json:"pos_complexity_level"`
+	BusinessCentralPricingModel string    `json:"business_central_pricing_model"`
+	AIAssistantEnabled          bool      `json:"ai_assistant_enabled"`
+	AIUsageLimit                int       `json:"ai_usage_limit"`
+	AIUsageCount                int       `json:"ai_usage_count"`
+	IsActive                    bool      `json:"is_active"`
+	CreatedAt                   time.Time `json:"created_at"`
+	UpdatedAt                   time.Time `json:"updated_at"`
 }
 
 type CreateMerchantAccountRequest struct {
-	Name                       string  `json:"name"`
-	Slug                       string  `json:"slug"`
-	LegalName                  *string `json:"legal_name,omitempty"`
-	DefaultCurrencyCode        string  `json:"default_currency_code"`
-	CountryCode                *string `json:"country_code,omitempty"`
-	POSComplexityLevel         string  `json:"pos_complexity_level,omitempty"`
-	BusinessCentralPricingModel string `json:"business_central_pricing_model,omitempty"`
-	AIAssistantEnabled         *bool   `json:"ai_assistant_enabled,omitempty"`
-	AIUsageLimit               *int    `json:"ai_usage_limit,omitempty"`
+	Name                        string  `json:"name"`
+	Slug                        string  `json:"slug"`
+	LegalName                   *string `json:"legal_name,omitempty"`
+	DefaultCurrencyCode         string  `json:"default_currency_code"`
+	CountryCode                 *string `json:"country_code,omitempty"`
+	POSComplexityLevel          string  `json:"pos_complexity_level,omitempty"`
+	BusinessCentralPricingModel string  `json:"business_central_pricing_model,omitempty"`
+	AIAssistantEnabled          *bool   `json:"ai_assistant_enabled,omitempty"`
+	AIUsageLimit                *int    `json:"ai_usage_limit,omitempty"`
 }
 
 type CreateMerchantUserRequest struct {
-	MerchantName               string  `json:"merchant_name"`
-	MerchantSlug               string  `json:"merchant_slug"`
-	MerchantLegalName          *string `json:"merchant_legal_name,omitempty"`
-	DefaultCurrencyCode        string  `json:"default_currency_code"`
-	MerchantCountryCode        *string `json:"merchant_country_code,omitempty"`
-	POSComplexityLevel         string  `json:"pos_complexity_level,omitempty"`
-	BusinessCentralPricingModel string `json:"business_central_pricing_model,omitempty"`
-	AIAssistantEnabled         *bool   `json:"ai_assistant_enabled,omitempty"`
-	AIUsageLimit               *int    `json:"ai_usage_limit,omitempty"`
-	Email                      string  `json:"email"`
-	Password                   string  `json:"password"`
-	DisplayName                string  `json:"display_name"`
-	Phone                      *string `json:"phone,omitempty"`
+	MerchantName                string  `json:"merchant_name"`
+	MerchantSlug                string  `json:"merchant_slug"`
+	MerchantLegalName           *string `json:"merchant_legal_name,omitempty"`
+	DefaultCurrencyCode         string  `json:"default_currency_code"`
+	MerchantCountryCode         *string `json:"merchant_country_code,omitempty"`
+	POSComplexityLevel          string  `json:"pos_complexity_level,omitempty"`
+	BusinessCentralPricingModel string  `json:"business_central_pricing_model,omitempty"`
+	AIAssistantEnabled          *bool   `json:"ai_assistant_enabled,omitempty"`
+	AIUsageLimit                *int    `json:"ai_usage_limit,omitempty"`
+	Email                       string  `json:"email"`
+	Password                    string  `json:"password"`
+	DisplayName                 string  `json:"display_name"`
+	Phone                       *string `json:"phone,omitempty"`
 }
 
 type UpdateMerchantRequest struct {
-	Name                       *string `json:"name,omitempty"`
-	LegalName                  *string `json:"legal_name,omitempty"`
-	DefaultCurrencyCode        *string `json:"default_currency_code,omitempty"`
-	CountryCode                *string `json:"country_code,omitempty"`
-	POSComplexityLevel         *string `json:"pos_complexity_level,omitempty"`
+	Name                        *string `json:"name,omitempty"`
+	LegalName                   *string `json:"legal_name,omitempty"`
+	DefaultCurrencyCode         *string `json:"default_currency_code,omitempty"`
+	CountryCode                 *string `json:"country_code,omitempty"`
+	POSComplexityLevel          *string `json:"pos_complexity_level,omitempty"`
 	BusinessCentralPricingModel *string `json:"business_central_pricing_model,omitempty"`
-	AIAssistantEnabled         *bool   `json:"ai_assistant_enabled,omitempty"`
-	AIUsageLimit               *int    `json:"ai_usage_limit,omitempty"`
-	AIUsageCount               *int    `json:"ai_usage_count,omitempty"`
-	IsActive                   *bool   `json:"is_active,omitempty"`
+	AIAssistantEnabled          *bool   `json:"ai_assistant_enabled,omitempty"`
+	AIUsageLimit                *int    `json:"ai_usage_limit,omitempty"`
+	AIUsageCount                *int    `json:"ai_usage_count,omitempty"`
+	IsActive                    *bool   `json:"is_active,omitempty"`
 }
 
 type MerchantProvisioning struct {

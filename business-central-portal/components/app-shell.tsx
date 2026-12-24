@@ -18,6 +18,7 @@ import {
   isAiWorkspacePath,
   getLocalizedNavLabel,
   getLocalizedGroupLabel,
+  isMerchantOnlyPath,
 } from "@/lib/navigation";
 import { getCanonicalWorkspaceHref, getWorkspaceSourcePath } from "@/lib/workspace-routes";
 import { useTranslation } from "@/lib/i18n";
@@ -53,26 +54,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (ready && !user) router.replace("/login");
   }, [ready, user, router]);
 
+  const pageClosed =
+    ready &&
+    merchantReady &&
+    Boolean(user) &&
+    !isMerchant &&
+    isMerchantOnlyPath(pathname, merchant?.pos_complexity_level);
+
   useEffect(() => {
-    const merchantOnly = [
-      "/accounts",
-      ...(nano ? ["/products"] : ["/catalog"]),
-      "/reports",
-      "/promotions",
-      "/settings/payment-types",
-      "/settings/merchant",
-      "/settings/application",
-      "/settings/tax-notes",
-      "/settings/repair-specs",
-      "/settings/staff",
-    ];
-    if (
-      ready &&
-      merchantReady &&
-      user &&
-      !isMerchant &&
-      merchantOnly.some((path) => pathname === path || pathname.startsWith(`${path}/`))
-    ) {
+    if (pageClosed) {
       if (pathname.startsWith("/settings")) {
         router.replace("/settings");
       } else {
@@ -81,7 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         );
       }
     }
-  }, [ready, merchantReady, user, isMerchant, pathname, router, nano, can]);
+  }, [pageClosed, pathname, router, can]);
 
   useEffect(() => {
     if (!ready || !user || !merchantReady || !merchant || !aiPageDisabled) return;
@@ -160,6 +150,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     !ready ||
     !user ||
     !merchantReady ||
+    pageClosed ||
     (merchant && aiPageDisabled) ||
     (merchant &&
       currentShop &&
@@ -188,7 +179,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     .slice(0, 2)
     .join("")
     .toUpperCase();
-  const role = isMerchant ? t("nav.merchant_role", "Merchant") : t("nav.staff_role", "Staff");
+  const role = isMerchant
+    ? t("nav.merchant_role", "Merchant")
+    : user.roles.some((item) => item.code.toUpperCase() === "MANAGER")
+      ? t("nav.manager_role", "Manager")
+      : t("nav.staff_role", "Staff");
   const shopInitials =
     currentShop?.name
       .split(/\s+/)
@@ -204,7 +199,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     } catch (error) {
       if (
         error instanceof PendingOfflineChangesError &&
-        await confirmDialog(`${error.message} Sign out and permanently discard those local changes?`)
+        (await confirmDialog(
+          `${error.message} Sign out and permanently discard those local changes?`,
+        ))
       ) {
         await logout({ discardPending: true });
       }
@@ -348,7 +345,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className={`main-area ${isPos ? "main-area-pos" : ""} ${isAi ? "main-area-ai" : ""}`}
       >
         <header className="topbar">
-          <button type="button"
+          <button
+            type="button"
             className="icon-button menu-button"
             onClick={() => setMobileOpen(true)}
             aria-label={t("nav.open_menu", "Open menu")}
@@ -411,7 +409,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
             {offline.status !== "offline" &&
               (offline.pending > 0 || offline.status === "error") && (
-                <button type="button"
+                <button
+                  type="button"
                   className="sync-now"
                   onClick={() => void offline.syncNow()}
                   disabled={offline.status === "syncing"}
@@ -431,7 +430,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>{language === "my" ? "MM" : language.toUpperCase()}</span>
           </Link>
           <div className="profile-wrap">
-            <button type="button" className="profile-button" onClick={() => setProfileOpen((value) => !value)}>
+            <button
+              type="button"
+              className="profile-button"
+              onClick={() => setProfileOpen((value) => !value)}
+            >
               <span className="avatar">{initials}</span>
               <span>
                 <strong>{user.display_name}</strong>

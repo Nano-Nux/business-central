@@ -2,6 +2,19 @@
 
 This is the chronological record of meaningful repository and feature changes. Use project-level `IMPLEMENTATION_STATUS.md` for current state and this file for history.
 
+## 2026-12-24
+
+- Second check of all projects; findings and results are in `PROJECT_AUDIT.md` ("Second check"). Migration `0059_sale_rules_and_indexes` and mobile schema version 29 are new.
+  - **Sales:** a retried sale or refund returns the saved result instead of a rejection or a second sale. Unpriced items are refused. Refunded sales, returned repair deposits, and free repairs show the right payment status. Corrections keep dates and promotions.
+  - **Speed:** history, invoices, reports, and product lists no longer run a query for each row, on the server and in the offline app.
+  - **Permissions:** the backend enforces what the portal only hid from staff: products, prices, promotions, deliveries, and other shops.
+  - **Promotions:** limiting a promotion to a whole product works, and server, portal, and offline app apply the limit in the same way.
+  - **Offline app:** a backup file can be restored on a new installation. The app must be built again with the current portal bundle.
+  - **Screens:** admin errors appear inside the open form; history filters are folded on phones; Storage values have labels on phones.
+
+- Fixed the findings of `PROJECT_AUDIT.md` in the backend, portal, admin, and mobile app; the result of each finding is recorded in that file. Migration `0058_tenant_rls_backups_and_integrity` is new. Behaviour changes for clients are in `API_CONTRACT.md` ("Rule changes of 2026-12-24"), and report definitions are in the new `REPORTS.md`.
+- Added `deploy/harden-database-role.sql`, which moves the backend to a database user without administrator rights.
+
 ## 2026-12-22
 
 - Documentation reconciled with backend code (documentation only; no code, schema, or API behavior changed):

@@ -20,7 +20,7 @@ beforeEach(async () => {
 });
 
 describe("offline repair ticket detail edits", () => {
-  it("projects a full final payment as a completed ticket", async () => {
+  it("marks a fully paid ticket as paid without completing the work", async () => {
     const repair = {
       id: "00000000-0000-0000-0000-000000000004",
       shop_id: "00000000-0000-0000-0000-000000000003",
@@ -52,9 +52,9 @@ describe("offline repair ticket detail edits", () => {
     expect(repairCache?.data[0]).toMatchObject({
       deposit_paid: "100.00",
       payment_status: "PAID",
-      status: "COMPLETED",
+      status: "READY_FOR_PICKUP",
     });
-    expect(repairCache?.data[0].completed_at).toBeTruthy();
+    expect(repairCache?.data[0].completed_at).toBeFalsy();
   });
 
   it("queues only the merchant intake-detail request", async () => {

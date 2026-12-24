@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { randomUuid } from "@/lib/random-uuid";
 import { useResource } from "@/lib/use-resource";
-import type { TransactionHistoryDetail } from "@/lib/types";
+import type { PaymentType, TransactionHistoryDetail } from "@/lib/types";
 import { Button, Field, Modal } from "./ui";
 import styles from "./transaction-detail-page.module.css";
 
@@ -56,6 +56,16 @@ export function TransactionEditor({
     `/pos/catalog?page_index=0&page_size=100&shop_id=${encodeURIComponent(order.shop_id ?? "")}`,
     undefined,
     true,
+  );
+  const paymentTypes = useResource<PaymentType>("/payment-types?active_only=true");
+  // The type used by this sale stays available even if it was switched off since.
+  const paymentNames = Array.from(
+    new Set([
+      form.payment_method,
+      ...paymentTypes.data
+        .filter((item) => item.category_code !== "DIGITAL")
+        .map((item) => item.name),
+    ]),
   );
   const setField = (field: keyof typeof form, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -119,19 +129,27 @@ export function TransactionEditor({
               [
                 ["customer_name", "Customer name"],
                 ["customer_phone", "Customer phone"],
-                ["payment_method", "Payment type"],
                 ["delivery_name", "Delivery service"],
                 ["delivery_contact", "Delivery contact"],
               ] as const
             ).map(([field, label]) => (
               <Field key={field} label={label}>
-                <input
-                  value={form[field]}
-                  onChange={(e) => setField(field, e.target.value)}
-                  required={field === "payment_method"}
-                />
+                <input value={form[field]} onChange={(e) => setField(field, e.target.value)} />
               </Field>
             ))}
+            <Field label="Payment type">
+              <select
+                required
+                value={form.payment_method}
+                onChange={(e) => setField("payment_method", e.target.value)}
+              >
+                {paymentNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Delivery fee">
               <input
                 type="number"

@@ -4,7 +4,6 @@ import {
   applySyncPage,
   clearOfflineScope,
   discardOfflineOperation,
-  discardOfflineOperations,
   getCachedEntities,
   getCachedResource,
   getEntityVersion,
@@ -185,7 +184,7 @@ describe("portal offline database", () => {
     expect(operations[0].status).toBe("PENDING");
   });
 
-  it("discards single and batch offline operations and cleans up cached entities", async () => {
+  it("discards offline operations one by one and cleans up cached entities", async () => {
     const op1 = await queueOperationWithEntity(
       owner,
       {
@@ -214,8 +213,7 @@ describe("portal offline database", () => {
     expect(await listOperations(owner)).toHaveLength(1);
     expect(await getCachedEntities(owner, "CATALOG_PRODUCT")).toHaveLength(1);
 
-    // Discard batch
-    await discardOfflineOperations(owner, [op2]);
+    await discardOfflineOperation(owner, op2);
     expect(await listOperations(owner)).toHaveLength(0);
     expect(await getCachedEntities(owner, "CATALOG_PRODUCT")).toHaveLength(0);
   });

@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
-import { AdminLoading, AdminSignInRequired } from "../../../../components/admin-auth-state";
+import {
+  AdminLoading,
+  AdminSignInRequired,
+} from "../../../../components/admin-auth-state";
 import { AdminShell } from "../../../../components/admin-shell";
 import {
-  getBackupDownloadUrl,
+  downloadMerchantBackup,
   listMerchantBackups,
   listMerchants,
   Merchant,
@@ -26,6 +29,31 @@ export default function MerchantBackupsPage({
   const [backups, setBackups] = useState<MerchantBackup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [downloading, setDownloading] = useState("");
+
+  async function download(backupID: string) {
+    setDownloading(backupID);
+    setError("");
+    try {
+      const file = await withAuth((token) =>
+        downloadMerchantBackup(token, merchantID, backupID),
+      );
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `backup_${backupID}.json`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "The backup could not be downloaded.",
+      );
+    } finally {
+      setDownloading("");
+    }
+  }
 
   useEffect(() => {
     if (!session || !merchantID) return;
@@ -38,7 +66,8 @@ export default function MerchantBackupsPage({
     ])
       .then(([merchantsRes, backupsRes]) => {
         if (cancelled) return;
-        const found = merchantsRes.data.find((m) => m.id === merchantID) ?? null;
+        const found =
+          merchantsRes.data.find((m) => m.id === merchantID) ?? null;
         setMerchant(found);
         setBackups(backupsRes.data || []);
         setError("");
@@ -80,12 +109,18 @@ export default function MerchantBackupsPage({
       <header className="topbar">
         <div>
           <p className="eyebrow">DISASTER RECOVERY VAULT</p>
-          <h1>{merchant ? `${merchant.name} · Backups` : "Merchant Backups"}</h1>
+          <h1>
+            {merchant ? `${merchant.name} · Backups` : "Merchant Backups"}
+          </h1>
           <p className="muted">
-            Uploaded encrypted SQLite database snapshots from offline-first mobile devices.
+            Backup files that were uploaded to the server for this merchant.
           </p>
         </div>
-        <Link href="/merchants" className="outline-button" style={{ textDecoration: "none" }}>
+        <Link
+          href="/merchants"
+          className="outline-button"
+          style={{ textDecoration: "none" }}
+        >
           ← Back to Merchants
         </Link>
       </header>
@@ -98,7 +133,9 @@ export default function MerchantBackupsPage({
             <p className="eyebrow">RECOVERY SNAPSHOTS</p>
             <h2>{backups.length} Backups Available</h2>
           </div>
-          <small className="muted">Retains up to 7 latest rolling backups automatically</small>
+          <small className="muted">
+            Retains up to 7 latest rolling backups automatically
+          </small>
         </div>
 
         {loading ? (
@@ -109,34 +146,43 @@ export default function MerchantBackupsPage({
           <div className="data-list">
             {backups.map((backup) => (
               <div className="data-row" key={backup.id}>
-                <span className="shop-icon" style={{ background: "rgba(16, 185, 129, 0.1)", color: "#10b981" }}>
+                <span
+                  className="shop-icon"
+                  style={{
+                    background: "rgba(16, 185, 129, 0.1)",
+                    color: "#10b981",
+                  }}
+                >
                   📦
                 </span>
                 <span className="data-info">
                   <strong>{formatDate(backup.created_at)}</strong>
                   <small>
-                    Device: <code>{backup.device_id}</code> · Size: {formatBytes(backup.file_size_bytes)} · SHA256:{" "}
+                    Device: <code>{backup.device_id}</code> · Size:{" "}
+                    {formatBytes(backup.file_size_bytes)} · SHA256:{" "}
                     <code>{backup.sha256_checksum.slice(0, 12)}…</code>
                   </small>
                 </span>
-                <a
+                <button
+                  type="button"
                   className="row-action"
-                  href={getBackupDownloadUrl(merchantID, backup.id)}
-                  download={`backup_${backup.id}.zip`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ textDecoration: "none" }}
+                  disabled={downloading !== ""}
+                  onClick={() => void download(backup.id)}
                 >
-                  Download .zip ↓
-                </a>
+                  {downloading === backup.id ? "Downloading…" : "Download ↓"}
+                </button>
               </div>
             ))}
 
             {backups.length === 0 && (
               <div style={{ padding: "2.5rem", textAlign: "center" }}>
-                <p className="muted">No backups uploaded yet for this merchant.</p>
+                <p className="muted">
+                  No backups uploaded yet for this merchant.
+                </p>
                 <small className="muted">
-                  Backups appear here once the mobile device uploads a cloud snapshot.
+                  The mobile app does not upload backups. Owners of offline
+                  shops export an encrypted file themselves under Settings →
+                  Device backup.
                 </small>
               </div>
             )}

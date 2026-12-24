@@ -44,13 +44,19 @@ func (h *Handler) listStockConversions(c fiber.Ctx) error {
 	if err := h.requirePermission(c, "tenant.read"); err != nil {
 		return err
 	}
+	shopID, err := stockShopID(c)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	items, err := h.Operations.ListStockConversions(ctx, claims(c))
+	items, err := h.Operations.ListStockConversions(ctx, claims(c), shopID)
 	if err != nil {
 		return databaseError(err)
 	}
-	return c.JSON(map[string]any{"data": items, "meta": map[string]any{}})
+	return operationsListPage(c, items, listQuery(c), func(item operationsdto.StockConversion, q app.ListQuery) bool {
+		return operationsMatches(q, map[string]string{"rule_id": item.RuleID, "location_id": item.LocationID})
+	})
 }
 
 func (h *Handler) previewStockConversion(c fiber.Ctx) error {

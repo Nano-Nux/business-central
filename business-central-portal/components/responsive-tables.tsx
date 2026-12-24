@@ -70,6 +70,7 @@ function primaryScore(cell: HTMLTableCellElement, label: string, index: number) 
   if (PRIMARY_HEADER_PATTERN.test(label)) score += 70;
   if (SECONDARY_IDENTITY_HEADER_PATTERN.test(label)) score += 25;
   if (cell.querySelector(".history-event-cell")) score += 100;
+  if (cell.matches(".storage-cell-product_name")) score += 100;
   if (cell.querySelector(".person-cell, .product-cell")) score += 90;
   if (cell.querySelector(".cell-main")) score += 70;
   if (cell.querySelector("strong, b")) score += 55;

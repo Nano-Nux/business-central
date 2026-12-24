@@ -1076,7 +1076,7 @@ paths:
     get:
       tags: [Backups]
       summary: List merchant backups
-      description: Requires tenant.read for the same merchant, or platform administrator access.
+      description: Requires the merchant or owner role for the same merchant, or platform administrator access.
       operationId: listMerchantBackups
       security: [{ bearerAuth: [] }]
       responses:
@@ -1095,7 +1095,7 @@ paths:
     post:
       tags: [Backups]
       summary: Upload a merchant backup
-      description: Requires tenant.write for the same merchant, or platform administrator access. Send the file as multipart field backup, or as a raw request body. device_id and sha256 may be form fields or the X-Device-ID and X-Backup-Checksum headers. The sha256 checksum must match the uploaded bytes. Transport limit is 26 MiB.
+      description: Requires tenant.write for the same merchant, or platform administrator access. Send the file as multipart field backup or file, or as a raw request body. device_id and sha256 may be form fields or the X-Device-ID and X-Backup-Checksum headers. The sha256 checksum must match the uploaded bytes. Transport limit is 26 MiB.
       operationId: uploadMerchantBackup
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -1130,7 +1130,7 @@ paths:
     get:
       tags: [Backups]
       summary: Download the latest merchant backup
-      description: Requires tenant.read for the same merchant, or platform administrator access. Returns the file bytes as application/octet-stream with X-Backup-ID, X-Backup-Checksum, and X-Device-ID headers.
+      description: Requires the merchant or owner role for the same merchant, or platform administrator access. Returns the file bytes as application/octet-stream with X-Backup-ID, X-Backup-Checksum, and X-Device-ID headers.
       operationId: downloadLatestMerchantBackup
       security: [{ bearerAuth: [] }]
       responses:
@@ -1148,7 +1148,7 @@ paths:
     get:
       tags: [Backups]
       summary: Download a specific merchant backup
-      description: Requires tenant.read for the same merchant, or platform administrator access. Returns the file bytes as application/octet-stream with the same headers as the latest-backup route.
+      description: Requires the merchant or owner role for the same merchant, or platform administrator access. Returns the file bytes as application/octet-stream with the same headers as the latest-backup route.
       operationId: downloadMerchantBackup
       security: [{ bearerAuth: [] }]
       responses:
@@ -3315,7 +3315,7 @@ paths:
   /api/v1/repairs/orders/{orderId}/payments:
     parameters: [{ $ref: '#/components/parameters/OrderID' }]
     get: { tags: [Repairs], summary: List repair deposits and payments, operationId: listRepairPayments, security: [{ bearerAuth: [] }], responses: { '200': { description: Repair payments, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionEnvelope' } } } } } }
-    post: { tags: [Repairs], summary: Record a repair deposit or final payment, operationId: createRepairPayment, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RepairPaymentRequest' } } } }, responses: { '201': { description: "Payment captured, allocated to work items, and repair balance updated. A full final payment completes the parent ticket, every work item, and the service order; it may also be recorded after manual ticket completion. The linked canonical order advances through CONFIRMED, PROCESSING, and FULFILLED using legal state transitions.", content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
+    post: { tags: [Repairs], summary: Record a repair deposit or final payment, operationId: createRepairPayment, security: [{ bearerAuth: [] }], requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RepairPaymentRequest' } } } }, responses: { '201': { description: "Payment captured, allocated to work items, and repair balance updated. A full final payment completes the ticket, its work items, and the service order only when the ticket is READY_FOR_PICKUP. The linked order is FULFILLED once the ticket is both paid and completed.", content: { application/json: { schema: { $ref: '#/components/schemas/ResourceEnvelope' } } } } } }
   /api/v1/repairs/orders/{orderId}/refunds:
     parameters: [{ $ref: '#/components/parameters/OrderID' }]
     get: { tags: [Repairs], summary: List repair payment refunds, operationId: listRepairRefunds, security: [{ bearerAuth: [] }], responses: { '200': { description: Repair refunds, content: { application/json: { schema: { $ref: '#/components/schemas/CollectionEnvelope' } } } } } }
@@ -4088,7 +4088,7 @@ components:
       properties:
         promotion_id: { $ref: '#/components/schemas/UUID' }
         product_id: { $ref: '#/components/schemas/UUID' }
-        variant_id: { $ref: '#/components/schemas/UUID' }
+        variant_id: { type: string, format: uuid, description: Omit it or send an empty value to include every variant of the product }
     PriceListRequest:
       type: object
       required: [code, currency_code]
@@ -4538,6 +4538,7 @@ components:
         unit_of_measure: { type: string }
         base_unit_id: { $ref: '#/components/schemas/UUID' }
         is_stock_tracked: { type: boolean }
+        has_price: { type: boolean, description: Returned by the POS product list. An item without a price cannot be sold }
         images:
           type: array
           items: { $ref: '#/components/schemas/CatalogImage' }
@@ -4963,6 +4964,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/UUID'
+        merchant:
+          allOf: [{ $ref: '#/components/schemas/UpdateMerchantRequest' }]
+          description: Platform administrators only. The account and the business settings are saved together or not at all.
     UUID:
       type: string
       format: uuid
@@ -5228,8 +5232,9 @@ components:
         sku: { type: string }
         item_quantity: { type: string }
         net_sales: { type: string }
+        refunds: { type: string, description: Money given back for this product }
         cost_of_goods_sold: { type: string }
-        gross_profit: { type: string }
+        gross_profit: { type: string, description: Net sales less refunds and cost of goods sold }
     TopProductCollectionEnvelope:
       type: object
       required: [data, meta]
@@ -5240,7 +5245,7 @@ components:
       type: object
       properties:
         delivery_payment_status: { type: string, enum: [UN_PAID, COMPLETE] }
-        payment_status: { type: string, enum: [UN_PAID, COMPLETE] }
+        payment_status: { type: string, enum: [UN_PAID, COMPLETE, REFUNDED], description: "REFUNDED when all captured money was given back; nothing is outstanding then" }
         delivery_fee: { type: string }
         paid_total: { type: string, description: Net captured money after successful refunds }
         outstanding_total: { type: string, description: Grand total less net captured money }
@@ -5273,7 +5278,7 @@ components:
       properties:
         updated_at: { type: string, format: date-time }
         delivery_payment_status: { type: string, enum: [UN_PAID, COMPLETE] }
-        payment_status: { type: string, enum: [UN_PAID, COMPLETE] }
+        payment_status: { type: string, enum: [UN_PAID, COMPLETE, REFUNDED], description: "REFUNDED when all captured money was given back; nothing is outstanding then" }
         delivery_fee: { type: string }
         paid_total: { type: string, description: Net captured money after successful refunds }
         outstanding_total: { type: string, description: Grand total less net captured money }

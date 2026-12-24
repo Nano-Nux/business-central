@@ -338,9 +338,9 @@ None of the variables below are needed for `go test ./...`.
 ## Schema snapshot migration baseline
 
 New databases created from the current `schema.sql` include a migration ledger
-through `0057`; the automatic migration runner applies only later migrations.
+through `0059`; the automatic migration runner applies only later migrations.
 Existing versioned databases continue to use their recorded ledger and receive
-`0057` through the runner.
+later ones through the runner.
 
 An older database initialized from an unversioned schema snapshot may have no
 `schema_migrations` ledger. Do not infer a baseline from table names or mark an

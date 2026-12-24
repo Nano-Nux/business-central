@@ -139,6 +139,7 @@ export function Button({
   variant = "primary",
   disabled,
   type,
+  className = "",
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: IconName;
@@ -150,7 +151,7 @@ export function Button({
       // Matches the HTML default so existing form submit buttons keep working;
       // pass type="button" for actions inside forms.
       type={type === "button" ? "button" : type === "reset" ? "reset" : "submit"}
-      className={`button button-${variant}`}
+      className={`button button-${variant} ${className}`.trim()}
       {...props}
       disabled={disabled || formSubmitting}
     >

@@ -49,6 +49,45 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
       jsonDecode(row['payload_json'] as String) as Map<String, dynamic>,
   ];
 
+  /// Reads every record of a type once, for lists that would otherwise look up
+  /// one record per row.
+  Future<Map<String, Map<String, dynamic>>> _recordsById(
+    String merchant,
+    String type,
+  ) async => {
+    for (final row in await _sql(
+      'SELECT entity_id,payload_json FROM local_canonical_records WHERE merchant_id=? AND entity_type=? AND is_deleted=0',
+      [merchant, type],
+    ))
+      row['entity_id'] as String:
+          jsonDecode(row['payload_json'] as String) as Map<String, dynamic>,
+  };
+
+  /// Records that refer to [id] in [field]. The database discards the other
+  /// rows by their text, so only matching records are decoded.
+  Future<List<Map<String, dynamic>>> _recordsWith(
+    String merchant,
+    String type,
+    String field,
+    String id,
+  ) async {
+    final text = jsonEncode(id);
+    return [
+      for (final row in await _sql(
+        'SELECT payload_json FROM local_canonical_records WHERE merchant_id=? AND entity_type=? AND is_deleted=0 AND instr(payload_json,?)>0 ORDER BY created_at, entity_id',
+        [merchant, type, text],
+      ))
+        if (jsonDecode(row['payload_json'] as String)
+            case final Map<String, dynamic> record when record[field] == id)
+          record,
+    ];
+  }
+
+  Map<String, List<Map<String, dynamic>>> _groupBy(
+    Iterable<Map<String, dynamic>> rows,
+    String key,
+  ) => _grouped(rows, (row) => row[key].toString());
+
   Future<void> _putRecord(
     String merchant,
     String type,
@@ -292,14 +331,7 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
               grantedAt: now,
             ),
           );
-      for (final permission in [
-        'tenant.read',
-        'tenant.write',
-        'pos.checkout',
-        'inventory.read',
-        'catalog.read',
-        'reports.read',
-      ]) {
+      for (final permission in LocalBackupService.ownerPermissions) {
         await _db
             .into(_db.permissions)
             .insertOnConflictUpdate(
@@ -386,6 +418,67 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
       );
       return _envelope(await _sessionFor(membership));
     });
+  }
+
+  /// Sets up an empty device from an encrypted backup file. The owner chooses a
+  /// new sign-in, because a backup never contains passwords.
+  Future<Map<String, dynamic>> _restoreLocal(Map<String, dynamic> body) async {
+    final email = _required(body, 'email').toLowerCase();
+    final password = body['password']?.toString() ?? '';
+    final backupPassword = body['backup_password']?.toString() ?? '';
+    if (!email.contains('@') || password.length < 8) {
+      throw StateError(
+        'Enter a valid email and a password of at least 8 characters.',
+      );
+    }
+    if (backupPassword.isEmpty) throw StateError('Enter the backup password.');
+    Future<void> requireEmptyDevice() async {
+      if ((await _sql('SELECT id FROM merchants LIMIT 1')).isNotEmpty) {
+        throw StateError(
+          'This device already has a workspace. Restore the backup on a new installation.',
+        );
+      }
+    }
+
+    await requireEmptyDevice();
+    final String? payload;
+    try {
+      payload = await _backupFiles.open();
+    } on FormatException {
+      throw StateError('This file is not a Business Central backup.');
+    }
+    if (payload == null) return _envelope({'status': 'dismissed'});
+    final salt = base64Encode(
+      cryptography.SecretKeyData.random(length: 32).bytes,
+    );
+    final hash = await _passwordHash(password, salt);
+    try {
+      return await _db.transaction(() async {
+        await requireEmptyDevice();
+        final (
+          :merchantId,
+          :membershipId,
+        ) = await LocalEncryptedBackupService(_db).restoreToNewDevice(
+          password: backupPassword,
+          payload: payload!,
+          ownerEmail: email,
+          passwordHash: hash,
+          passwordSalt: salt,
+        );
+        await _auditLocal(
+          {'merchant_id': merchantId, 'membership_id': membershipId},
+          'RESTORE_BACKUP',
+          'MERCHANT',
+          merchantId,
+        );
+        return _envelope({
+          'status': 'restored',
+          ...await _sessionFor(membershipId),
+        });
+      });
+    } on LocalBackupException catch (error) {
+      throw StateError(error.message);
+    }
   }
 
   Future<Map<String, dynamic>> _loginLocal(Map<String, dynamic> body) async {
@@ -482,6 +575,9 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
       });
     }
     if (path == '/local/setup' && method == 'POST') return _setupLocal(body);
+    if (path == '/local/restore' && method == 'POST') {
+      return _restoreLocal(body);
+    }
     if (path == '/auth/login' && method == 'POST') return _loginLocal(body);
     if (path == '/currencies' && method == 'GET') {
       return _envelope([

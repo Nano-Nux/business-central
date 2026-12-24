@@ -151,21 +151,28 @@ describe("Storage stock reductions", () => {
       event_key: "storage-reduce:test",
     });
     const operations = await listOperations(scope);
-    expect(projectStorageStock(snapshot, operations)[0]).toMatchObject({
+    expect(projectStorageStock(snapshot, operations, shopId)[0]).toMatchObject({
       stock_count: "11.000000",
       stock_pending: true,
     });
     expect(snapshot[0].stock_count).toBe("10");
+    // Another shop sells the same product but has none of these pending changes.
+    expect(projectStorageStock(snapshot, operations, "another-shop")[0]).toMatchObject({
+      stock_count: "10",
+      stock_pending: false,
+    });
     expect(
       projectStorageStock(
         snapshot,
         operations.map((op) => ({ ...op, status: "REJECTED" as const })),
+        shopId,
       )[0],
     ).toMatchObject({ stock_count: "10", stock_pending: false });
     expect(
       projectStorageStock(
         snapshot,
         operations.map((op) => ({ ...op, status: "SYNCED" as const })),
+        shopId,
       )[0].stock_count,
     ).toBe("10");
   });

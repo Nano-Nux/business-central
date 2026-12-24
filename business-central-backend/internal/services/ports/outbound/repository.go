@@ -8,6 +8,8 @@ import (
 )
 
 type Repository interface {
+	// AuthorizeShopRecord refuses records of another shop to shop-assigned staff.
+	AuthorizeShopRecord(ctx context.Context, claims *authdto.Claims, kind, id string) error
 	ListServiceCategories(context.Context, *authdto.Claims, app.ListQuery) ([]dto.ServiceCategory, int, error)
 	CreateServiceCategory(context.Context, *authdto.Claims, dto.ServiceCategoryRequest) (dto.ServiceCategory, error)
 	UpdateServiceCategory(context.Context, *authdto.Claims, string, dto.ServiceCategoryRequest) (dto.ServiceCategory, error)

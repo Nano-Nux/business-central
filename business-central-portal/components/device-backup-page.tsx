@@ -48,8 +48,9 @@ export function DeviceBackupPage() {
           }}
         >
           <p>
-            The backup contains operational data and excludes account passwords and sign-in
-            sessions. Recovery onto a replacement device is not available yet.
+            The backup holds your products, stock, sales, repairs and staff names, but no account
+            passwords or sign-in sessions. To move to another device, install the app there and
+            choose Restore from a backup on the first screen.
           </p>
           <Field
             label="Backup password"

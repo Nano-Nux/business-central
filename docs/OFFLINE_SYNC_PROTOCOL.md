@@ -227,6 +227,20 @@ filtered payloads. Applying an accepted settings result and
 a downloaded settings change updates the local shop and shop-scoped settings
 projection before its entity version and checkpoint are committed.
 
+## Queue safety
+
+- Operations are answered one by one. A refused operation never blocks the ones after
+  it, except those that depend on it.
+- Being offline or a server that does not answer is not a failure: the device keeps
+  trying and never gives up. Only an operation that the server refuses five times is
+  marked as failed, and it can be retried.
+- There is no button that deletes all waiting work. A person removes one item at a
+  time after a clear warning.
+- Offline Card and QR sales wait for a check. A person with `membership.manage`
+  confirms that the money arrived, or accepts the price the customer paid.
+- Sales keep the time at which they were made on the device.
+- Change numbers are assigned at commit, so a pull never passes an unfinished change.
+
 ## Conflict policy
 
 Editable settings, product metadata, product lifecycle, deliveries, and repair drafts use
@@ -236,8 +250,8 @@ open `sync_conflicts` row and returns `CONFLICT` with the authoritative server
 payload. The mobile or portal row remains visible as `CONFLICT` for explicit
 resolution. Checkout is append-only: mismatched totals or stock are rejected
 with the authoritative quote, and the provisional transaction remains visible.
-External payment intents are rejected with `PAYMENT_AUTHORIZATION_REQUIRED`
-and no captured side effect. Other financial, inventory, approval, permission,
+External payment intents wait with `PAYMENT_AUTHORIZATION_REQUIRED` and no captured
+side effect until an authorized person confirms the payment. Other financial, inventory, approval, permission,
 module, promotion, and lifecycle mutations remain online-only.
 
 For the enabled `SHOP_SETTINGS` policy, an authenticated user can explicitly

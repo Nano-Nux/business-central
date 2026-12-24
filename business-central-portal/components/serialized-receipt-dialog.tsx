@@ -22,7 +22,11 @@ export function SerializedReceiptDialog({
   const { isMerchant } = useAuth();
   const { currentShop } = useShop();
   const offline = useOffline();
-  const stock = useResource<StorageItem>("/inventory/storage?page_index=0&page_size=500");
+  const stock = useResource<StorageItem>(
+    currentShop
+      ? `/inventory/storage?page_index=0&page_size=500&shop_id=${encodeURIComponent(currentShop.id)}`
+      : "",
+  );
   const locations = useResource<Location>("/inventory/locations?page_index=0&page_size=100");
   const location = shopStockLocation(locations.data, currentShop?.id);
   const pending = useRef<{ content: string; key: string } | null>(null);

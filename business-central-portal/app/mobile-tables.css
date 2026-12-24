@@ -98,7 +98,8 @@
 
   :is(.data-table, .report-table).responsive-table-ready
     :is(tbody, tfoot)
-    td[data-mobile-kind="metric"]::before {
+    td[data-mobile-kind="metric"]::before,
+  .storage-table.responsive-table-ready tbody td[data-mobile-kind="meta"]::before {
     content: attr(data-mobile-label);
     color: var(--muted);
     font-size: 9px;

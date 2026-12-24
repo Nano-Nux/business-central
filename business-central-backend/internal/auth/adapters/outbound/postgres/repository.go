@@ -15,6 +15,7 @@ import (
 	"business-central-backend/internal/app"
 	"business-central-backend/internal/auth/domain/valueobjects"
 	authoutbound "business-central-backend/internal/auth/ports/outbound"
+	"business-central-backend/internal/database"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -199,15 +200,24 @@ func (s *Service) Login(ctx context.Context, request LoginRequest) (Session, *ap
 		return Session{}, app.NewError("UNAUTHENTICATED", "Invalid email or password.", 401)
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(request.Password)); err != nil {
+		if lockedUntil != nil {
+			failedAttempts = 0
+		}
 		failedAttempts++
 		var lock *time.Time
 		if failedAttempts >= 5 {
 			value := time.Now().UTC().Add(15 * time.Minute)
 			lock = &value
 		}
+		// An expired lock starts a fresh count instead of re-locking on one mistake.
 		_, updateErr := tx.Exec(ctx, `UPDATE user_identities SET failed_attempts = $2, locked_until = $3 WHERE id = $1`, identityID, failedAttempts, lock)
 		if updateErr != nil {
 			return Session{}, app.Internal(updateErr)
+		}
+		// Without this commit the deferred rollback would discard the counter and
+		// the account could never lock.
+		if commitErr := tx.Commit(ctx); commitErr != nil {
+			return Session{}, app.Internal(commitErr)
 		}
 		return Session{}, app.NewError("UNAUTHENTICATED", "Invalid email or password.", 401)
 	}
@@ -293,7 +303,9 @@ func (s *Service) Refresh(ctx context.Context, rawToken string) (Session, *app.E
 	if err != nil {
 		return Session{}, app.Internal(err)
 	}
-	if _, err := tx.Exec(ctx, `SELECT set_config('app.auth_mode', '', true), set_config('app.user_id', $1, true)`, identityID); err != nil {
+	// auth_mode stays "refresh" until the membership is known: tenant policies
+	// need a merchant, and the merchant comes from that membership.
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.user_id', $1, true)`, identityID); err != nil {
 		return Session{}, app.Internal(err)
 	}
 	platformAdmin, superAdmin, err := s.platformAdminForIdentityTx(ctx, tx, identityID)
@@ -385,7 +397,7 @@ func (s *Service) HasPermission(ctx context.Context, claims *Claims, permission 
 		return true, nil
 	}
 	var allowed bool
-	err := s.pool.QueryRow(ctx, `SELECT set_config('app.user_id', $1, true), set_config('app.merchant_id', $2, true), app_has_permission($3)`, claims.IdentityID, claims.MerchantID, permission).Scan(new(string), new(string), &allowed)
+	err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).QueryRow(ctx, `SELECT app_has_permission($1)`, permission).Scan(&allowed)
 	return allowed, err
 }
 
@@ -397,12 +409,13 @@ func (s *Service) HasAnyRole(ctx context.Context, claims *Claims, roleCodes ...s
 		roleCodes[index] = strings.ToLower(strings.TrimSpace(roleCodes[index]))
 	}
 	var allowed bool
-	err := s.pool.QueryRow(ctx, `
+	err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
 			FROM membership_roles mr
 			JOIN roles r ON r.merchant_id=mr.merchant_id AND r.id=mr.role_id
 			WHERE mr.merchant_id=$1::uuid AND mr.membership_id=$2::uuid
+			  AND (mr.valid_until IS NULL OR mr.valid_until >= now())
 			  AND lower(r.code)=ANY($3::text[])
 		)`, claims.MerchantID, claims.MembershipID, roleCodes).Scan(&allowed)
 	return allowed, err
@@ -616,22 +629,8 @@ func (s *Service) GetMerchant(ctx context.Context, claims *Claims) (Merchant, er
 }
 
 func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID string, request UpdateMerchantRequest) (Merchant, error) {
-	if request.POSComplexityLevel != nil && *request.POSComplexityLevel != "SIMPLE" && *request.POSComplexityLevel != "COMPLEX" && *request.POSComplexityLevel != "MINI" && *request.POSComplexityLevel != "NANO" {
-		return Merchant{}, app.NewError("VALIDATION_ERROR", "pos_complexity_level must be NANO, MINI, SIMPLE, or COMPLEX.", 400)
-	}
-	if request.BusinessCentralPricingModel != nil {
-		normalized, err := normalizePricingModel(*request.BusinessCentralPricingModel)
-		if err != nil {
-			return Merchant{}, err
-		}
-		request.BusinessCentralPricingModel = &normalized
-	}
-	if request.DefaultCurrencyCode != nil {
-		currency := strings.ToUpper(strings.TrimSpace(*request.DefaultCurrencyCode))
-		if currency == "" {
-			return Merchant{}, app.NewError("VALIDATION_ERROR", "default_currency_code cannot be empty.", 400)
-		}
-		request.DefaultCurrencyCode = &currency
+	if err := normalizeMerchantRequest(&request); err != nil {
+		return Merchant{}, err
 	}
 	if !claims.PlatformAdmin && claims.MerchantID != merchantID {
 		return Merchant{}, app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
@@ -644,6 +643,41 @@ func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID
 	if err := setContext(ctx, tx, claims); err != nil {
 		return Merchant{}, err
 	}
+	merchant, err := saveMerchant(ctx, tx, claims, merchantID, app.IdempotencyKey(ctx), request)
+	if err != nil {
+		return Merchant{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Merchant{}, err
+	}
+	return merchant, nil
+}
+
+// normalizeMerchantRequest checks and tidies the values of a merchant update.
+func normalizeMerchantRequest(request *UpdateMerchantRequest) error {
+	if request.POSComplexityLevel != nil && *request.POSComplexityLevel != "SIMPLE" && *request.POSComplexityLevel != "COMPLEX" && *request.POSComplexityLevel != "MINI" && *request.POSComplexityLevel != "NANO" {
+		return app.NewError("VALIDATION_ERROR", "pos_complexity_level must be NANO, MINI, SIMPLE, or COMPLEX.", 400)
+	}
+	if request.BusinessCentralPricingModel != nil {
+		normalized, err := normalizePricingModel(*request.BusinessCentralPricingModel)
+		if err != nil {
+			return err
+		}
+		request.BusinessCentralPricingModel = &normalized
+	}
+	if request.DefaultCurrencyCode != nil {
+		currency := strings.ToUpper(strings.TrimSpace(*request.DefaultCurrencyCode))
+		if currency == "" {
+			return app.NewError("VALIDATION_ERROR", "default_currency_code cannot be empty.", 400)
+		}
+		request.DefaultCurrencyCode = &currency
+	}
+	return nil
+}
+
+// saveMerchant writes a checked merchant update in the caller's transaction.
+func saveMerchant(ctx context.Context, tx pgx.Tx, claims *Claims, merchantID, idempotencyKey string, request UpdateMerchantRequest) (Merchant, error) {
+	var err error
 	if request.DefaultCurrencyCode != nil {
 		var count int
 		if err = tx.QueryRow(ctx, `SELECT count(1) FROM currencies WHERE code = $1`, *request.DefaultCurrencyCode).Scan(&count); err != nil {
@@ -652,8 +686,25 @@ func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID
 		if count == 0 {
 			return Merchant{}, app.NewError("VALIDATION_ERROR", "default_currency_code must reference a supported currency.", 400)
 		}
+		var current string
+		var inUse bool
+		if err = tx.QueryRow(ctx, `SELECT m.default_currency_code,
+			EXISTS(SELECT 1 FROM orders o WHERE o.merchant_id=m.id) OR EXISTS(SELECT 1 FROM product_prices pp WHERE pp.merchant_id=m.id)
+			FROM merchants m WHERE m.id=$1::uuid FOR UPDATE`, merchantID).Scan(&current, &inUse); err != nil {
+			return Merchant{}, err
+		}
+		if current != *request.DefaultCurrencyCode {
+			// Amounts are stored without conversion, so relabelling them would
+			// silently change every price and past sale.
+			if inUse {
+				return Merchant{}, app.NewError("CONFLICT", "The currency cannot change after prices or sales have been recorded.", 409)
+			}
+			if _, err = tx.Exec(ctx, `UPDATE price_lists SET currency_code=$2 WHERE merchant_id=$1::uuid`, merchantID, *request.DefaultCurrencyCode); err != nil {
+				return Merchant{}, err
+			}
+		}
 	}
-	idempotencyKey := strings.TrimSpace(app.IdempotencyKey(ctx))
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	var idempotencyHash string
 	if idempotencyKey != "" {
 		requestBody, marshalErr := json.Marshal(request)
@@ -690,10 +741,8 @@ func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID
 	if err != nil {
 		return Merchant{}, err
 	}
-	if merchant.POSComplexityLevel == "MINI" || merchant.POSComplexityLevel == "NANO" {
-		if err = ensureMerchantMiniSetup(ctx, tx, merchant.ID, merchant.DefaultCurrencyCode); err != nil {
-			return Merchant{}, err
-		}
+	if err = ensureMerchantSetup(ctx, tx, merchant.ID, merchant.DefaultCurrencyCode); err != nil {
+		return Merchant{}, err
 	}
 	var actor any
 	if claims.MembershipID != "" {
@@ -710,9 +759,6 @@ func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID
 		if _, err := tx.Exec(ctx, `UPDATE idempotency_keys SET status='COMPLETED',response_status=200,response_body=jsonb_build_object('request_hash',$3::text,'response',$4::jsonb) WHERE merchant_id=$1::uuid AND scope='auth.merchant' AND idempotency_key=$2`, merchantID, idempotencyKey, idempotencyHash, responseBody); err != nil {
 			return Merchant{}, err
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Merchant{}, err
 	}
 	return merchant, nil
 }
@@ -1018,9 +1064,11 @@ func (s *Service) CreateUser(ctx context.Context, claims *Claims, request Create
 	if err := setContext(ctx, tx, claims); err != nil {
 		return User{}, err
 	}
-	var identityID, membershipID string
-	err = tx.QueryRow(ctx, `INSERT INTO user_identities(email, password_hash) VALUES ($1, $2) RETURNING id`, email, string(passwordHash)).Scan(&identityID)
-	if err != nil {
+	// The new identity becomes visible to a merchant only through its membership,
+	// so the insert must not read the row back.
+	identityID := uuid.NewString()
+	var membershipID string
+	if _, err = tx.Exec(ctx, `INSERT INTO user_identities(id, email, password_hash) VALUES ($1::uuid, $2, $3)`, identityID, email, string(passwordHash)); err != nil {
 		return User{}, err
 	}
 	if request.ShopID != nil {
@@ -1053,6 +1101,9 @@ func (s *Service) CreateUser(ctx context.Context, claims *Claims, request Create
 	if err != nil {
 		return User{}, err
 	}
+	if err := authorizeRoleGrant(ctx, tx, claims, claims.MerchantID, roleIDs); err != nil {
+		return User{}, err
+	}
 	if err := assignRoles(ctx, tx, claims.MerchantID, membershipID, roleIDs, claims.MembershipID); err != nil {
 		return User{}, err
 	}
@@ -1062,7 +1113,7 @@ func (s *Service) CreateUser(ctx context.Context, claims *Claims, request Create
 	if err := tx.Commit(ctx); err != nil {
 		return User{}, err
 	}
-	return s.getUser(ctx, identityID, claims.MerchantID, membershipID)
+	return s.getUser(ctx, claims.IdentityID, claims.MerchantID, membershipID)
 }
 
 func normalizePricingModel(raw string) (string, error) {
@@ -1145,10 +1196,8 @@ func (s *Service) CreateMerchantAccount(ctx context.Context, claims *Claims, req
 	if _, err := tx.Exec(ctx, `INSERT INTO audit_events(merchant_id, actor_membership_id, action, entity_type, entity_id, after_data) VALUES ($1, NULL, 'CREATE', 'merchant', $2, jsonb_build_object('name', $3::text, 'slug', $4::text, 'roles', jsonb_build_array('manager', 'staff')))`, merchant.ID, merchant.ID, name, slug); err != nil {
 		return MerchantProvisioning{}, err
 	}
-	if merchant.POSComplexityLevel == "MINI" || merchant.POSComplexityLevel == "NANO" {
-		if err = ensureMerchantMiniSetup(ctx, tx, merchant.ID, merchant.DefaultCurrencyCode); err != nil {
-			return MerchantProvisioning{}, err
-		}
+	if err = ensureMerchantSetup(ctx, tx, merchant.ID, merchant.DefaultCurrencyCode); err != nil {
+		return MerchantProvisioning{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return MerchantProvisioning{}, err
@@ -1195,7 +1244,7 @@ func (s *Service) CreateMerchantUser(ctx context.Context, claims *Claims, reques
 		Scan(&ownerRole.ID, &ownerRole.Code, &ownerRole.Name, &ownerRole.IsSystem); err != nil {
 		return MerchantUserProvisioning{}, err
 	}
-	ownerRole.PermissionCodes = []string{"tenant.read", "tenant.write", "rbac.manage", "membership.manage", "stock_in", "ai.chat"}
+	ownerRole.PermissionCodes = []string{"tenant.read", "tenant.write", "rbac.manage", "membership.manage", "stock_in", "ai.chat", "orders.refund", "reports.read"}
 	if _, err := tx.Exec(ctx, `INSERT INTO role_permissions(role_id, permission_code) SELECT $1, code FROM permissions WHERE code = ANY($2::text[]) ON CONFLICT DO NOTHING`, ownerRole.ID, ownerRole.PermissionCodes); err != nil {
 		return MerchantUserProvisioning{}, err
 	}
@@ -1229,15 +1278,13 @@ func (s *Service) CreateMerchantUser(ctx context.Context, claims *Claims, reques
 	if _, err := tx.Exec(ctx, `INSERT INTO audit_events(merchant_id, actor_membership_id, action, entity_type, entity_id, after_data) VALUES ($1, NULL, 'CREATE', 'merchant', $2, jsonb_build_object('name', $3::text, 'slug', $4::text, 'owner_membership_id', $5::uuid))`, merchant.ID, merchant.ID, merchant.Name, merchant.Slug, membershipID); err != nil {
 		return MerchantUserProvisioning{}, err
 	}
-	if merchant.POSComplexityLevel == "MINI" || merchant.POSComplexityLevel == "NANO" {
-		if err = ensureMerchantMiniSetup(ctx, tx, merchant.ID, merchant.DefaultCurrencyCode); err != nil {
-			return MerchantUserProvisioning{}, err
-		}
+	if err = ensureMerchantSetup(ctx, tx, merchant.ID, merchant.DefaultCurrencyCode); err != nil {
+		return MerchantUserProvisioning{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return MerchantUserProvisioning{}, err
 	}
-	user, err := s.getUser(ctx, identityID, merchant.ID, membershipID)
+	user, err := s.getUser(ctx, claims.IdentityID, merchant.ID, membershipID)
 	if err != nil {
 		return MerchantUserProvisioning{}, err
 	}
@@ -1267,6 +1314,16 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 		}
 	} else {
 		if err := tx.QueryRow(ctx, `SELECT identity_id FROM user_memberships WHERE id = $1 AND merchant_id = $2`, membershipID, claims.MerchantID).Scan(&identityID); err != nil {
+			return User{}, err
+		}
+	}
+
+	if request.ShopID != nil {
+		trimmed := strings.TrimSpace(*request.ShopID)
+		request.ShopID = &trimmed
+	}
+	if membershipID != "" {
+		if err := authorizeMembershipChange(ctx, tx, claims, targetMerchantID, membershipID, request); err != nil {
 			return User{}, err
 		}
 	}
@@ -1310,7 +1367,16 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 	}
 
 	if request.DisplayName != nil || request.Phone != nil || request.IsActive != nil || request.ShopID != nil {
-		if request.ShopID != nil {
+		if request.ShopID != nil && *request.ShopID == "" && request.RoleIDs == nil && membershipID != "" {
+			var staff bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM membership_roles mr JOIN roles r ON r.merchant_id=mr.merchant_id AND r.id=mr.role_id WHERE mr.merchant_id=$1::uuid AND mr.membership_id=$2::uuid AND lower(r.code)='staff')`, targetMerchantID, membershipID).Scan(&staff); err != nil {
+				return User{}, err
+			}
+			if staff {
+				return User{}, app.Validation("Staff must be assigned to one shop.", map[string]any{"shop_id": "required"})
+			}
+		}
+		if request.ShopID != nil && *request.ShopID != "" {
 			var found bool
 			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM shops WHERE merchant_id=$1::uuid AND id=$2 AND is_active)`, targetMerchantID, *request.ShopID).Scan(&found); err != nil {
 				return User{}, err
@@ -1320,7 +1386,7 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 			}
 		}
 		if membershipID != "" {
-			_, err = tx.Exec(ctx, `UPDATE user_memberships SET display_name = COALESCE($3, display_name), phone = COALESCE($4, phone), is_active = COALESCE($5, is_active), shop_id=COALESCE($6,shop_id) WHERE id = $1 AND merchant_id = $2`, membershipID, targetMerchantID, request.DisplayName, request.Phone, request.IsActive, request.ShopID)
+			_, err = tx.Exec(ctx, `UPDATE user_memberships SET display_name = COALESCE($3, display_name), phone = COALESCE($4, phone), is_active = COALESCE($5, is_active), shop_id=CASE WHEN $6::text IS NULL THEN shop_id ELSE NULLIF($6::text,'')::uuid END WHERE id = $1 AND merchant_id = $2`, membershipID, targetMerchantID, request.DisplayName, request.Phone, request.IsActive, request.ShopID)
 			if err != nil {
 				return User{}, err
 			}
@@ -1340,9 +1406,16 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 			}
 			password = string(hash)
 		}
-		_, err = tx.Exec(ctx, `UPDATE user_identities SET email = COALESCE($2, email), password_hash = COALESCE($3, password_hash) WHERE id = $1`, identityID, email, password)
+		_, err = tx.Exec(ctx, `UPDATE user_identities SET email = COALESCE($2, email), password_hash = COALESCE($3, password_hash),
+			failed_attempts = CASE WHEN $3::text IS NULL THEN failed_attempts ELSE 0 END,
+			locked_until = CASE WHEN $3::text IS NULL THEN locked_until ELSE NULL END WHERE id = $1`, identityID, email, password)
 		if err != nil {
 			return User{}, err
+		}
+		if request.Password != nil {
+			if err = revokeIdentitySessions(ctx, tx, claims, identityID); err != nil {
+				return User{}, err
+			}
 		}
 	}
 	if request.RoleIDs != nil && membershipID != "" {
@@ -1352,7 +1425,7 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 		}
 		if assignsStaff {
 			var effectiveShopID *string
-			if err := tx.QueryRow(ctx, `SELECT COALESCE($3::uuid,shop_id) FROM user_memberships WHERE merchant_id=$1::uuid AND id=$2`, targetMerchantID, membershipID, request.ShopID).Scan(&effectiveShopID); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT CASE WHEN $3::text IS NULL THEN shop_id ELSE NULLIF($3::text,'')::uuid END FROM user_memberships WHERE merchant_id=$1::uuid AND id=$2`, targetMerchantID, membershipID, request.ShopID).Scan(&effectiveShopID); err != nil {
 				return User{}, err
 			}
 			if effectiveShopID == nil {
@@ -1364,7 +1437,20 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 		}
 	}
 	if membershipID != "" {
-		if err := audit(ctx, tx, claims, "UPDATE", membershipID, nil, map[string]any{"membership_id": membershipID}); err != nil {
+		scoped := *claims
+		scoped.MerchantID = targetMerchantID
+		if err := audit(ctx, tx, &scoped, "UPDATE", membershipID, nil, map[string]any{"membership_id": membershipID}); err != nil {
+			return User{}, err
+		}
+	}
+	if request.Merchant != nil {
+		if !claims.PlatformAdmin || membershipID == "" {
+			return User{}, app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
+		}
+		if err := normalizeMerchantRequest(request.Merchant); err != nil {
+			return User{}, err
+		}
+		if _, err := saveMerchant(ctx, tx, claims, targetMerchantID, "", *request.Merchant); err != nil {
 			return User{}, err
 		}
 	}
@@ -1374,7 +1460,7 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 	if membershipID == "" && claims.PlatformAdmin {
 		return s.getPlatformAdminUser(ctx, identityID)
 	}
-	return s.getUser(ctx, identityID, targetMerchantID, membershipID)
+	return s.getUser(ctx, claims.IdentityID, targetMerchantID, membershipID)
 }
 
 func (s *Service) DeleteUser(ctx context.Context, claims *Claims, membershipID string) *app.Error {
@@ -1387,6 +1473,14 @@ func (s *Service) DeleteUser(ctx context.Context, claims *Claims, membershipID s
 	}
 	defer tx.Rollback(ctx)
 	if err := setContext(ctx, tx, claims); err != nil {
+		return app.Internal(err)
+	}
+	inactive := false
+	if err := authorizeMembershipChange(ctx, tx, claims, claims.MerchantID, membershipID, UpdateUserRequest{IsActive: &inactive}); err != nil {
+		var apiErr *app.Error
+		if errors.As(err, &apiErr) {
+			return apiErr
+		}
 		return app.Internal(err)
 	}
 	result, err := tx.Exec(ctx, `UPDATE user_memberships SET is_active = false WHERE id = $1 AND merchant_id = $2`, membershipID, claims.MerchantID)
@@ -1536,6 +1630,90 @@ func setContext(ctx context.Context, tx pgx.Tx, claims *Claims) error {
 	return err
 }
 
+func isOwnerMembership(ctx context.Context, tx pgx.Tx, merchantID, membershipID string) (bool, error) {
+	if membershipID == "" {
+		return false, nil
+	}
+	var owner bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM membership_roles mr JOIN roles r ON r.merchant_id=mr.merchant_id AND r.id=mr.role_id
+		 WHERE mr.merchant_id=$1::uuid AND mr.membership_id=$2::uuid
+		   AND (mr.valid_until IS NULL OR mr.valid_until >= now())
+		   AND lower(r.code) IN ('merchant','owner','admin'))`, merchantID, membershipID).Scan(&owner)
+	return owner, err
+}
+
+// authorizeMembershipChange decides which fields the caller may change. Members
+// edit their own name and phone; only owners edit owners; nobody changes their
+// own roles.
+func authorizeMembershipChange(ctx context.Context, tx pgx.Tx, claims *Claims, merchantID, membershipID string, request UpdateUserRequest) error {
+	if claims.PlatformAdmin {
+		return nil
+	}
+	actorOwner, err := isOwnerMembership(ctx, tx, claims.MerchantID, claims.MembershipID)
+	if err != nil {
+		return err
+	}
+	if membershipID == claims.MembershipID {
+		if request.RoleIDs != nil {
+			return app.NewError("FORBIDDEN", "You cannot change your own roles.", 403)
+		}
+		if !actorOwner && (request.ShopID != nil || request.IsActive != nil || request.Email != nil) {
+			return app.NewError("FORBIDDEN", "Ask the business owner to change your shop, email, or access.", 403)
+		}
+		return nil
+	}
+	if !actorOwner {
+		targetOwner, err := isOwnerMembership(ctx, tx, merchantID, membershipID)
+		if err != nil {
+			return err
+		}
+		if targetOwner {
+			return app.NewError("FORBIDDEN", "Only an owner can change another owner's account.", 403)
+		}
+	}
+	if request.RoleIDs != nil {
+		return authorizeRoleGrant(ctx, tx, claims, merchantID, *request.RoleIDs)
+	}
+	return nil
+}
+
+// authorizeRoleGrant stops a manager from handing out more access than they have.
+func authorizeRoleGrant(ctx context.Context, tx pgx.Tx, claims *Claims, merchantID string, roleIDs []string) error {
+	if claims.PlatformAdmin || len(roleIDs) == 0 {
+		return nil
+	}
+	actorOwner, err := isOwnerMembership(ctx, tx, claims.MerchantID, claims.MembershipID)
+	if err != nil || actorOwner {
+		return err
+	}
+	var exceeds bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM roles r LEFT JOIN role_permissions rp ON rp.role_id=r.id
+		 WHERE r.merchant_id=$1::uuid AND r.id=ANY($2::uuid[])
+		   AND (lower(r.code) IN ('merchant','owner','admin') OR (rp.permission_code IS NOT NULL AND NOT app_has_permission(rp.permission_code))))`, merchantID, roleIDs).Scan(&exceeds); err != nil {
+		return err
+	}
+	if exceeds {
+		return app.NewError("FORBIDDEN", "You cannot give someone more access than you have.", 403)
+	}
+	return nil
+}
+
+// revokeIdentitySessions signs an identity out everywhere. Refresh tokens are
+// visible only to their own identity, so the context is switched for this one
+// statement after the caller has been authorized.
+func revokeIdentitySessions(ctx context.Context, tx pgx.Tx, claims *Claims, identityID string) error {
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.user_id',$1,true)`, identityID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=now() WHERE identity_id=$1::uuid AND revoked_at IS NULL`, identityID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `SELECT set_config('app.user_id',$1,true)`, claims.IdentityID)
+	return err
+}
+
 func assignRoles(ctx context.Context, tx pgx.Tx, merchantID, membershipID string, roleIDs []string, grantedBy string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM membership_roles WHERE merchant_id = $1 AND membership_id = $2`, merchantID, membershipID); err != nil {
 		return err
@@ -1583,7 +1761,9 @@ func hashToken(raw string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func ensureMerchantMiniSetup(ctx context.Context, tx pgx.Tx, merchantID, currencyCode string) error {
+// ensureMerchantSetup gives a merchant one unit and one default price list, so
+// that products can be priced and sold right away in every POS mode.
+func ensureMerchantSetup(ctx context.Context, tx pgx.Tx, merchantID, currencyCode string) error {
 	var unitCount int
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM unit_definitions WHERE merchant_id = $1::uuid`, merchantID).Scan(&unitCount); err != nil {
 		return err

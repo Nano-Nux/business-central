@@ -3,14 +3,17 @@ package http
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	authinbound "business-central-backend/internal/auth/ports/inbound"
+	"business-central-backend/internal/database"
 	"business-central-backend/internal/services/application/dto"
 	"business-central-backend/internal/services/ports/inbound"
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -37,72 +40,104 @@ func (h *Handler) RegisterRoutes(r fiber.Router) {
 	r.Delete("/services/prices", h.deleteServicePrice)
 	r.Get("/services/orders", h.listServiceOrders)
 	r.Post("/services/orders", h.createServiceOrder)
-	r.Get("/services/orders/:id", h.getServiceOrder)
-	r.Patch("/services/orders/:id", h.updateServiceOrder)
-	r.Delete("/services/orders/:id", h.deleteServiceOrder)
-	r.Get("/services/orders/:orderId/items", h.listItems)
-	r.Post("/services/orders/:orderId/items", h.createItem)
-	r.Patch("/services/items/:id", h.updateItem)
-	r.Delete("/services/items/:id", h.deleteItem)
-	r.Get("/services/orders/:orderId/appointments", h.listAppointments)
-	r.Post("/services/orders/:orderId/appointments", h.createAppointment)
-	r.Patch("/services/appointments/:id", h.updateAppointment)
-	r.Delete("/services/appointments/:id", h.deleteAppointment)
-	r.Get("/services/orders/:orderId/notes", h.listNotes)
-	r.Post("/services/orders/:orderId/notes", h.createNote)
-	r.Delete("/services/notes/:id", h.deleteNote)
-	r.Get("/services/orders/:orderId/billings", h.listBillings)
-	r.Post("/services/orders/:orderId/billings", h.createBilling)
-	r.Patch("/services/billings/:id", h.updateBilling)
-	r.Delete("/services/billings/:id", h.deleteBilling)
+	r.Get("/services/orders/:id", h.shopRecord("service_order", "id", h.getServiceOrder))
+	r.Patch("/services/orders/:id", h.shopRecord("service_order", "id", h.updateServiceOrder))
+	r.Delete("/services/orders/:id", h.shopRecord("service_order", "id", h.deleteServiceOrder))
+	r.Get("/services/orders/:orderId/items", h.shopRecord("service_order", "orderId", h.listItems))
+	r.Post("/services/orders/:orderId/items", h.shopRecord("service_order", "orderId", h.createItem))
+	r.Patch("/services/items/:id", h.shopRecord("service_item", "id", h.updateItem))
+	r.Delete("/services/items/:id", h.shopRecord("service_item", "id", h.deleteItem))
+	r.Get("/services/orders/:orderId/appointments", h.shopRecord("service_order", "orderId", h.listAppointments))
+	r.Post("/services/orders/:orderId/appointments", h.shopRecord("service_order", "orderId", h.createAppointment))
+	r.Patch("/services/appointments/:id", h.shopRecord("appointment", "id", h.updateAppointment))
+	r.Delete("/services/appointments/:id", h.shopRecord("appointment", "id", h.deleteAppointment))
+	r.Get("/services/orders/:orderId/notes", h.shopRecord("service_order", "orderId", h.listNotes))
+	r.Post("/services/orders/:orderId/notes", h.shopRecord("service_order", "orderId", h.createNote))
+	r.Delete("/services/notes/:id", h.shopRecord("note", "id", h.deleteNote))
+	r.Get("/services/orders/:orderId/billings", h.shopRecord("service_order", "orderId", h.listBillings))
+	r.Post("/services/orders/:orderId/billings", h.shopRecord("service_order", "orderId", h.createBilling))
+	r.Patch("/services/billings/:id", h.shopRecord("billing", "id", h.updateBilling))
+	r.Delete("/services/billings/:id", h.shopRecord("billing", "id", h.deleteBilling))
 	r.Get("/services/forms/definitions", h.listCustomFieldDefinitions)
 	r.Post("/services/forms/definitions", h.createCustomFieldDefinition)
 	r.Patch("/services/forms/definitions/:id", h.updateCustomFieldDefinition)
 	r.Delete("/services/forms/definitions/:id", h.deleteCustomFieldDefinition)
-	r.Get("/services/forms/values/:entityType/:entityId", h.listCustomFieldValues)
-	r.Post("/services/forms/values/:entityType/:entityId", h.upsertCustomFieldValue)
-	r.Delete("/services/forms/values/:id", h.deleteCustomFieldValue)
+	r.Get("/services/forms/values/:entityType/:entityId", h.fieldRecord(h.listCustomFieldValues))
+	r.Post("/services/forms/values/:entityType/:entityId", h.fieldRecord(h.upsertCustomFieldValue))
+	r.Delete("/services/forms/values/:id", h.shopRecord("field_value", "id", h.deleteCustomFieldValue))
 	r.Get("/repairs/devices", h.listDevices)
 	r.Post("/repairs/devices", h.createDevice)
-	r.Patch("/repairs/devices/:id", h.updateDevice)
-	r.Delete("/repairs/devices/:id", h.deleteDevice)
+	r.Patch("/repairs/devices/:id", h.shopRecord("device", "id", h.updateDevice))
+	r.Delete("/repairs/devices/:id", h.shopRecord("device", "id", h.deleteDevice))
 	r.Get("/repairs/presets", h.listRepairPresets)
 	r.Post("/repairs/presets", h.createRepairPreset)
-	r.Patch("/repairs/presets/:id", h.updateRepairPreset)
-	r.Delete("/repairs/presets/:id", h.deleteRepairPreset)
+	r.Patch("/repairs/presets/:id", h.shopRecord("preset", "id", h.updateRepairPreset))
+	r.Delete("/repairs/presets/:id", h.shopRecord("preset", "id", h.deleteRepairPreset))
 	r.Get("/repairs/orders", h.listRepairOrders)
-	r.Get("/repairs/orders/:id", h.getRepairOrder)
-	r.Get("/repairs/orders/:orderId/work-items", h.listRepairWorkItems)
-	r.Patch("/repairs/work-items/:id", h.updateRepairWorkItem)
+	r.Get("/repairs/orders/:id", h.shopRecord("repair", "id", h.getRepairOrder))
+	r.Get("/repairs/orders/:orderId/work-items", h.shopRecord("repair", "orderId", h.listRepairWorkItems))
+	r.Patch("/repairs/work-items/:id", h.shopRecord("work_item", "id", h.updateRepairWorkItem))
 	r.Post("/repairs/tickets", h.createRepairTicket)
 	r.Post("/repairs/orders", h.createRepairOrder)
-	r.Patch("/repairs/orders/:id", h.updateRepairOrder)
-	r.Patch("/repairs/orders/:id/details", h.updateRepairTicketDetails)
-	r.Patch("/repairs/orders/:id/billing", h.updateRepairTicketBilling)
-	r.Delete("/repairs/orders/:id", h.deleteRepairOrder)
-	r.Get("/repairs/orders/:orderId/payments", h.listRepairPayments)
-	r.Post("/repairs/orders/:orderId/payments", h.createRepairPayment)
-	r.Get("/repairs/orders/:orderId/refunds", h.listRepairRefunds)
-	r.Post("/repairs/orders/:orderId/refunds", h.createRepairRefund)
-	r.Get("/repairs/orders/:orderId/images", h.listRepairImages)
-	r.Post("/repairs/orders/:orderId/images", h.createRepairImage)
-	r.Delete("/repairs/images/:id", h.deleteRepairImage)
-	r.Get("/repairs/orders/:orderId/diagnostics", h.listDiagnostics)
-	r.Post("/repairs/orders/:orderId/diagnostics", h.createDiagnostic)
-	r.Patch("/repairs/diagnostics/:id", h.updateDiagnostic)
-	r.Delete("/repairs/diagnostics/:id", h.deleteDiagnostic)
-	r.Get("/repairs/orders/:orderId/parts", h.listParts)
-	r.Post("/repairs/orders/:orderId/parts", h.createPart)
-	r.Patch("/repairs/parts/:id", h.updatePart)
-	r.Delete("/repairs/parts/:id", h.deletePart)
-	r.Get("/repairs/orders/:orderId/approvals", h.listApprovals)
-	r.Post("/repairs/orders/:orderId/approvals", h.createApproval)
-	r.Patch("/repairs/approvals/:id", h.updateApproval)
-	r.Delete("/repairs/approvals/:id", h.deleteApproval)
-	r.Get("/repairs/orders/:orderId/warranties", h.listWarranties)
-	r.Post("/repairs/orders/:orderId/warranties", h.createWarranty)
-	r.Patch("/repairs/warranties/:id", h.updateWarranty)
-	r.Delete("/repairs/warranties/:id", h.deleteWarranty)
+	r.Patch("/repairs/orders/:id", h.shopRecord("repair", "id", h.updateRepairOrder))
+	r.Patch("/repairs/orders/:id/details", h.shopRecord("repair", "id", h.updateRepairTicketDetails))
+	r.Patch("/repairs/orders/:id/billing", h.shopRecord("repair", "id", h.updateRepairTicketBilling))
+	r.Delete("/repairs/orders/:id", h.shopRecord("repair", "id", h.deleteRepairOrder))
+	r.Get("/repairs/orders/:orderId/payments", h.shopRecord("repair", "orderId", h.listRepairPayments))
+	r.Post("/repairs/orders/:orderId/payments", h.shopRecord("repair", "orderId", h.createRepairPayment))
+	r.Get("/repairs/orders/:orderId/refunds", h.shopRecord("repair", "orderId", h.listRepairRefunds))
+	r.Post("/repairs/orders/:orderId/refunds", h.shopRecord("repair", "orderId", h.createRepairRefund))
+	r.Get("/repairs/orders/:orderId/images", h.shopRecord("repair", "orderId", h.listRepairImages))
+	r.Post("/repairs/orders/:orderId/images", h.shopRecord("repair", "orderId", h.createRepairImage))
+	r.Delete("/repairs/images/:id", h.shopRecord("image", "id", h.deleteRepairImage))
+	r.Get("/repairs/orders/:orderId/diagnostics", h.shopRecord("repair", "orderId", h.listDiagnostics))
+	r.Post("/repairs/orders/:orderId/diagnostics", h.shopRecord("repair", "orderId", h.createDiagnostic))
+	r.Patch("/repairs/diagnostics/:id", h.shopRecord("diagnostic", "id", h.updateDiagnostic))
+	r.Delete("/repairs/diagnostics/:id", h.shopRecord("diagnostic", "id", h.deleteDiagnostic))
+	r.Get("/repairs/orders/:orderId/parts", h.shopRecord("repair", "orderId", h.listParts))
+	r.Post("/repairs/orders/:orderId/parts", h.shopRecord("repair", "orderId", h.createPart))
+	r.Patch("/repairs/parts/:id", h.shopRecord("part", "id", h.updatePart))
+	r.Delete("/repairs/parts/:id", h.shopRecord("part", "id", h.deletePart))
+	r.Get("/repairs/orders/:orderId/approvals", h.shopRecord("repair", "orderId", h.listApprovals))
+	r.Post("/repairs/orders/:orderId/approvals", h.shopRecord("repair", "orderId", h.createApproval))
+	r.Patch("/repairs/approvals/:id", h.shopRecord("approval", "id", h.updateApproval))
+	r.Delete("/repairs/approvals/:id", h.shopRecord("approval", "id", h.deleteApproval))
+	r.Get("/repairs/orders/:orderId/warranties", h.shopRecord("repair", "orderId", h.listWarranties))
+	r.Post("/repairs/orders/:orderId/warranties", h.shopRecord("repair", "orderId", h.createWarranty))
+	r.Patch("/repairs/warranties/:id", h.shopRecord("warranty", "id", h.updateWarranty))
+	r.Delete("/repairs/warranties/:id", h.shopRecord("warranty", "id", h.deleteWarranty))
+}
+
+// shopRecord hides records of another shop from staff who are assigned to one
+// shop, before the wrapped handler reads or changes anything.
+func (h *Handler) shopRecord(kind, param string, next fiber.Handler) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if err := h.authorizeRecord(c, kind, c.Params(param)); err != nil {
+			return err
+		}
+		return next(c)
+	}
+}
+
+func (h *Handler) fieldRecord(next fiber.Handler) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		kind := map[string]string{"REPAIR_TICKET": "repair", "REPAIR_WORK_ITEM": "work_item"}[strings.ToUpper(c.Params("entityType"))]
+		if kind != "" {
+			if err := h.authorizeRecord(c, kind, c.Params("entityId")); err != nil {
+				return err
+			}
+		}
+		return next(c)
+	}
+}
+
+func (h *Handler) authorizeRecord(c fiber.Ctx, kind, id string) error {
+	if id != "" && uuid.Validate(id) != nil {
+		return app.NewError("NOT_FOUND", "Resource not found.", 404)
+	}
+	ctx, cancel := contextFor(c)
+	defer cancel()
+	return apiError(h.Services.AuthorizeShopRecord(ctx, claims(c), kind, id))
 }
 
 func query(c fiber.Ctx) app.ListQuery {
@@ -153,10 +188,7 @@ func apiError(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.NewError("NOT_FOUND", "Resource not found.", 404)
 	}
-	if v, ok := err.(*app.Error); ok {
-		return v
-	}
-	return app.Internal(err)
+	return database.APIError(err)
 }
 func (h *Handler) mutate(c fiber.Ctx, body any, fn func(context.Context) (any, error), status int) error {
 	return h.mutateWithin(c, body, fn, status, 15*time.Second)
@@ -327,6 +359,9 @@ func (h *Handler) createItem(c fiber.Ctx) error {
 func (h *Handler) updateItem(c fiber.Ctx) error {
 	var x dto.ServiceOrderItemRequest
 	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
+		if err := h.authorizeRecord(c, "service_order", x.ServiceOrderID); err != nil {
+			return nil, err
+		}
 		return h.Services.UpdateServiceOrderItem(ctx, claims(c), c.Params("id"), x)
 	}, 200)
 }
@@ -413,6 +448,9 @@ func (h *Handler) createBilling(c fiber.Ctx) error {
 func (h *Handler) updateBilling(c fiber.Ctx) error {
 	var x dto.ServiceBillingRequest
 	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
+		if err := h.authorizeRecord(c, "service_order", x.ServiceOrderID); err != nil {
+			return nil, err
+		}
 		return h.Services.UpdateBilling(ctx, claims(c), c.Params("id"), x)
 	}, 200)
 }
@@ -464,6 +502,9 @@ func (h *Handler) createRepairPreset(c fiber.Ctx) error {
 	}
 	var x dto.RepairPresetRequest
 	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
+		if err := h.authorizeRecord(c, "shop", x.ShopID); err != nil {
+			return nil, err
+		}
 		return h.Services.CreateRepairPreset(ctx, claims(c), x)
 	}, 201)
 }
@@ -473,6 +514,9 @@ func (h *Handler) updateRepairPreset(c fiber.Ctx) error {
 	}
 	var x dto.RepairPresetRequest
 	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
+		if err := h.authorizeRecord(c, "shop", x.ShopID); err != nil {
+			return nil, err
+		}
 		return h.Services.UpdateRepairPreset(ctx, claims(c), c.Params("id"), x)
 	}, 200)
 }
@@ -575,7 +619,12 @@ func (h *Handler) deleteCustomFieldValue(c fiber.Ctx) error {
 }
 func (h *Handler) createRepairOrder(c fiber.Ctx) error {
 	var x dto.RepairOrderRequest
-	return h.mutate(c, &x, func(ctx context.Context) (any, error) { return h.Services.CreateRepairOrder(ctx, claims(c), x) }, 201)
+	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
+		if err := h.authorizeRecord(c, "service_order", x.ServiceOrderID); err != nil {
+			return nil, err
+		}
+		return h.Services.CreateRepairOrder(ctx, claims(c), x)
+	}, 201)
 }
 func (h *Handler) updateRepairWorkItem(c fiber.Ctx) error {
 	var x dto.RepairWorkItemUpdateRequest
@@ -593,6 +642,9 @@ func (h *Handler) createRepairTicket(c fiber.Ctx) error {
 func (h *Handler) updateRepairOrder(c fiber.Ctx) error {
 	var x dto.RepairOrderRequest
 	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
+		if err := h.authorizeRecord(c, "service_order", x.ServiceOrderID); err != nil {
+			return nil, err
+		}
 		return h.Services.UpdateRepairOrder(ctx, claims(c), c.Params("id"), x)
 	}, 200)
 }
@@ -665,6 +717,9 @@ func (h *Handler) listRepairRefunds(c fiber.Ctx) error {
 	return page(c, v, n, query(c))
 }
 func (h *Handler) createRepairRefund(c fiber.Ctx) error {
+	if err := h.permission(c, "orders.refund"); err != nil {
+		return err
+	}
 	var x dto.RepairRefundRequest
 	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
 		return h.Services.CreateRepairRefund(ctx, claims(c), c.Params("orderId"), x)
@@ -742,6 +797,9 @@ func (h *Handler) createPart(c fiber.Ctx) error {
 func (h *Handler) updatePart(c fiber.Ctx) error {
 	var x dto.RepairPartRequest
 	return h.mutate(c, &x, func(ctx context.Context) (any, error) {
+		if err := h.authorizeRecord(c, "repair", x.RepairOrderID); err != nil {
+			return nil, err
+		}
 		return h.Services.UpdateRepairPart(ctx, claims(c), c.Params("id"), x)
 	}, 200)
 }

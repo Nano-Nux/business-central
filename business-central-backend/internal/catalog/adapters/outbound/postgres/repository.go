@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"business-central-backend/internal/database"
+
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	catalogoutbound "business-central-backend/internal/catalog/ports/outbound"
@@ -131,17 +133,17 @@ func replaceProductBarcode(ctx context.Context, tx pgx.Tx, merchantID, productID
 		return nil
 	}
 	code := strings.TrimSpace(*barcode)
-	_, err := tx.Exec(ctx, `INSERT INTO barcode_registry(merchant_id,code,normalized_code,product_id,is_primary) VALUES($1::uuid,$2,$3,$4::uuid,true)`, merchantID, code, strings.ToUpper(code), productID)
+	_, err := tx.Exec(ctx, `INSERT INTO barcode_registry(merchant_id,code,normalized_code,product_id,is_primary) VALUES($1::uuid,$2,$3,$4::uuid,true)`, merchantID, code, strings.ToLower(code), productID)
 	return err
 }
 
 func (s *Service) ListProducts(ctx context.Context, claims *authdto.Claims) ([]Product, error) {
-	rows, err := s.pool.Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.brand_id,p.name,(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),p.description,p.product_type,p.is_active,
+	rows, err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.brand_id,p.name,(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),p.description,p.product_type,p.is_active,
 		COALESCE((SELECT array_agg(pc.category_id::text ORDER BY c.sort_order,c.name) FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),ARRAY[]::text[]),
 		COALESCE((SELECT array_agg(c.name ORDER BY c.sort_order,c.name) FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),ARRAY[]::text[]),
 		p.manufacture_date,p.expired_date,
 		(SELECT pv.original_price::text FROM product_variants pv WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id ORDER BY pv.created_at ASC LIMIT 1),
-		(SELECT pp.amount::text FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id AND (pl.code='RETAIL' OR pl.is_default) AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pl.is_default DESC, pp.valid_from DESC LIMIT 1),
+		(SELECT pp.amount::text FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pl.is_default DESC, pp.valid_from DESC LIMIT 1),
 		p.created_at,p.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0) FROM products p CROSS JOIN ctx WHERE p.merchant_id=$1::uuid ORDER BY p.name`, claims.MerchantID, claims.IdentityID)
 	if err != nil {
 		return nil, err
@@ -159,10 +161,13 @@ func (s *Service) ListProducts(ctx context.Context, claims *authdto.Claims) ([]P
 		return nil, err
 	}
 	rows.Close()
+	images, err := s.productImages(ctx, claims)
+	if err != nil {
+		return nil, err
+	}
 	for index := range out {
-		out[index].Images, err = s.ListImages(ctx, claims, out[index].ID)
-		if err != nil {
-			return nil, err
+		if out[index].Images = images[out[index].ID]; out[index].Images == nil {
+			out[index].Images = []Image{}
 		}
 	}
 	return out, nil
@@ -186,13 +191,13 @@ func (s *Service) CreateBarcode(ctx context.Context, claims *authdto.Claims, r B
 	var query string
 	switch target {
 	case "PRODUCT":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,product_id,is_primary) VALUES($1,$2,lower(trim($2)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,product_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	case "VARIANT":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,variant_id,is_primary) VALUES($1,$2,lower(trim($2)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,variant_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	case "ASSET":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,asset_id,is_primary) VALUES($1,$2,lower(trim($2)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,asset_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	case "BATCH":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,batch_id,is_primary) VALUES($1,$2,lower(trim($2)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,batch_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	}
 	if err = tx.QueryRow(ctx, query, claims.MerchantID, code, r.TargetID, r.IsPrimary).Scan(&item.ID, &item.Code, &item.IsPrimary, &item.IsActive); err != nil {
 		return Barcode{}, err
@@ -224,12 +229,12 @@ func (s *Service) DeleteBarcode(ctx context.Context, claims *authdto.Claims, id 
 }
 func (s *Service) GetProduct(ctx context.Context, claims *authdto.Claims, id string) (Product, error) {
 	var v Product
-	err := s.pool.QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.brand_id,p.name,(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),p.description,p.product_type,p.is_active,
+	err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.brand_id,p.name,(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),p.description,p.product_type,p.is_active,
 		COALESCE((SELECT array_agg(pc.category_id::text ORDER BY c.sort_order,c.name) FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),ARRAY[]::text[]),
 		COALESCE((SELECT array_agg(c.name ORDER BY c.sort_order,c.name) FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),ARRAY[]::text[]),
 		p.manufacture_date,p.expired_date,
 		(SELECT pv.original_price::text FROM product_variants pv WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id ORDER BY pv.created_at ASC LIMIT 1),
-		(SELECT pp.amount::text FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id AND (pl.code='RETAIL' OR pl.is_default) AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pl.is_default DESC, pp.valid_from DESC LIMIT 1),
+		(SELECT pp.amount::text FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pl.is_default DESC, pp.valid_from DESC LIMIT 1),
 		p.created_at,p.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0) FROM products p CROSS JOIN ctx WHERE p.merchant_id=$1::uuid AND p.id=$2::uuid`, claims.MerchantID, id, claims.IdentityID).Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Barcode, &v.Description, &v.ProductType, &v.IsActive, &v.CategoryIDs, &v.CategoryNames, &v.ManufactureDate, &v.ExpiredDate, &v.OriginalPrice, &v.SellPrice, &v.CreatedAt, &v.UpdatedAt, &v.SyncVersion)
 	if err != nil {
 		return v, err
@@ -237,6 +242,8 @@ func (s *Service) GetProduct(ctx context.Context, claims *authdto.Claims, id str
 	v.Images, err = s.ListImages(ctx, claims, v.ID)
 	return v, err
 }
+func given(value *string) bool { return value != nil && strings.TrimSpace(*value) != "" }
+
 func (s *Service) CreateProduct(ctx context.Context, claims *authdto.Claims, r ProductRequest) (Product, error) {
 	if err := required(r.Name, "name"); err != nil {
 		return Product{}, err
@@ -260,7 +267,11 @@ func (s *Service) CreateProduct(ctx context.Context, claims *authdto.Claims, r P
 	if complexityLevel == "SIMPLE" && r.StandardVariant == nil {
 		return Product{}, app.Validation("standard_variant is required for POS simple products.", nil)
 	}
-	if complexityLevel == "MINI" || complexityLevel == "NANO" {
+	// A price sent with a new product belongs to its first variant in every mode.
+	priced := given(r.OriginalPrice) || given(r.SellPrice)
+	automaticUnit := complexityLevel == "MINI" || complexityLevel == "NANO" || complexityLevel == "COMPLEX"
+	standardVariant := complexityLevel != "COMPLEX" || priced || r.StandardVariant != nil
+	if complexityLevel == "MINI" || complexityLevel == "NANO" || complexityLevel == "COMPLEX" && standardVariant {
 		if r.StandardVariant == nil {
 			r.StandardVariant = &StandardVariantRequest{}
 		}
@@ -287,7 +298,7 @@ func (s *Service) CreateProduct(ctx context.Context, claims *authdto.Claims, r P
 			return Product{}, err
 		}
 	}
-	if complexityLevel == "SIMPLE" || complexityLevel == "MINI" || complexityLevel == "NANO" {
+	if standardVariant {
 		standard := r.StandardVariant
 		if standard == nil {
 			standard = &StandardVariantRequest{}
@@ -298,7 +309,7 @@ func (s *Service) CreateProduct(ctx context.Context, claims *authdto.Claims, r P
 		}
 		var unitCode string
 		if strings.TrimSpace(standard.BaseUnitID) == "" {
-			if complexityLevel == "MINI" || complexityLevel == "NANO" {
+			if automaticUnit {
 				err = tx.QueryRow(ctx, `SELECT id::text, code FROM unit_definitions WHERE merchant_id=$1::uuid AND is_active ORDER BY CASE WHEN code='PCS' THEN 0 ELSE 1 END, created_at ASC LIMIT 1`, claims.MerchantID).Scan(&standard.BaseUnitID, &unitCode)
 				if errors.Is(err, pgx.ErrNoRows) {
 					err = tx.QueryRow(ctx, `INSERT INTO unit_definitions(merchant_id, code, name, symbol, dimension_code, allows_decimal, is_active) VALUES ($1::uuid, 'PCS', 'Piece', 'Pcs', 'COUNT', false, true) RETURNING id::text, code`, claims.MerchantID).Scan(&standard.BaseUnitID, &unitCode)
@@ -328,7 +339,7 @@ func (s *Service) CreateProduct(ctx context.Context, claims *authdto.Claims, r P
 		if standard.SellPrice != nil && strings.TrimSpace(*standard.SellPrice) != "" {
 			sellAmt := strings.TrimSpace(*standard.SellPrice)
 			var priceListID string
-			err = tx.QueryRow(ctx, `SELECT id::text FROM price_lists WHERE merchant_id=$1::uuid AND (code='RETAIL' OR is_default) ORDER BY CASE WHEN code='RETAIL' THEN 0 ELSE 1 END, is_default DESC, code ASC LIMIT 1`, claims.MerchantID).Scan(&priceListID)
+			err = tx.QueryRow(ctx, `SELECT id::text FROM price_lists WHERE merchant_id=$1::uuid AND is_default ORDER BY is_default DESC, code ASC LIMIT 1`, claims.MerchantID).Scan(&priceListID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				var curr string
 				_ = tx.QueryRow(ctx, `SELECT default_currency_code FROM merchants WHERE id=$1::uuid`, claims.MerchantID).Scan(&curr)
@@ -404,12 +415,21 @@ func (s *Service) UpdateProduct(ctx context.Context, claims *authdto.Claims, id 
 			return Product{}, err
 		}
 	}
-	if complexityLevel == "SIMPLE" || complexityLevel == "MINI" || complexityLevel == "NANO" {
-		if _, err = tx.Exec(ctx, `UPDATE product_variants SET name=$3,updated_at=now() WHERE merchant_id=$1::uuid AND product_id=$2::uuid AND sku='STD-' || replace($2::uuid::text,'-','')`, claims.MerchantID, v.ID, v.Name); err != nil {
-			return Product{}, err
-		}
+	complexMode := complexityLevel == "COMPLEX"
+	if !complexMode || given(r.OriginalPrice) || given(r.SellPrice) {
 		var stdVariantID string
-		_ = tx.QueryRow(ctx, `SELECT id::text FROM product_variants WHERE merchant_id=$1::uuid AND product_id=$2::uuid AND sku='STD-' || replace($2::uuid::text,'-','') LIMIT 1`, claims.MerchantID, v.ID).Scan(&stdVariantID)
+		if complexMode {
+			// The product shows the prices of its first variant, so that is the one to change.
+			if err = tx.QueryRow(ctx, `SELECT id::text FROM product_variants WHERE merchant_id=$1::uuid AND product_id=$2::uuid ORDER BY created_at,id LIMIT 1`, claims.MerchantID, v.ID).Scan(&stdVariantID); errors.Is(err, pgx.ErrNoRows) {
+				return Product{}, app.Validation("Add a variant before setting prices for this product.", map[string]any{"sell_price": "variant required"})
+			} else if err != nil {
+				return Product{}, err
+			}
+		} else if _, err = tx.Exec(ctx, `UPDATE product_variants SET name=$3,updated_at=now() WHERE merchant_id=$1::uuid AND product_id=$2::uuid AND sku='STD-' || replace($2::uuid::text,'-','')`, claims.MerchantID, v.ID, v.Name); err != nil {
+			return Product{}, err
+		} else {
+			_ = tx.QueryRow(ctx, `SELECT id::text FROM product_variants WHERE merchant_id=$1::uuid AND product_id=$2::uuid AND sku='STD-' || replace($2::uuid::text,'-','') LIMIT 1`, claims.MerchantID, v.ID).Scan(&stdVariantID)
+		}
 
 		origPriceInput := r.OriginalPrice
 		if origPriceInput == nil && r.StandardVariant != nil {
@@ -437,7 +457,7 @@ func (s *Service) UpdateProduct(ctx context.Context, claims *authdto.Claims, id 
 			trimmed := strings.TrimSpace(*sellPriceInput)
 			if trimmed != "" {
 				var priceListID string
-				err = tx.QueryRow(ctx, `SELECT id::text FROM price_lists WHERE merchant_id=$1::uuid AND (code='RETAIL' OR is_default) ORDER BY CASE WHEN code='RETAIL' THEN 0 ELSE 1 END, is_default DESC, code ASC LIMIT 1`, claims.MerchantID).Scan(&priceListID)
+				err = tx.QueryRow(ctx, `SELECT id::text FROM price_lists WHERE merchant_id=$1::uuid AND is_default ORDER BY is_default DESC, code ASC LIMIT 1`, claims.MerchantID).Scan(&priceListID)
 				if errors.Is(err, pgx.ErrNoRows) {
 					var curr string
 					_ = tx.QueryRow(ctx, `SELECT default_currency_code FROM merchants WHERE id=$1::uuid`, claims.MerchantID).Scan(&curr)
@@ -616,7 +636,7 @@ func loadAttributeDefinition(ctx context.Context, tx pgx.Tx, merchantID, definit
 }
 
 func (s *Service) ListAttributeDefinitions(ctx context.Context, c *authdto.Claims) ([]AttributeDefinition, error) {
-	rows, err := s.pool.Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT d.id::text,d.merchant_id::text,d.code,d.name,d.value_type,d.created_at,d.created_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=d.merchant_id AND entity_type='CATALOG_ATTRIBUTE_DEFINITION' AND entity_id=d.id),0) FROM catalog_attribute_definitions d CROSS JOIN ctx WHERE d.merchant_id=$1::uuid ORDER BY d.name,d.code`, c.MerchantID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT d.id::text,d.merchant_id::text,d.code,d.name,d.value_type,d.created_at,d.created_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=d.merchant_id AND entity_type='CATALOG_ATTRIBUTE_DEFINITION' AND entity_id=d.id),0) FROM catalog_attribute_definitions d CROSS JOIN ctx WHERE d.merchant_id=$1::uuid ORDER BY d.name,d.code`, c.MerchantID, c.IdentityID)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +658,7 @@ func (s *Service) ListAttributeDefinitions(ctx context.Context, c *authdto.Claim
 	if len(ids) == 0 {
 		return definitions, nil
 	}
-	optionRows, err := s.pool.Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT o.id::text,o.merchant_id::text,o.definition_id::text,o.value,o.label,o.position,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=o.merchant_id AND entity_type='CATALOG_ATTRIBUTE_OPTION' AND entity_id=o.id),0) FROM catalog_attribute_options o CROSS JOIN ctx WHERE o.merchant_id=$1::uuid AND o.definition_id = ANY($3::uuid[]) ORDER BY o.position,o.label`, c.MerchantID, c.IdentityID, ids)
+	optionRows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT o.id::text,o.merchant_id::text,o.definition_id::text,o.value,o.label,o.position,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=o.merchant_id AND entity_type='CATALOG_ATTRIBUTE_OPTION' AND entity_id=o.id),0) FROM catalog_attribute_options o CROSS JOIN ctx WHERE o.merchant_id=$1::uuid AND o.definition_id = ANY($3::uuid[]) ORDER BY o.position,o.label`, c.MerchantID, c.IdentityID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -661,7 +681,7 @@ func (s *Service) ListAttributeDefinitions(ctx context.Context, c *authdto.Claim
 
 func (s *Service) GetAttributeDefinition(ctx context.Context, c *authdto.Claims, id string) (AttributeDefinition, error) {
 	var definition AttributeDefinition
-	if err := s.pool.QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT d.id::text,d.merchant_id::text,d.code,d.name,d.value_type,d.created_at,d.created_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=d.merchant_id AND entity_type='CATALOG_ATTRIBUTE_DEFINITION' AND entity_id=d.id),0) FROM catalog_attribute_definitions d CROSS JOIN ctx WHERE d.merchant_id=$1::uuid AND d.id=$2::uuid`, c.MerchantID, id, c.IdentityID).Scan(&definition.ID, &definition.MerchantID, &definition.Code, &definition.Name, &definition.ValueType, &definition.CreatedAt, &definition.UpdatedAt, &definition.SyncVersion); err != nil {
+	if err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT d.id::text,d.merchant_id::text,d.code,d.name,d.value_type,d.created_at,d.created_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=d.merchant_id AND entity_type='CATALOG_ATTRIBUTE_DEFINITION' AND entity_id=d.id),0) FROM catalog_attribute_definitions d CROSS JOIN ctx WHERE d.merchant_id=$1::uuid AND d.id=$2::uuid`, c.MerchantID, id, c.IdentityID).Scan(&definition.ID, &definition.MerchantID, &definition.Code, &definition.Name, &definition.ValueType, &definition.CreatedAt, &definition.UpdatedAt, &definition.SyncVersion); err != nil {
 		return AttributeDefinition{}, err
 	}
 	options, err := s.ListAttributeOptions(ctx, c, id)
@@ -803,7 +823,7 @@ func (s *Service) DeleteAttributeDefinition(ctx context.Context, c *authdto.Clai
 }
 
 func (s *Service) ListAttributeOptions(ctx context.Context, c *authdto.Claims, definitionID string) ([]AttributeOption, error) {
-	rows, err := s.pool.Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT o.id::text,o.merchant_id::text,o.definition_id::text,o.value,o.label,o.position,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=o.merchant_id AND entity_type='CATALOG_ATTRIBUTE_OPTION' AND entity_id=o.id),0) FROM catalog_attribute_options o CROSS JOIN ctx WHERE o.merchant_id=$1::uuid AND o.definition_id=$3::uuid ORDER BY o.position,o.label`, c.MerchantID, c.IdentityID, definitionID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT o.id::text,o.merchant_id::text,o.definition_id::text,o.value,o.label,o.position,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=o.merchant_id AND entity_type='CATALOG_ATTRIBUTE_OPTION' AND entity_id=o.id),0) FROM catalog_attribute_options o CROSS JOIN ctx WHERE o.merchant_id=$1::uuid AND o.definition_id=$3::uuid ORDER BY o.position,o.label`, c.MerchantID, c.IdentityID, definitionID)
 	if err != nil {
 		return nil, err
 	}
@@ -1072,7 +1092,7 @@ func validateAndStoreVariantAttributes(ctx context.Context, tx pgx.Tx, merchantI
 }
 
 func (s *Service) ListVariants(ctx context.Context, c *authdto.Claims, productID string) ([]Variant, error) {
-	rows, err := s.pool.Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT v.id,v.merchant_id,v.product_id,v.sku,v.barcode,v.name,v.attributes,v.unit_of_measure,v.base_unit_id,v.original_price::text,v.is_stock_tracked,v.created_at,v.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=v.merchant_id AND entity_type='CATALOG_VARIANT' AND entity_id=v.id),0) FROM product_variants v CROSS JOIN ctx WHERE v.merchant_id=$1::uuid AND v.product_id=$3 ORDER BY v.name`, c.MerchantID, c.IdentityID, productID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT v.id,v.merchant_id,v.product_id,v.sku,v.barcode,v.name,v.attributes,v.unit_of_measure,v.base_unit_id,v.original_price::text,v.is_stock_tracked,v.created_at,v.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=v.merchant_id AND entity_type='CATALOG_VARIANT' AND entity_id=v.id),0) FROM product_variants v CROSS JOIN ctx WHERE v.merchant_id=$1::uuid AND v.product_id=$3 ORDER BY v.name`, c.MerchantID, c.IdentityID, productID)
 	if err != nil {
 		return nil, err
 	}
@@ -1142,7 +1162,7 @@ func (s *Service) CreateVariant(ctx context.Context, c *authdto.Claims, productI
 
 func (s *Service) GetVariant(ctx context.Context, c *authdto.Claims, id string) (Variant, error) {
 	var v Variant
-	err := s.pool.QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT v.id,v.merchant_id,v.product_id,v.sku,v.barcode,v.name,v.attributes,v.unit_of_measure,v.base_unit_id,v.is_stock_tracked,v.created_at,v.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=v.merchant_id AND entity_type='CATALOG_VARIANT' AND entity_id=v.id),0) FROM product_variants v CROSS JOIN ctx WHERE v.merchant_id=$1::uuid AND v.id=$2`, c.MerchantID, id, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.ProductID, &v.SKU, &v.Barcode, &v.Name, &v.Attributes, &v.UnitOfMeasure, &v.BaseUnitID, &v.IsStockTracked, &v.CreatedAt, &v.UpdatedAt, &v.SyncVersion)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT v.id,v.merchant_id,v.product_id,v.sku,v.barcode,v.name,v.attributes,v.unit_of_measure,v.base_unit_id,v.is_stock_tracked,v.created_at,v.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=v.merchant_id AND entity_type='CATALOG_VARIANT' AND entity_id=v.id),0) FROM product_variants v CROSS JOIN ctx WHERE v.merchant_id=$1::uuid AND v.id=$2`, c.MerchantID, id, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.ProductID, &v.SKU, &v.Barcode, &v.Name, &v.Attributes, &v.UnitOfMeasure, &v.BaseUnitID, &v.IsStockTracked, &v.CreatedAt, &v.UpdatedAt, &v.SyncVersion)
 	if err != nil {
 		return v, err
 	}
@@ -1238,7 +1258,7 @@ func (s *Service) DeleteVariant(ctx context.Context, c *authdto.Claims, id strin
 }
 
 func (s *Service) ListUnits(ctx context.Context, c *authdto.Claims) ([]Unit, error) {
-	rows, err := s.pool.Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.measurement_group_id,u.code,u.name,u.symbol,u.dimension_code,u.allows_decimal,u.is_active,u.created_at,u.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=u.merchant_id AND entity_type='CATALOG_UNIT' AND entity_id=u.id),0) FROM unit_definitions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid ORDER BY u.name`, c.MerchantID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.measurement_group_id,u.code,u.name,u.symbol,u.dimension_code,u.allows_decimal,u.is_active,u.created_at,u.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=u.merchant_id AND entity_type='CATALOG_UNIT' AND entity_id=u.id),0) FROM unit_definitions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid ORDER BY u.name`, c.MerchantID, c.IdentityID)
 	if err != nil {
 		return nil, err
 	}
@@ -1255,7 +1275,7 @@ func (s *Service) ListUnits(ctx context.Context, c *authdto.Claims) ([]Unit, err
 }
 func (s *Service) GetUnit(ctx context.Context, c *authdto.Claims, id string) (Unit, error) {
 	var v Unit
-	err := s.pool.QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.measurement_group_id,u.code,u.name,u.symbol,u.dimension_code,u.allows_decimal,u.is_active,u.created_at,u.updated_at FROM unit_definitions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid AND u.id=$2`, c.MerchantID, id, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.MeasurementGroupID, &v.Code, &v.Name, &v.Symbol, &v.DimensionCode, &v.AllowsDecimal, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.measurement_group_id,u.code,u.name,u.symbol,u.dimension_code,u.allows_decimal,u.is_active,u.created_at,u.updated_at FROM unit_definitions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid AND u.id=$2`, c.MerchantID, id, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.MeasurementGroupID, &v.Code, &v.Name, &v.Symbol, &v.DimensionCode, &v.AllowsDecimal, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 func (s *Service) CreateUnit(ctx context.Context, c *authdto.Claims, r UnitRequest) (Unit, error) {
@@ -1360,7 +1380,7 @@ func (s *Service) DeleteUnit(ctx context.Context, c *authdto.Claims, id string) 
 }
 
 func (s *Service) ListConversions(ctx context.Context, c *authdto.Claims) ([]Conversion, error) {
-	rows, err := s.pool.Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.from_unit_id,u.to_unit_id,u.multiplier::text,u.additive_offset::text,u.is_active,u.created_at,u.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=u.merchant_id AND entity_type='CATALOG_CONVERSION' AND entity_id=u.id),0) FROM unit_conversions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid ORDER BY u.created_at DESC`, c.MerchantID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.from_unit_id,u.to_unit_id,u.multiplier::text,u.additive_offset::text,u.is_active,u.created_at,u.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=u.merchant_id AND entity_type='CATALOG_CONVERSION' AND entity_id=u.id),0) FROM unit_conversions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid ORDER BY u.created_at DESC`, c.MerchantID, c.IdentityID)
 	if err != nil {
 		return nil, err
 	}
@@ -1377,7 +1397,7 @@ func (s *Service) ListConversions(ctx context.Context, c *authdto.Claims) ([]Con
 }
 func (s *Service) GetConversion(ctx context.Context, c *authdto.Claims, id string) (Conversion, error) {
 	var v Conversion
-	err := s.pool.QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.from_unit_id,u.to_unit_id,u.multiplier::text,u.additive_offset::text,u.is_active,u.created_at,u.updated_at FROM unit_conversions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid AND u.id=$2`, c.MerchantID, id, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.FromUnitID, &v.ToUnitID, &v.Multiplier, &v.AdditiveOffset, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$3,true), set_config('app.merchant_id',$1,true)) SELECT u.id,u.merchant_id,u.from_unit_id,u.to_unit_id,u.multiplier::text,u.additive_offset::text,u.is_active,u.created_at,u.updated_at FROM unit_conversions u CROSS JOIN ctx WHERE u.merchant_id=$1::uuid AND u.id=$2`, c.MerchantID, id, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.FromUnitID, &v.ToUnitID, &v.Multiplier, &v.AdditiveOffset, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 func (s *Service) CreateConversion(ctx context.Context, c *authdto.Claims, r ConversionRequest) (Conversion, error) {
@@ -1488,7 +1508,7 @@ func (s *Service) DeleteConversion(ctx context.Context, c *authdto.Claims, id st
 }
 
 func (s *Service) ListBrands(ctx context.Context, c *authdto.Claims) ([]Brand, error) {
-	rows, err := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT b.id,b.merchant_id,b.name,b.slug,b.description,b.image_url,b.is_active,b.created_at,b.updated_at FROM catalog_brands b CROSS JOIN x WHERE b.merchant_id=$1::uuid ORDER BY b.name`, c.MerchantID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT b.id,b.merchant_id,b.name,b.slug,b.description,b.image_url,b.is_active,b.created_at,b.updated_at FROM catalog_brands b CROSS JOIN x WHERE b.merchant_id=$1::uuid ORDER BY b.name`, c.MerchantID, c.IdentityID)
 	if err != nil {
 		return nil, err
 	}
@@ -1508,16 +1528,16 @@ func (s *Service) CreateBrand(ctx context.Context, c *authdto.Claims, r BrandReq
 		return Brand{}, pgx.ErrNoRows
 	}
 	var v Brand
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_brands(merchant_id,name,slug,description,image_url,is_active) SELECT $1::uuid,$2,$3,$4,$5,COALESCE($6,true) FROM x RETURNING id,merchant_id,name,slug,description,image_url,is_active,created_at,updated_at`, c.MerchantID, strings.TrimSpace(r.Name), nullSlug(r.Slug), r.Description, r.ImageURL, r.IsActive, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.Name, &v.Slug, &v.Description, &v.ImageURL, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_brands(merchant_id,name,slug,description,image_url,is_active) SELECT $1::uuid,$2,$3,$4,$5,COALESCE($6,true) FROM x RETURNING id,merchant_id,name,slug,description,image_url,is_active,created_at,updated_at`, c.MerchantID, strings.TrimSpace(r.Name), nullSlug(r.Slug), r.Description, r.ImageURL, r.IsActive, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.Name, &v.Slug, &v.Description, &v.ImageURL, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 func (s *Service) UpdateBrand(ctx context.Context, c *authdto.Claims, id string, r BrandRequest) (Brand, error) {
 	var v Brand
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$8,true),set_config('app.merchant_id',$1,true)) UPDATE catalog_brands b SET name=$3,slug=$4,description=$5,image_url=$6,is_active=COALESCE($7,b.is_active) FROM x WHERE b.merchant_id=$1::uuid AND b.id=$2 RETURNING b.id,b.merchant_id,b.name,b.slug,b.description,b.image_url,b.is_active,b.created_at,b.updated_at`, c.MerchantID, id, strings.TrimSpace(r.Name), nullSlug(r.Slug), r.Description, r.ImageURL, r.IsActive, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.Name, &v.Slug, &v.Description, &v.ImageURL, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$8,true),set_config('app.merchant_id',$1,true)) UPDATE catalog_brands b SET name=$3,slug=$4,description=$5,image_url=$6,is_active=COALESCE($7,b.is_active) FROM x WHERE b.merchant_id=$1::uuid AND b.id=$2 RETURNING b.id,b.merchant_id,b.name,b.slug,b.description,b.image_url,b.is_active,b.created_at,b.updated_at`, c.MerchantID, id, strings.TrimSpace(r.Name), nullSlug(r.Slug), r.Description, r.ImageURL, r.IsActive, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.Name, &v.Slug, &v.Description, &v.ImageURL, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 func (s *Service) DeleteBrand(ctx context.Context, c *authdto.Claims, id string) error {
-	r, err := s.pool.Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_brands b USING x WHERE b.merchant_id=$1::uuid AND b.id=$2`, c.MerchantID, id, c.IdentityID)
+	r, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_brands b USING x WHERE b.merchant_id=$1::uuid AND b.id=$2`, c.MerchantID, id, c.IdentityID)
 	if err != nil {
 		return err
 	}
@@ -1541,7 +1561,7 @@ func nullSlug(v *string) *string {
 func validSlug(v string) bool { return strings.TrimSpace(v) != "" }
 func valid(v string) bool     { return strings.TrimSpace(v) != "" }
 func (s *Service) ListCategories(ctx context.Context, c *authdto.Claims) ([]Category, error) {
-	rows, err := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT k.id,k.merchant_id,k.parent_category_id,k.name,k.slug,k.description,k.image_url,k.sort_order,k.created_at,k.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=k.merchant_id AND entity_type='CATALOG_CATEGORY' AND entity_id=k.id),0) FROM catalog_categories k CROSS JOIN x WHERE k.merchant_id=$1::uuid ORDER BY k.sort_order,k.name`, c.MerchantID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT k.id,k.merchant_id,k.parent_category_id,k.name,k.slug,k.description,k.image_url,k.sort_order,k.created_at,k.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=k.merchant_id AND entity_type='CATALOG_CATEGORY' AND entity_id=k.id),0) FROM catalog_categories k CROSS JOIN x WHERE k.merchant_id=$1::uuid ORDER BY k.sort_order,k.name`, c.MerchantID, c.IdentityID)
 	if err != nil {
 		return nil, err
 	}
@@ -1649,7 +1669,7 @@ func (s *Service) DeleteCategory(ctx context.Context, c *authdto.Claims, id stri
 }
 
 func (s *Service) ListImages(ctx context.Context, c *authdto.Claims, productID string) ([]Image, error) {
-	rows, err := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT i.id,i.merchant_id,i.product_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at FROM catalog_product_images i CROSS JOIN x WHERE i.merchant_id=$1::uuid AND i.product_id=$3 ORDER BY i.position,i.created_at`, c.MerchantID, c.IdentityID, productID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT i.id,i.merchant_id,i.product_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at FROM catalog_product_images i CROSS JOIN x WHERE i.merchant_id=$1::uuid AND i.product_id=$3 ORDER BY i.position,i.created_at`, c.MerchantID, c.IdentityID, productID)
 	if err != nil {
 		return nil, err
 	}
@@ -1664,6 +1684,24 @@ func (s *Service) ListImages(ctx context.Context, c *authdto.Claims, productID s
 	}
 	return out, rows.Err()
 }
+
+// productImages loads the images of every product of the merchant in one query.
+func (s *Service) productImages(ctx context.Context, c *authdto.Claims) (map[string][]Image, error) {
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT i.id,i.merchant_id,i.product_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at FROM catalog_product_images i CROSS JOIN x WHERE i.merchant_id=$1::uuid AND i.product_id IS NOT NULL ORDER BY i.product_id,i.position,i.created_at`, c.MerchantID, c.IdentityID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]Image{}
+	for rows.Next() {
+		var v Image
+		if err := rows.Scan(&v.ID, &v.MerchantID, &v.ProductID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out[*v.ProductID] = append(out[*v.ProductID], v)
+	}
+	return out, rows.Err()
+}
 func (s *Service) CreateImage(ctx context.Context, c *authdto.Claims, productID string, r ImageRequest) (Image, error) {
 	if !valid(r.ImageURL) {
 		return Image{}, pgx.ErrNoRows
@@ -1673,24 +1711,24 @@ func (s *Service) CreateImage(ctx context.Context, c *authdto.Claims, productID 
 		p = *r.Position
 	}
 	var v Image
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_product_images(merchant_id,product_id,image_url,source_type,alt_text,position) SELECT $1::uuid,$2,$3,$4,$5,$6 FROM x RETURNING id,merchant_id,product_id,image_url,source_type,alt_text,position,created_at`, c.MerchantID, productID, r.ImageURL, r.SourceType, r.AltText, p, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.ProductID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_product_images(merchant_id,product_id,image_url,source_type,alt_text,position) SELECT $1::uuid,$2,$3,$4,$5,$6 FROM x RETURNING id,merchant_id,product_id,image_url,source_type,alt_text,position,created_at`, c.MerchantID, productID, r.ImageURL, r.SourceType, r.AltText, p, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.ProductID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
 	return v, err
 }
 func (s *Service) UpdateImage(ctx context.Context, c *authdto.Claims, id string, r ImageRequest) (Image, error) {
 	var v Image
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) UPDATE catalog_product_images i SET image_url=$3,source_type=$4,alt_text=$5,position=COALESCE($6,i.position) FROM x WHERE i.merchant_id=$1::uuid AND i.id=$2 RETURNING i.id,i.merchant_id,i.product_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at`, c.MerchantID, id, r.ImageURL, r.SourceType, r.AltText, r.Position, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.ProductID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) UPDATE catalog_product_images i SET image_url=$3,source_type=$4,alt_text=$5,position=COALESCE($6,i.position) FROM x WHERE i.merchant_id=$1::uuid AND i.id=$2 RETURNING i.id,i.merchant_id,i.product_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at`, c.MerchantID, id, r.ImageURL, r.SourceType, r.AltText, r.Position, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.ProductID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
 	if err == pgx.ErrNoRows {
-		err = s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) UPDATE catalog_variant_images i SET image_url=$3,source_type=$4,alt_text=$5,position=COALESCE($6,i.position) FROM x WHERE i.merchant_id=$1::uuid AND i.id=$2 RETURNING i.id,i.merchant_id,i.variant_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at`, c.MerchantID, id, r.ImageURL, r.SourceType, r.AltText, r.Position, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
+		err = database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) UPDATE catalog_variant_images i SET image_url=$3,source_type=$4,alt_text=$5,position=COALESCE($6,i.position) FROM x WHERE i.merchant_id=$1::uuid AND i.id=$2 RETURNING i.id,i.merchant_id,i.variant_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at`, c.MerchantID, id, r.ImageURL, r.SourceType, r.AltText, r.Position, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
 	}
 	return v, err
 }
 func (s *Service) DeleteImage(ctx context.Context, c *authdto.Claims, id string) error {
-	r, err := s.pool.Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_product_images i USING x WHERE i.merchant_id=$1::uuid AND i.id=$2`, c.MerchantID, id, c.IdentityID)
+	r, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_product_images i USING x WHERE i.merchant_id=$1::uuid AND i.id=$2`, c.MerchantID, id, c.IdentityID)
 	if err != nil {
 		return err
 	}
 	if r.RowsAffected() == 0 {
-		r, err = s.pool.Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_variant_images i USING x WHERE i.merchant_id=$1::uuid AND i.id=$2`, c.MerchantID, id, c.IdentityID)
+		r, err = database.Tenant(s.pool, c.IdentityID, c.MerchantID).Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_variant_images i USING x WHERE i.merchant_id=$1::uuid AND i.id=$2`, c.MerchantID, id, c.IdentityID)
 		if err != nil {
 			return err
 		}
@@ -1702,7 +1740,7 @@ func (s *Service) DeleteImage(ctx context.Context, c *authdto.Claims, id string)
 }
 
 func (s *Service) ListVariantImages(ctx context.Context, c *authdto.Claims, variantID string) ([]Image, error) {
-	rows, err := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT i.id,i.merchant_id,i.variant_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at FROM catalog_variant_images i CROSS JOIN x WHERE i.merchant_id=$1::uuid AND i.variant_id=$3 ORDER BY i.position,i.created_at`, c.MerchantID, c.IdentityID, variantID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT i.id,i.merchant_id,i.variant_id,i.image_url,i.source_type,i.alt_text,i.position,i.created_at FROM catalog_variant_images i CROSS JOIN x WHERE i.merchant_id=$1::uuid AND i.variant_id=$3 ORDER BY i.position,i.created_at`, c.MerchantID, c.IdentityID, variantID)
 	if err != nil {
 		return nil, err
 	}
@@ -1724,16 +1762,16 @@ func (s *Service) CreateVariantImage(ctx context.Context, c *authdto.Claims, var
 		p = *r.Position
 	}
 	var v Image
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_variant_images(merchant_id,variant_id,image_url,source_type,alt_text,position) SELECT $1::uuid,$2,$3,$4,$5,$6 FROM x RETURNING id,merchant_id,variant_id,image_url,source_type,alt_text,position,created_at`, c.MerchantID, variantID, r.ImageURL, r.SourceType, r.AltText, p, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_variant_images(merchant_id,variant_id,image_url,source_type,alt_text,position) SELECT $1::uuid,$2,$3,$4,$5,$6 FROM x RETURNING id,merchant_id,variant_id,image_url,source_type,alt_text,position,created_at`, c.MerchantID, variantID, r.ImageURL, r.SourceType, r.AltText, p, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.ImageURL, &v.SourceType, &v.AltText, &v.Position, &v.CreatedAt)
 	return v, err
 }
 
 func (s *Service) AssignCategory(ctx context.Context, c *authdto.Claims, productID, categoryID string) error {
-	_, err := s.pool.Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$4,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_product_categories(merchant_id,product_id,category_id) SELECT $1::uuid,$2,$3 FROM x ON CONFLICT DO NOTHING`, c.MerchantID, productID, categoryID, c.IdentityID)
+	_, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$4,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_product_categories(merchant_id,product_id,category_id) SELECT $1::uuid,$2,$3 FROM x ON CONFLICT DO NOTHING`, c.MerchantID, productID, categoryID, c.IdentityID)
 	return err
 }
 func (s *Service) RemoveCategory(ctx context.Context, c *authdto.Claims, productID, categoryID string) error {
-	r, err := s.pool.Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$4,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_product_categories pc USING x WHERE pc.merchant_id=$1::uuid AND pc.product_id=$2 AND pc.category_id=$3`, c.MerchantID, productID, categoryID, c.IdentityID)
+	r, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$4,true),set_config('app.merchant_id',$1,true)) DELETE FROM catalog_product_categories pc USING x WHERE pc.merchant_id=$1::uuid AND pc.product_id=$2 AND pc.category_id=$3`, c.MerchantID, productID, categoryID, c.IdentityID)
 	if err != nil {
 		return err
 	}
@@ -1745,16 +1783,16 @@ func (s *Service) RemoveCategory(ctx context.Context, c *authdto.Claims, product
 
 func (s *Service) GetPolicy(ctx context.Context, c *authdto.Claims, variantID string) (InventoryPolicy, error) {
 	var v InventoryPolicy
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.variant_id,p.track_batches,p.track_expiry,p.track_serials,p.track_unique_assets,p.track_reservations,p.allow_unit_conversions,p.allow_pack_breaking,p.allow_multiple_barcodes,p.created_at,p.updated_at FROM variant_inventory_policies p CROSS JOIN x WHERE p.merchant_id=$1::uuid AND p.variant_id=$2`, c.MerchantID, variantID, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.TrackBatches, &v.TrackExpiry, &v.TrackSerials, &v.TrackUniqueAssets, &v.TrackReservations, &v.AllowUnitConversions, &v.AllowPackBreaking, &v.AllowMultipleBarcodes, &v.CreatedAt, &v.UpdatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.variant_id,p.track_batches,p.track_expiry,p.track_serials,p.track_unique_assets,p.track_reservations,p.allow_unit_conversions,p.allow_pack_breaking,p.allow_multiple_barcodes,p.created_at,p.updated_at FROM variant_inventory_policies p CROSS JOIN x WHERE p.merchant_id=$1::uuid AND p.variant_id=$2`, c.MerchantID, variantID, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.TrackBatches, &v.TrackExpiry, &v.TrackSerials, &v.TrackUniqueAssets, &v.TrackReservations, &v.AllowUnitConversions, &v.AllowPackBreaking, &v.AllowMultipleBarcodes, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 func (s *Service) UpsertPolicy(ctx context.Context, c *authdto.Claims, variantID string, r InventoryPolicyRequest) (InventoryPolicy, error) {
 	var v InventoryPolicy
-	err := s.pool.QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$11,true),set_config('app.merchant_id',$1,true)) INSERT INTO variant_inventory_policies(merchant_id,variant_id,track_batches,track_expiry,track_serials,track_unique_assets,track_reservations,allow_unit_conversions,allow_pack_breaking,allow_multiple_barcodes) SELECT $1::uuid,$2,COALESCE($3,false),COALESCE($4,false),COALESCE($5,false),COALESCE($6,false),COALESCE($7,false),COALESCE($8,false),COALESCE($9,false),COALESCE($10,false) FROM x ON CONFLICT(merchant_id,variant_id) DO UPDATE SET track_batches=EXCLUDED.track_batches,track_expiry=EXCLUDED.track_expiry,track_serials=EXCLUDED.track_serials,track_unique_assets=EXCLUDED.track_unique_assets,track_reservations=EXCLUDED.track_reservations,allow_unit_conversions=EXCLUDED.allow_unit_conversions,allow_pack_breaking=EXCLUDED.allow_pack_breaking,allow_multiple_barcodes=EXCLUDED.allow_multiple_barcodes,updated_at=now() RETURNING id,merchant_id,variant_id,track_batches,track_expiry,track_serials,track_unique_assets,track_reservations,allow_unit_conversions,allow_pack_breaking,allow_multiple_barcodes,created_at,updated_at`, c.MerchantID, variantID, r.TrackBatches, r.TrackExpiry, r.TrackSerials, r.TrackUniqueAssets, r.TrackReservations, r.AllowUnitConversions, r.AllowPackBreaking, r.AllowMultipleBarcodes, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.TrackBatches, &v.TrackExpiry, &v.TrackSerials, &v.TrackUniqueAssets, &v.TrackReservations, &v.AllowUnitConversions, &v.AllowPackBreaking, &v.AllowMultipleBarcodes, &v.CreatedAt, &v.UpdatedAt)
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$11,true),set_config('app.merchant_id',$1,true)) INSERT INTO variant_inventory_policies(merchant_id,variant_id,track_batches,track_expiry,track_serials,track_unique_assets,track_reservations,allow_unit_conversions,allow_pack_breaking,allow_multiple_barcodes) SELECT $1::uuid,$2,COALESCE($3,false),COALESCE($4,false),COALESCE($5,false),COALESCE($6,false),COALESCE($7,false),COALESCE($8,false),COALESCE($9,false),COALESCE($10,false) FROM x ON CONFLICT(merchant_id,variant_id) DO UPDATE SET track_batches=EXCLUDED.track_batches,track_expiry=EXCLUDED.track_expiry,track_serials=EXCLUDED.track_serials,track_unique_assets=EXCLUDED.track_unique_assets,track_reservations=EXCLUDED.track_reservations,allow_unit_conversions=EXCLUDED.allow_unit_conversions,allow_pack_breaking=EXCLUDED.allow_pack_breaking,allow_multiple_barcodes=EXCLUDED.allow_multiple_barcodes,updated_at=now() RETURNING id,merchant_id,variant_id,track_batches,track_expiry,track_serials,track_unique_assets,track_reservations,allow_unit_conversions,allow_pack_breaking,allow_multiple_barcodes,created_at,updated_at`, c.MerchantID, variantID, r.TrackBatches, r.TrackExpiry, r.TrackSerials, r.TrackUniqueAssets, r.TrackReservations, r.AllowUnitConversions, r.AllowPackBreaking, r.AllowMultipleBarcodes, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.TrackBatches, &v.TrackExpiry, &v.TrackSerials, &v.TrackUniqueAssets, &v.TrackReservations, &v.AllowUnitConversions, &v.AllowPackBreaking, &v.AllowMultipleBarcodes, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 func (s *Service) DeletePolicy(ctx context.Context, c *authdto.Claims, variantID string) error {
-	r, err := s.pool.Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM variant_inventory_policies p USING x WHERE p.merchant_id=$1::uuid AND p.variant_id=$2`, c.MerchantID, variantID, c.IdentityID)
+	r, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Exec(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) DELETE FROM variant_inventory_policies p USING x WHERE p.merchant_id=$1::uuid AND p.variant_id=$2`, c.MerchantID, variantID, c.IdentityID)
 	if err != nil {
 		return err
 	}

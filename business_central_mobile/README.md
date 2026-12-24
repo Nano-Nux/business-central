@@ -85,16 +85,12 @@ status when it has a token; expired or forbidden tokens are left to portal
 sign-in rather than treated as proof of suspension. A previously locked device
 with an expired token still needs a supported reauthentication path.
 
-The native cloud-backup classes are not wired into ONLINE startup or
-settings. The
-cloud prototype exports native SQLite data as plaintext, uses a multipart field
-that does not match the backend, and restores by merging; the hosted portal's
-operational state is not represented by that native snapshot. These prototypes
-are not a working backup or update workflow.
+The native cloud-backup class is not wired into ONLINE startup or settings. It
+uploads the same password-encrypted file as the local export, but the hosted
+portal's operational state is not part of that file.
 
-FULLY_OFFLINE exports encrypted operational snapshots, but does not offer a
-restore or replacement-device recovery workflow. See [backup and recovery](docs/BACKUP_RECOVERY.md)
-for the required work and the current limitations.
+FULLY_OFFLINE exports an encrypted file and restores it on a new installation. See
+[backup and recovery](docs/BACKUP_RECOVERY.md) for the steps and limitations.
 
 ## Testing & Quality
 
@@ -111,7 +107,7 @@ The test suite includes coverage for:
 - Hardware bridges (printer, scanner, file picker).
 - Silent license lockdown & unlock transitions.
 - Embedded shelf HTTP static bundle serving and version detection.
-- Encrypted backup export and low-level restore behavior (not replacement-device recovery).
+- Encrypted backup export and restore on an empty installation.
 - WebView navigation policies, internal origin confinement, and retry mechanisms.
 
 ## Independent POS delivery payment

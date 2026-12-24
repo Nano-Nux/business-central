@@ -31,9 +31,7 @@ func NewListQuery(search, rawFilter string, pageIndex, pageSize int) ListQuery {
 	if pageIndex < 0 {
 		pageIndex = 0
 	}
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 10
-	}
+	pageSize = clampPageSize(pageSize)
 	return ListQuery{
 		Search:    strings.TrimSpace(search),
 		Filters:   parseFilters(rawFilter),
@@ -87,10 +85,16 @@ func ParsePageIndex(value string, legacyPage string) int {
 
 func ParsePageSize(value string) int {
 	parsed, _ := strconv.Atoi(value)
-	if parsed < 1 || parsed > 100 {
+	return clampPageSize(parsed)
+}
+
+// clampPageSize serves the largest page when more is requested; falling back to
+// the default size would silently hide most of the list.
+func clampPageSize(size int) int {
+	if size < 1 {
 		return 10
 	}
-	return parsed
+	return min(size, 100)
 }
 
 func parseFilters(raw string) map[string]string {

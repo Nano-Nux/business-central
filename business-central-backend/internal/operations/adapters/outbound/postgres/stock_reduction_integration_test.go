@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,21 +140,61 @@ func TestConfiguredDatabaseStockReduction(t *testing.T) {
 	}
 	for _, test := range []struct {
 		claims    *authdto.Claims
+		shop      string
 		count     string
 		financial bool
-	}{{owner, "6.000000", true}, {staff, "4.000000", false}, {manager, "2.000000", false}} {
-		rows, err := service.ListStorage(ctx, test.claims)
+	}{
+		{owner, "", "6.000000", true},
+		{owner, shop, "4.000000", true},
+		{owner, otherShop, "2.000000", true},
+		{owner, uuid.NewString(), "0", false}, // no stock there, so no cost either
+		{staff, "", "4.000000", false},
+		{staff, otherShop, "4.000000", false}, // assigned shop wins over the request
+		{manager, "", "2.000000", false},
+		{manager, shop, "2.000000", false},
+	} {
+		rows, err := service.ListStorage(ctx, test.claims, test.shop)
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("storage failed: %+v %v", rows, err)
 		}
 		if rows[0].StockCount != test.count || rows[0].SellPrice != "30.00" {
 			t.Fatalf("wrong scope/pricing: %+v", rows[0])
 		}
+		// The two shops received the same variant at different costs.
+		if test.claims == owner && test.shop == otherShop && (rows[0].OriginalPrice == "" || !strings.HasPrefix(rows[0].OriginalPrice, "5.")) {
+			t.Fatalf("cost mixed across shops: %+v", rows[0])
+		}
 		if test.financial && rows[0].OriginalPrice == "" {
 			t.Fatal("merchant cost hidden")
 		}
 		if !test.financial && (rows[0].OriginalPrice != "" || rows[0].Profit != "") {
 			t.Fatalf("cost/profit leaked: %+v", rows[0])
+		}
+	}
+	exec(`INSERT INTO inventory_assets(merchant_id,variant_id,location_id,asset_tag) VALUES($1,$2,$3,'MAIN-1'),($1,$2,$4,'OTHER-1')`, merchant, variant, location, otherLocation)
+	for _, test := range []struct {
+		claims    *authdto.Claims
+		shop      string
+		movements int
+		assets    []string
+	}{
+		{owner, "", 4, []string{"MAIN-1", "OTHER-1"}},
+		{owner, shop, 3, []string{"MAIN-1"}},
+		{owner, otherShop, 1, []string{"OTHER-1"}},
+		{staff, otherShop, 3, []string{"MAIN-1"}},
+		{manager, shop, 1, []string{"OTHER-1"}},
+	} {
+		movements, err := service.ListMovements(ctx, test.claims, test.shop)
+		if err != nil || len(movements) != test.movements {
+			t.Fatalf("wrong movement scope for %q: got %d want %d: %v", test.shop, len(movements), test.movements, err)
+		}
+		assets, err := service.ListStockAssets(ctx, test.claims, test.shop)
+		tags := []string{}
+		for _, asset := range assets {
+			tags = append(tags, asset.AssetTag)
+		}
+		if err != nil || !slices.Equal(tags, test.assets) {
+			t.Fatalf("wrong asset scope for %q: got %v want %v: %v", test.shop, tags, test.assets, err)
 		}
 	}
 	invalid := request
@@ -234,7 +276,7 @@ func TestConfiguredDatabaseStockReduction(t *testing.T) {
 		t.Fatalf("concurrent reductions succeeded %d times", successes)
 	}
 	exec(`UPDATE roles SET code='owner' WHERE id=$1`, ownerRole)
-	rows, err := service.ListStorage(ctx, owner)
+	rows, err := service.ListStorage(ctx, owner, "")
 	if err != nil || len(rows) != 1 || rows[0].OriginalPrice == "" {
 		t.Fatalf("owner alias lost financial access: %+v %v", rows, err)
 	}

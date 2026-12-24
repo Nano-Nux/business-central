@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"business-central-backend/internal/database"
+
 	authdto "business-central-backend/internal/auth/application/dto"
 	operationsdto "business-central-backend/internal/operations/application/dto"
 	"github.com/google/uuid"
@@ -11,7 +13,7 @@ import (
 )
 
 func (s *Service) ListCustomThemes(ctx context.Context, c *authdto.Claims) ([]operationsdto.CustomTheme, error) {
-	rows, err := s.pool.Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
 		SELECT t.id, t.merchant_id, t.name, t.description, t.badge,
 		       t.primary_color, t.secondary_color, t.accent_color, t.border_color, t.canvas_color,
 		       t.mode, t.is_active, t.created_at, t.updated_at
@@ -38,7 +40,7 @@ func (s *Service) ListCustomThemes(ctx context.Context, c *authdto.Claims) ([]op
 
 func (s *Service) GetCustomTheme(ctx context.Context, c *authdto.Claims, id string) (operationsdto.CustomTheme, error) {
 	var item operationsdto.CustomTheme
-	err := s.pool.QueryRow(ctx, `WITH scope AS (SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$2,true))
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH scope AS (SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$2,true))
 		SELECT t.id, t.merchant_id, t.name, t.description, t.badge,
 		       t.primary_color, t.secondary_color, t.accent_color, t.border_color, t.canvas_color,
 		       t.mode, t.is_active, t.created_at, t.updated_at

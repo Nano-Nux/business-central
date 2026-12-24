@@ -1,28 +1,32 @@
 # Mobile backup and recovery
 
-FULLY_OFFLINE stores the authoritative business data on the device. Settings >
-Device backup exports a password-protected encrypted operational snapshot through
-the share sheet. Physical-device file-sheet acceptance is pending. The snapshot
-excludes credentials, identities, membership and role assignments, and sessions.
-It retains audit actor membership IDs, but not the historical identities needed
-to interpret them on a replacement device.
+FULLY_OFFLINE stores the business data only on the device. **If the device is lost
+and there is no backup file, the data is lost.** Export regularly and keep the file
+and its password somewhere else. Nobody can open the file without the password.
 
-There is no supported restore or new-device recovery UI. The low-level restore
-merges into an existing merchant and must not be used for rollback: records
-created after the snapshot, including stock and FIFO data, can remain. An empty
-replacement-device import is also not yet safe: the snapshot cannot reconstruct
-historical attribution and canonical records may contain identity references.
+## Export
 
-A replacement snapshot format and recovery flow must preserve non-secret
-historical attribution, validate all references and tenant scope, and define a
-policy for older snapshots. Recovery must authenticate the encrypted snapshot,
-require explicit owner confirmation and new credentials, reject a nonempty
-destination, and commit merchant, identity and all restored data atomically.
-Device tests must cover selection, wrong passwords, rollback and upgrade paths.
-The export format should remain readable; do not silently discard audit or cost
-lineage or expose the existing merge as replacement recovery.
+Settings > Device backup exports a password-encrypted file through the share sheet
+(owner only, at least 12 characters). It contains the business data, the names and
+roles of the people, and the audit history. It never contains sign-in passwords or
+sessions.
 
-ONLINE cloud backup is not wired to the application. Its prototype exports
-plaintext native SQLite data, does not represent the hosted portal's IndexedDB
-state, uses a multipart field inconsistent with the backend contract, and uses
-the same unsafe merge on restore. It is not a disaster-recovery workflow.
+## Restore on a new device
+
+1. Install the app on a device without a workspace.
+2. On the first screen choose **Restore from a backup**.
+3. Enter the backup password and a new owner email and password, then pick the file.
+
+Everything is restored in one transaction; after an error the device stays empty.
+The owner keeps the same member record, so history still names the right person.
+Staff accounts are restored inactive until the owner gives them a new password.
+
+## Limits
+
+- Restore needs an empty installation. It cannot roll back a device in use: merging
+  could leave newer stock and cost records behind.
+- Accepted backups have schema version 27 up to the version of the app. An
+  older file is refused with an explanation.
+- The file picker and share sheet still need a check on a real device.
+- `CloudBackupService` uploads and restores the same encrypted file, but no screen
+  calls it. ONLINE data is stored on the server and needs server backups.

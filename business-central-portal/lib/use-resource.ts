@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { apiPage, NetworkUnavailableError } from "./api";
-import { loadResourcePages } from "./resource-pages";
+import { loadResourcePages, wantsWholeList } from "./resource-pages";
 import type { ApiEnvelope } from "./types";
 import { useAuth } from "./auth";
 import { getCachedResource, putCachedResource } from "./offline-db";
@@ -30,8 +30,9 @@ function reportStorageError(error: unknown) {
   );
 }
 
-export function useResource<T>(path: string, cacheKey = path, allPages = false) {
+export function useResource<T>(path: string, cacheKey = path, everyPage = false) {
   const { user } = useAuth();
+  const allPages = everyPage || (path !== "" && wantsWholeList(path));
   const instanceId = useId();
   const [data, setData] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);

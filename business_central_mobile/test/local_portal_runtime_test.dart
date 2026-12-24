@@ -280,9 +280,18 @@ void main() {
           'idempotency_key': 'repair-final',
         },
       );
+      // Paying everything first does not finish the work.
+      final paidRepair = await request('/repairs/orders/$id') as Map;
+      expect(paidRepair['status'], 'RECEIVED');
+      expect(paidRepair['payment_status'], 'PAID');
       expect(
-        (await request('/repairs/orders/$id') as Map)['status'],
-        'COMPLETED',
+        (await database.select(database.localOrders).get()).single.status,
+        'PENDING_PAYMENT',
+      );
+      await request(
+        '/repairs/orders/$id',
+        method: 'PATCH',
+        body: {'status': 'COMPLETED'},
       );
       expect(
         (await database.select(database.localOrders).get()).single.status,
@@ -938,7 +947,14 @@ void main() {
       );
       final invoices = await request('/invoices') as List;
       expect(invoices, hasLength(1));
-      expect((invoices.single as Map)['customer'], isNull);
+      final invoice = invoices.single as Map;
+      expect(invoice['customer'], isNull);
+      // The delivery of 2.00 is still owed, so the invoice is not "Paid".
+      expect(invoice['amount_due'], '2.00');
+      expect(invoice['status'], 'Partially paid');
+      expect(await request('/invoices/${invoice['id']}'), invoice);
+      await expectLater(request('/invoices/unknown'), throwsStateError);
+      expect(await request('/customers'), isEmpty);
       final summary = await request('/reports/sales-summary') as Map;
       expect(summary['order_count'], 1);
       expect(summary['net_sales'], '60.00');
@@ -1133,6 +1149,90 @@ void main() {
       expect(summary['net_sales'], '3.00');
       expect(summary['cost_of_goods_sold'], '1.00');
       expect(summary['gross_profit'], '2.00');
+    },
+  );
+
+  test(
+    'one person stays one customer, tax is not profit, free sales and refunds count correctly',
+    () async {
+      final variant = await product();
+      await receive(variant, '10', 'stock');
+      await request(
+        '/shops/$shop/payment-settings',
+        method: 'PATCH',
+        body: {'include_tax': true, 'tax_rate': '10'},
+      );
+      Future<Map> sell(
+        String key,
+        String name,
+        String phone, {
+        String discount = '0',
+      }) async =>
+          await request(
+                '/pos/orders',
+                method: 'POST',
+                body: {
+                  'shop_id': shop,
+                  'idempotency_key': key,
+                  'customer_name': name,
+                  'customer_phone': phone,
+                  'manual_promotion': discount,
+                  'lines': [
+                    {'variant_id': variant['id'], 'quantity': '1'},
+                  ],
+                },
+              )
+              as Map;
+      expect((await sell('one', 'Aye', '09 123-456'))['grand_total'], '11.00');
+      await sell('two', 'Aye Aye', '09123456');
+      final customers = await request('/customers') as List;
+      expect(customers, hasLength(1));
+      expect(customers.single['order_count'], 2);
+      expect(
+        (await sell('free', '', '', discount: '10'))['grand_total'],
+        '0.00',
+      );
+      expect(await request('/customers'), hasLength(1));
+      expect(await database.select(database.localPayments).get(), hasLength(2));
+      final payment = (await database.select(database.localPayments).get())
+          .firstWhere((row) => row.orderId == 'one');
+      await database
+          .into(database.localRefunds)
+          .insert(
+            LocalRefundsCompanion.insert(
+              id: 'refund',
+              merchantId: payment.merchantId,
+              paymentId: payment.id,
+              orderId: 'one',
+              amount: '5.50',
+              status: 'SUCCEEDED',
+              idempotencyKey: 'refund',
+              createdAt: DateTime.now().toUtc().toIso8601String(),
+            ),
+          );
+      final summary = await request('/reports/sales-summary') as Map;
+      expect(summary['net_sales'], '20.00');
+      expect(summary['tax'], '2.00');
+      expect(summary['refunds'], '5.00');
+      expect(summary['cost_of_goods_sold'], '9.00');
+      expect(summary['gross_profit'], '6.00');
+      final day = (await request('/reports/sales-by-day') as List).single;
+      expect(day['day'], DateTime.now().toIso8601String().substring(0, 10));
+      expect(day['gross_profit'], '6.00');
+      // Money went back to the customer, so this sale can no longer change.
+      final detail = await request('/transaction-history/one') as Map;
+      await expectLater(
+        request(
+          '/pos/orders/one',
+          method: 'DELETE',
+          body: {
+            'expected_updated_at': (detail['order'] as Map)['updated_at'],
+            'idempotency_key': 'delete-refunded',
+          },
+        ),
+        throwsStateError,
+      );
+      expect(await database.select(database.localRefunds).get(), hasLength(1));
     },
   );
 
