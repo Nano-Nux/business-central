@@ -80,4 +80,16 @@ func TestConfiguredDatabaseNameOnlyVariantReplay(t *testing.T) {
 	if err = tx.QueryRow(ctx, `SELECT count(*) FROM product_variants WHERE merchant_id=$1::uuid AND id=$2::uuid`, merchant, variant).Scan(&count); err != nil || count != 1 {
 		t.Fatal("replay duplicated the variant")
 	}
+	// A product created offline joins the list of the shop it was created in.
+	shop, ownProduct := uuid.NewString(), uuid.NewString()
+	exec(`INSERT INTO shops(id,merchant_id,name,code,share_merchant_products) VALUES($1,$2,'Cafe','CAFE',false)`, shop, merchant)
+	productPayload, _ := json.Marshal(map[string]any{"name": "Coffee", "product_type": "PHYSICAL", "is_active": true, "category_ids": []string{}, "shop_id": shop})
+	created, err := repository.applyOperation(ctx, tx, claims, device, session, dto.Operation{ClientOperationID: uuid.NewString(), EntityType: "CATALOG_PRODUCT", EntityID: ownProduct, OperationType: "CREATE", Payload: productPayload})
+	if err != nil || created.Status != "APPLIED" {
+		t.Fatalf("own product: %+v %v", created, err)
+	}
+	var owner, changeShop string
+	if err = tx.QueryRow(ctx, `SELECT p.owner_shop_id::text,c.shop_id::text FROM products p JOIN sync_changes c ON c.entity_id=p.id WHERE p.id=$1::uuid`, ownProduct).Scan(&owner, &changeShop); err != nil || owner != shop || changeShop != shop {
+		t.Fatalf("own product list %q, change sent to %q: %v", owner, changeShop, err)
+	}
 }

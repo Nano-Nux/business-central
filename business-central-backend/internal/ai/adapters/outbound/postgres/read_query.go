@@ -29,6 +29,17 @@ type dataset struct {
 func locationScope(id string) string {
 	return "EXISTS (SELECT 1 FROM locations sl WHERE sl.merchant_id=t.merchant_id AND sl.id=" + id + " AND sl.shop_id=$2::uuid)"
 }
+
+// The catalog a shop may read is its own product list or the shared one.
+func listedOwner(owner string) string {
+	return "COALESCE(" + owner + ",'00000000-0000-0000-0000-000000000000'::uuid)=(SELECT shop_product_list($1::uuid,$2::uuid))"
+}
+func listedProduct(id string) string {
+	return "EXISTS (SELECT 1 FROM products lp WHERE lp.merchant_id=t.merchant_id AND lp.id=" + id + " AND " + listedOwner("lp.owner_shop_id") + ")"
+}
+func listedVariant(id string) string {
+	return "EXISTS (SELECT 1 FROM product_variants lv WHERE lv.merchant_id=t.merchant_id AND lv.id=" + id + " AND " + listedOwner("lv.owner_shop_id") + ")"
+}
 func orderScope(id string) string {
 	return "EXISTS (SELECT 1 FROM orders so LEFT JOIN locations ol ON ol.merchant_id=so.merchant_id AND ol.id=so.fulfillment_location_id WHERE so.merchant_id=t.merchant_id AND so.id=" + id + " AND (ol.shop_id=$2::uuid OR (so.fulfillment_location_id IS NULL AND EXISTS (SELECT 1 FROM service_orders ss WHERE ss.merchant_id=so.merchant_id AND ss.order_id=so.id AND ss.shop_id=$2::uuid))))"
 }

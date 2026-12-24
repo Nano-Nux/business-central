@@ -3,11 +3,26 @@ package app
 import (
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // ListQuery is the shared transport-independent contract for collection reads.
 // PageIndex is zero-based. The legacy page parameter is accepted at the HTTP
 // edge and normalized into this type.
+// ShopQuery reads an optional shop_id query value.
+func ShopQuery(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	id, err := uuid.Parse(value)
+	if err != nil {
+		return "", Validation("Choose a valid shop.", nil)
+	}
+	return id.String(), nil
+}
+
 type ListQuery struct {
 	Search    string
 	Filters   map[string]string

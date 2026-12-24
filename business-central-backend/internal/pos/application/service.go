@@ -38,6 +38,9 @@ func (s *Service) CreateShop(ctx context.Context, claims *authdto.Claims, reques
 	if err != nil {
 		return posdto.Shop{}, err
 	}
+	if request.ShareMerchantProducts != nil && !*request.ShareMerchantProducts && !claims.PlatformAdmin {
+		return posdto.Shop{}, app.NewError("FORBIDDEN", "Only a platform administrator can change which products a shop uses.", 403)
+	}
 	return s.Repository.CreateShop(ctx, claims, request)
 }
 

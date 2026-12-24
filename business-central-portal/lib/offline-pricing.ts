@@ -1,9 +1,9 @@
 import {
-  getCachedResource,
   getEntityVersion,
   listCachedResources,
   listOperations,
   putCachedResource,
+  updateCachedLists,
   queueOperationWithEntity,
   requestBackgroundSync,
   type OfflineScope,
@@ -135,10 +135,11 @@ async function updatePriceCollection(
   priceListID: string,
   update: (items: ProductPrice[]) => ProductPrice[],
 ) {
-  const path = `/pricing/price-lists/${priceListID}/prices?page_index=0&page_size=200`;
-  const cached = await getCachedResource<ProductPrice[]>(scope, path).catch(() => null);
-  if (!cached) return;
-  await putCachedResource(scope, path, update(cached.data), cached.meta).catch(() => undefined);
+  await updateCachedLists<ProductPrice>(
+    scope,
+    (path) => path.startsWith(`/pricing/price-lists/${priceListID}/prices?`),
+    update,
+  );
 }
 
 async function updatePosCatalogPrice(

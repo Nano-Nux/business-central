@@ -19,6 +19,8 @@ import { useTranslation } from "@/lib/i18n";
 import { patch, post, remove } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useOffline } from "@/lib/offline";
+import { useShop } from "@/lib/shop";
+import { forShop } from "@/lib/shop-path";
 import {
   queueProductCreate,
   queueProductDelete,
@@ -80,8 +82,9 @@ function categoryTreeRows(categories: Category[]) {
 export function ProductsPage() {
   const offline = useOffline();
   const { t } = useTranslation();
+  const { currentShop } = useShop();
   const { data, loading, error, reload } = useResource<Product>(
-    "/catalog/products?page_index=0&page_size=100",
+    forShop("/catalog/products?page_index=0&page_size=100", currentShop?.id),
   );
   const categories = useResource<Category>("/catalog/categories?page_index=0&page_size=200");
   const [query, setQuery] = useState("");
@@ -127,10 +130,10 @@ export function ProductsPage() {
       }
       if (offline.scope && offline.storageAvailable) {
         if (editing) await queueProductMetadataUpdate(offline.scope, editing, body);
-        else await queueProductCreate(offline.scope, body);
+        else await queueProductCreate(offline.scope, { ...body, shop_id: currentShop?.id });
         if (navigator.onLine) await offline.syncNow();
       } else if (editing) await patch(`/catalog/products/${editing.id}`, body);
-      else await post("/catalog/products", body);
+      else await post("/catalog/products", { ...body, shop_id: currentShop?.id });
       setOpen(false);
       await reload();
     } catch (reason) {
@@ -140,7 +143,7 @@ export function ProductsPage() {
     }
   }
   async function destroy(product: Product) {
-    if (!await confirmDialog(`Delete ${product.name}?`)) return;
+    if (!(await confirmDialog(`Delete ${product.name}?`))) return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove products while disconnected.");
@@ -159,7 +162,10 @@ export function ProductsPage() {
       <PageHeader
         eyebrow={t("nav.catalog", "Catalog")}
         title={t("catalog.title", "Products")}
-        description={t("catalog.description", "Create products first, then add sellable variants and SKUs.")}
+        description={t(
+          "catalog.description",
+          "Create products first, then add sellable variants and SKUs.",
+        )}
         action={
           <Button icon="plus" onClick={() => launch()} disabled={offline.status === "offline"}>
             {t("catalog.add_product", "New product")}
@@ -189,7 +195,10 @@ export function ProductsPage() {
         ) : visible.length === 0 ? (
           <EmptyState
             title={t("catalog.no_products", "No products yet")}
-            message={t("catalog.no_products_desc", "Add your first product to start selling and tracking stock.")}
+            message={t(
+              "catalog.no_products_desc",
+              "Add your first product to start selling and tracking stock.",
+            )}
             action={
               <Button icon="plus" onClick={() => launch()} disabled={offline.status === "offline"}>
                 {t("catalog.add_product", "Add product")}
@@ -243,7 +252,8 @@ export function ProductsPage() {
                       <button type="button" onClick={() => launch(item)} aria-label="Edit">
                         <Icon name="edit" size={15} />
                       </button>
-                      <button type="button"
+                      <button
+                        type="button"
                         className="danger"
                         disabled={offline.status === "offline"}
                         onClick={() => destroy(item)}
@@ -447,7 +457,7 @@ export function UnitsPage() {
     }
   }
   async function destroy(item: Unit) {
-    if (!await confirmDialog(`Delete unit ${item.name}?`)) return;
+    if (!(await confirmDialog(`Delete unit ${item.name}?`))) return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove units while disconnected.");
@@ -710,7 +720,7 @@ export function ConversionsPage() {
     }
   }
   async function destroy(item: Conversion) {
-    if (!await confirmDialog("Delete this conversion?")) return;
+    if (!(await confirmDialog("Delete this conversion?"))) return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove conversions while disconnected.");
@@ -813,7 +823,8 @@ export function ConversionsPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button type="button"
+                      <button
+                        type="button"
                         onClick={() => {
                           setEditing(item);
                           setOpen(true);

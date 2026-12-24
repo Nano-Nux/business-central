@@ -67,6 +67,27 @@ describe("offline catalog products", () => {
     });
   });
 
+  it("adds a new product only to the list of its own shop", async () => {
+    await putCachedResource(scope, `${productsPath}&shop_id=cafe`, []);
+    await putCachedResource(scope, `${productsPath}&shop_id=phones`, []);
+
+    const operation = await queueProductCreate(scope, {
+      name: "Coffee",
+      product_type: "PHYSICAL",
+      is_active: true,
+      category_ids: [],
+      shop_id: "cafe",
+    });
+
+    expect(operation.payload).toMatchObject({ name: "Coffee", shop_id: "cafe" });
+    const names = async (shop: string) =>
+      (await getCachedResource<Product[]>(scope, `${productsPath}&shop_id=${shop}`))?.data.map(
+        (item) => item.name,
+      );
+    await expect(names("cafe")).resolves.toEqual(["Coffee"]);
+    await expect(names("phones")).resolves.toEqual([]);
+  });
+
   it("queues product deletion with the cached version and removes the local row", async () => {
     await putCachedResource(scope, productsPath, [product]);
 

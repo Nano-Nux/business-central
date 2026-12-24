@@ -16,7 +16,7 @@ var datasets = map[string]dataset{
 		{Name: "balance_amount", Type: "number", Monetary: true},
 		{Name: "status", Type: "text"},
 	}},
-	"barcode_registry": {from: "barcode_registry t", scope: "t.asset_id IS NULL OR EXISTS (SELECT 1 FROM inventory_assets ia WHERE ia.merchant_id=t.merchant_id AND ia.id=t.asset_id AND (" + locationScope("ia.location_id") + "))", columns: []column{
+	"barcode_registry": {from: "barcode_registry t", scope: listedOwner("t.owner_shop_id") + " AND (t.asset_id IS NULL OR EXISTS (SELECT 1 FROM inventory_assets ia WHERE ia.merchant_id=t.merchant_id AND ia.id=t.asset_id AND (" + locationScope("ia.location_id") + ")))", columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "code", Type: "text"},
 		{Name: "normalized_code", Type: "text"},
@@ -62,7 +62,7 @@ var datasets = map[string]dataset{
 		{Name: "label", Type: "text"},
 		{Name: "position", Type: "number"},
 	}},
-	"catalog_attribute_values": {from: "catalog_attribute_values t", scope: "true", shared: true, columns: []column{
+	"catalog_attribute_values": {from: "catalog_attribute_values t", scope: listedProduct("t.product_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "definition_id", Type: "uuid"},
 		{Name: "product_id", Type: "uuid"},
@@ -90,11 +90,11 @@ var datasets = map[string]dataset{
 		{Name: "created_at", Type: "date"},
 		{Name: "updated_at", Type: "date"},
 	}},
-	"catalog_product_categories": {from: "catalog_product_categories t", scope: "true", shared: true, columns: []column{
+	"catalog_product_categories": {from: "catalog_product_categories t", scope: listedProduct("t.product_id"), columns: []column{
 		{Name: "product_id", Type: "uuid"},
 		{Name: "category_id", Type: "uuid"},
 	}},
-	"catalog_product_images": {from: "catalog_product_images t", scope: "true", shared: true, columns: []column{
+	"catalog_product_images": {from: "catalog_product_images t", scope: listedProduct("t.product_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "product_id", Type: "uuid"},
 		{Name: "image_url", Type: "text"},
@@ -103,7 +103,7 @@ var datasets = map[string]dataset{
 		{Name: "position", Type: "number"},
 		{Name: "created_at", Type: "date"},
 	}},
-	"catalog_variant_images": {from: "catalog_variant_images t", scope: "true", shared: true, columns: []column{
+	"catalog_variant_images": {from: "catalog_variant_images t", scope: listedVariant("t.variant_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "variant_id", Type: "uuid"},
 		{Name: "image_url", Type: "text"},
@@ -560,21 +560,21 @@ var datasets = map[string]dataset{
 		{Name: "currency_code", Type: "text"},
 		{Name: "is_default", Type: "boolean"},
 	}},
-	"product_prices": {from: "product_prices t", scope: "true", shared: true, columns: []column{
+	"product_prices": {from: "product_prices t", scope: listedVariant("t.variant_id"), columns: []column{
 		{Name: "price_list_id", Type: "uuid"},
 		{Name: "variant_id", Type: "uuid"},
 		{Name: "amount", Type: "number", Monetary: true},
 		{Name: "valid_from", Type: "date"},
 		{Name: "valid_until", Type: "date"},
 	}},
-	"product_variant_units": {from: "product_variant_units t", scope: "true", shared: true, columns: []column{
+	"product_variant_units": {from: "product_variant_units t", scope: listedVariant("t.variant_id"), columns: []column{
 		{Name: "variant_id", Type: "uuid"},
 		{Name: "unit_id", Type: "uuid"},
 		{Name: "unit_role", Type: "text"},
 		{Name: "is_default", Type: "boolean"},
 		{Name: "created_at", Type: "date"},
 	}},
-	"product_variants": {from: "product_variants t", scope: "true", shared: true, columns: []column{
+	"product_variants": {from: "product_variants t", scope: listedOwner("t.owner_shop_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "product_id", Type: "uuid"},
 		{Name: "sku", Type: "text"},
@@ -587,7 +587,7 @@ var datasets = map[string]dataset{
 		{Name: "created_at", Type: "date"},
 		{Name: "updated_at", Type: "date"},
 	}},
-	"products": {from: "products t", scope: "true", shared: true, columns: []column{
+	"products": {from: "products t", scope: listedOwner("t.owner_shop_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "brand_id", Type: "uuid"},
 		{Name: "name", Type: "text"},
@@ -607,7 +607,7 @@ var datasets = map[string]dataset{
 		{Name: "usage_limit", Type: "number"},
 		{Name: "redemption_count", Type: "number"},
 	}},
-	"promotion_products": {from: "promotion_products t", scope: "true", shared: true, columns: []column{
+	"promotion_products": {from: "promotion_products t", scope: listedProduct("t.product_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "promotion_id", Type: "uuid"},
 		{Name: "product_id", Type: "uuid"},
@@ -881,7 +881,7 @@ var datasets = map[string]dataset{
 		{Name: "timezone", Type: "text"},
 		{Name: "is_active", Type: "boolean"},
 	}},
-	"stock_conversion_rules": {from: "stock_conversion_rules t", scope: "true", shared: true, columns: []column{
+	"stock_conversion_rules": {from: "stock_conversion_rules t", scope: listedVariant("t.source_variant_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "source_variant_id", Type: "uuid"},
 		{Name: "destination_variant_id", Type: "uuid"},
@@ -1006,7 +1006,7 @@ var datasets = map[string]dataset{
 		{Name: "created_at", Type: "date"},
 		{Name: "updated_at", Type: "date"},
 	}},
-	"variant_identifier_rules": {from: "variant_identifier_rules t", scope: "true", shared: true, columns: []column{
+	"variant_identifier_rules": {from: "variant_identifier_rules t", scope: listedVariant("t.variant_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "variant_id", Type: "uuid"},
 		{Name: "identifier_type_id", Type: "uuid"},
@@ -1016,7 +1016,7 @@ var datasets = map[string]dataset{
 		{Name: "created_at", Type: "date"},
 		{Name: "updated_at", Type: "date"},
 	}},
-	"variant_inventory_policies": {from: "variant_inventory_policies t", scope: "true", shared: true, columns: []column{
+	"variant_inventory_policies": {from: "variant_inventory_policies t", scope: listedVariant("t.variant_id"), columns: []column{
 		{Name: "id", Type: "uuid"},
 		{Name: "variant_id", Type: "uuid"},
 		{Name: "track_batches", Type: "boolean"},

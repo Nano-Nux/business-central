@@ -23,6 +23,7 @@ import { resolveMediaURL } from "@/lib/media-url";
 import { api, patch, post, remove } from "@/lib/api";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { useShop } from "@/lib/shop";
+import { forShop } from "@/lib/shop-path";
 import { randomUuid } from "@/lib/random-uuid";
 import { defaultSellableOption } from "@/lib/sellable-option-defaults";
 import { queueStockReceipt } from "@/lib/offline-stock";
@@ -678,7 +679,7 @@ export function ProductManager({
   const [stockProductReady, setStockProductReady] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const products = useResource<Product>(
-    "/catalog/products?page_index=0&page_size=100",
+    forShop("/catalog/products?page_index=0&page_size=100", currentShop?.id),
     undefined,
     nano,
   );
@@ -844,6 +845,7 @@ export function ProductManager({
           : await queueProductCreate(offline.scope, {
               ...body,
               category_ids: [],
+              shop_id: currentShop?.id,
             });
         if (imageChanged) {
           await saveSingleImage("product", operation.entityId, editing?.images?.[0], values, {
@@ -854,7 +856,9 @@ export function ProductManager({
         }
         if (navigator.onLine) await offline.syncNow();
       } else if (editing) saved = await patch<Product>(`/catalog/products/${editing.id}`, body);
-      else saved = await post<Product>("/catalog/products", body);
+      else {
+        saved = await post<Product>("/catalog/products", { ...body, shop_id: currentShop?.id });
+      }
       if (nano && editing && saved) await saveNanoRetailPrices(values);
       if (nano && saved && Number(openingQuantity) > 0 && stockLocation?.shop_id) {
         // Keep the created product on a partial failure; retry only edits it.
@@ -953,7 +957,9 @@ export function ProductManager({
   }
   async function destroy(item: Product) {
     if (
-      await confirmDialog(`Delete ${item.name}? This is allowed only when it has no referenced sales or stock.`)
+      await confirmDialog(
+        `Delete ${item.name}? This is allowed only when it has no referenced sales or stock.`,
+      )
     ) {
       try {
         if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
@@ -1221,7 +1227,8 @@ export function ProductManager({
                       return (
                         <tr key={item.id}>
                           <td>
-                            <button type="button"
+                            <button
+                              type="button"
                               className="product-cell-btn product-link"
                               onClick={() => {
                                 if (simple) {

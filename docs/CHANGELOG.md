@@ -4,6 +4,7 @@ This is the chronological record of meaningful repository and feature changes. U
 
 ## 2026-12-24
 
+- New switch "Share merchant products" for each shop, in the admin create and edit forms. On (the default) uses the merchant's shared products; off gives the shop its own product list. Migration `0060_shop_product_lists` is new, and rules are in `API_CONTRACT.md` ("Product list of a shop"). The mobile app must be built again with the current portal bundle.
 - Second check of all projects; findings and results are in `PROJECT_AUDIT.md` ("Second check"). Migration `0059_sale_rules_and_indexes` and mobile schema version 29 are new.
   - **Sales:** a retried sale or refund returns the saved result instead of a rejection or a second sale. Unpriced items are refused. Refunded sales, returned repair deposits, and free repairs show the right payment status. Corrections keep dates and promotions.
   - **Speed:** history, invoices, reports, and product lists no longer run a query for each row, on the server and in the offline app.

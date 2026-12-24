@@ -199,7 +199,7 @@ test("offline checkout survives a 24-hour outage and page restart", async ({ con
   await context.setOffline(true);
   await page.goto("/pos", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { name: "Point of sale" })).toBeVisible({ timeout: 30_000 });
-  const product = page.getByRole("button", { name: "Add Standard to cart" });
+  const product = page.getByRole("button", { name: "Add Offline widget · Standard to cart" });
   await product.click();
   await product.click();
   await page.reload({ waitUntil: "domcontentloaded" });

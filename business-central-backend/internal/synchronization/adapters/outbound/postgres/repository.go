@@ -138,6 +138,7 @@ type catalogProductSyncPayload struct {
 	ExpiredDate     *string  `json:"expired_date"`
 	IsActive        bool     `json:"is_active"`
 	CategoryIDs     []string `json:"category_ids"`
+	ShopID          string   `json:"shop_id"`
 }
 
 type catalogCategorySyncPayload struct {
@@ -797,6 +798,11 @@ func (r *Repository) applyCatalogProductOperation(ctx context.Context, tx pgx.Tx
 	if err := json.Unmarshal(operation.Payload, &payload); err != nil || operation.OperationType != "DELETE" && validateCatalogProductPayload(payload) != nil {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYLOAD", "Product metadata payload is invalid.")
 	}
+	if err := database.RequireListedProduct(ctx, tx, claims.MerchantID, claims.MembershipID, "product", operation.EntityID); errors.Is(err, pgx.ErrNoRows) {
+		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "NOT_FOUND", "The product does not exist.")
+	} else if err != nil {
+		return dto.OperationResult{}, err
+	}
 	var currentVersion int64
 	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=$1::uuid AND entity_type='CATALOG_PRODUCT' AND entity_id=$2::uuid),0)`, claims.MerchantID, operation.EntityID).Scan(&currentVersion); err != nil {
 		return dto.OperationResult{}, err
@@ -824,7 +830,11 @@ func (r *Repository) applyCatalogProductOperation(ctx context.Context, tx pgx.Tx
 		return dto.OperationResult{}, err
 	}
 	if operation.OperationType == "CREATE" {
-		if _, err := tx.Exec(ctx, `INSERT INTO products(id,merchant_id,name,description,product_type,is_active,manufacture_date,expired_date) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,NULLIF($7::text,'')::date,NULLIF($8::text,'')::date)`, operation.EntityID, claims.MerchantID, strings.TrimSpace(payload.Name), payload.Description, strings.ToUpper(strings.TrimSpace(payload.ProductType)), payload.IsActive, payload.ManufactureDate, payload.ExpiredDate); err != nil {
+		ownerShopID, err := database.ProductOwnerShop(ctx, tx, claims.MerchantID, claims.MembershipID, payload.ShopID)
+		if err != nil {
+			return dto.OperationResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO products(id,merchant_id,name,description,product_type,is_active,manufacture_date,expired_date,owner_shop_id) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,NULLIF($7::text,'')::date,NULLIF($8::text,'')::date,$9::uuid)`, operation.EntityID, claims.MerchantID, strings.TrimSpace(payload.Name), payload.Description, strings.ToUpper(strings.TrimSpace(payload.ProductType)), payload.IsActive, payload.ManufactureDate, payload.ExpiredDate, ownerShopID); err != nil {
 			return dto.OperationResult{}, err
 		}
 	} else if operation.OperationType == "UPDATE" {
@@ -1058,6 +1068,18 @@ func (r *Repository) applyCatalogVariantOperation(ctx context.Context, tx pgx.Tx
 		}
 		if err := validateSyncVariantAttributes(ctx, tx, claims.MerchantID, payload.Attributes); err != nil {
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYLOAD", err.Error())
+		}
+	}
+	if err := database.RequireListedProduct(ctx, tx, claims.MerchantID, claims.MembershipID, "variant", operation.EntityID); errors.Is(err, pgx.ErrNoRows) {
+		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "NOT_FOUND", "The variant does not exist.")
+	} else if err != nil {
+		return dto.OperationResult{}, err
+	}
+	if payload.ProductID != "" {
+		if err := database.RequireListedProduct(ctx, tx, claims.MerchantID, claims.MembershipID, "product", payload.ProductID); errors.Is(err, pgx.ErrNoRows) {
+			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "NOT_FOUND", "The product does not exist.")
+		} else if err != nil {
+			return dto.OperationResult{}, err
 		}
 	}
 	var currentVersion int64
@@ -1561,6 +1583,11 @@ func (r *Repository) applyProductPriceOperation(ctx context.Context, tx pgx.Tx, 
 	var payload productPriceSyncPayload
 	if err := json.Unmarshal(operation.Payload, &payload); err != nil || strings.TrimSpace(payload.SyncID) != operation.EntityID || operation.OperationType != "DELETE" && validateProductPricePayload(payload) != nil {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYLOAD", "Product price payload is invalid.")
+	}
+	if err := database.RequireListedProduct(ctx, tx, claims.MerchantID, claims.MembershipID, "variant", payload.VariantID); errors.Is(err, pgx.ErrNoRows) {
+		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "NOT_FOUND", "The variant does not exist.")
+	} else if err != nil {
+		return dto.OperationResult{}, err
 	}
 	var currentVersion int64
 	if err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=$1::uuid AND entity_type='PRODUCT_PRICE' AND entity_id=$2::uuid),0)`, claims.MerchantID, operation.EntityID).Scan(&currentVersion); err != nil {
@@ -2914,7 +2941,7 @@ func (r *Repository) applyRepairPartOperation(ctx context.Context, tx pgx.Tx, cl
 		if _, err := uuid.Parse(strings.TrimSpace(*payload.VariantID)); err != nil {
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYLOAD", "Repair part variant id is invalid.")
 		}
-		err := tx.QueryRow(ctx, `SELECT so.order_id,o.fulfillment_location_id,o.status,p.name||' · '||pv.name,pv.base_unit_id,pv.is_stock_tracked,COALESCE((SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1),0)::text FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id JOIN orders o ON o.merchant_id=so.merchant_id AND o.id=so.order_id JOIN product_variants pv ON pv.merchant_id=ro.merchant_id AND pv.id=$3::uuid JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2::uuid FOR UPDATE OF o`, claims.MerchantID, payload.RepairOrderID, *payload.VariantID).Scan(&orderID, &locationID, &orderStatus, &description, &unitID, &stockTracked, &priceText)
+		err := tx.QueryRow(ctx, `SELECT so.order_id,o.fulfillment_location_id,o.status,p.name||' · '||pv.name,pv.base_unit_id,pv.is_stock_tracked,COALESCE((SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1),0)::text FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id JOIN orders o ON o.merchant_id=so.merchant_id AND o.id=so.order_id JOIN product_variants pv ON pv.merchant_id=ro.merchant_id AND pv.id=$3::uuid AND shop_lists_product(pv.merchant_id,so.shop_id,pv.owner_shop_id) JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2::uuid FOR UPDATE OF o`, claims.MerchantID, payload.RepairOrderID, *payload.VariantID).Scan(&orderID, &locationID, &orderStatus, &description, &unitID, &stockTracked, &priceText)
 		if err != nil {
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "NOT_FOUND", "The repair, stock location, or product price is unavailable.")
 		}
@@ -3123,7 +3150,7 @@ func (r *Repository) applyRepairPaymentOperation(ctx context.Context, tx pgx.Tx,
 func loadCatalogProduct(ctx context.Context, tx pgx.Tx, merchantID, productID string) (json.RawMessage, int64, error) {
 	var payload []byte
 	var version int64
-	err := tx.QueryRow(ctx, `SELECT json_build_object('id',p.id::text,'name',p.name,'description',p.description,'product_type',p.product_type,'manufacture_date',p.manufacture_date,'expired_date',p.expired_date,'is_active',p.is_active,'category_ids',COALESCE((SELECT json_agg(pc.category_id::text ORDER BY pc.category_id) FROM catalog_product_categories pc WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),'[]'::json)), COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0) FROM products p WHERE p.merchant_id=$1::uuid AND p.id=$2::uuid`, merchantID, productID).Scan(&payload, &version)
+	err := tx.QueryRow(ctx, `SELECT json_build_object('id',p.id::text,'owner_shop_id',p.owner_shop_id,'name',p.name,'description',p.description,'product_type',p.product_type,'manufacture_date',p.manufacture_date,'expired_date',p.expired_date,'is_active',p.is_active,'category_ids',COALESCE((SELECT json_agg(pc.category_id::text ORDER BY pc.category_id) FROM catalog_product_categories pc WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),'[]'::json)), COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0) FROM products p WHERE p.merchant_id=$1::uuid AND p.id=$2::uuid`, merchantID, productID).Scan(&payload, &version)
 	return json.RawMessage(payload), version, err
 }
 
@@ -3521,7 +3548,7 @@ func validateShopSettings(payload shopSettingsPayload) error {
 func loadShopSettings(ctx context.Context, tx pgx.Tx, merchantID, shopID string) (json.RawMessage, int64, error) {
 	var payload []byte
 	if err := tx.QueryRow(ctx, `
-		SELECT json_build_object('id',s.id,'merchant_id',s.merchant_id,'name',s.name,'code',s.code,'address',s.address,'timezone',s.timezone,'is_active',s.is_active,'footer_note',s.footer_note,'include_tax',COALESCE(ps.include_tax,FALSE),'tax_rate',COALESCE(ps.tax_rate,0)::text,'tax_label',COALESCE(ps.tax_label,'Tax'),'receipt_note',COALESCE(ps.receipt_note,''),'delivery_payment_status_auto_complete',COALESCE(ps.delivery_payment_status_auto_complete,FALSE))
+		SELECT json_build_object('id',s.id,'merchant_id',s.merchant_id,'name',s.name,'code',s.code,'address',s.address,'timezone',s.timezone,'is_active',s.is_active,'footer_note',s.footer_note,'include_tax',COALESCE(ps.include_tax,FALSE),'tax_rate',COALESCE(ps.tax_rate,0)::text,'tax_label',COALESCE(ps.tax_label,'Tax'),'receipt_note',COALESCE(ps.receipt_note,''),'delivery_payment_status_auto_complete',COALESCE(ps.delivery_payment_status_auto_complete,FALSE),'share_merchant_products',s.share_merchant_products)
 		FROM shops s LEFT JOIN payment_settings ps ON ps.merchant_id=s.merchant_id AND ps.shop_id=s.id
 		WHERE s.merchant_id=$1::uuid AND s.id=$2::uuid
 		FOR UPDATE OF s`, merchantID, shopID).Scan(&payload); err != nil {

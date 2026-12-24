@@ -137,14 +137,14 @@ func replaceProductBarcode(ctx context.Context, tx pgx.Tx, merchantID, productID
 	return err
 }
 
-func (s *Service) ListProducts(ctx context.Context, claims *authdto.Claims) ([]Product, error) {
-	rows, err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.brand_id,p.name,(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),p.description,p.product_type,p.is_active,
+func (s *Service) ListProducts(ctx context.Context, claims *authdto.Claims, shopID string) ([]Product, error) {
+	rows, err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).Query(ctx, `WITH ctx AS (SELECT set_config('app.user_id',$2,true), set_config('app.merchant_id',$1,true)), shop AS MATERIALIZED (SELECT shop_product_list($1::uuid,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid)) AS list) SELECT p.id,p.merchant_id,p.brand_id,p.name,(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),p.description,p.product_type,p.is_active,
 		COALESCE((SELECT array_agg(pc.category_id::text ORDER BY c.sort_order,c.name) FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),ARRAY[]::text[]),
 		COALESCE((SELECT array_agg(c.name ORDER BY c.sort_order,c.name) FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id),ARRAY[]::text[]),
 		p.manufacture_date,p.expired_date,
 		(SELECT pv.original_price::text FROM product_variants pv WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id ORDER BY pv.created_at ASC LIMIT 1),
 		(SELECT pp.amount::text FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pl.is_default DESC, pp.valid_from DESC LIMIT 1),
-		p.created_at,p.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0) FROM products p CROSS JOIN ctx WHERE p.merchant_id=$1::uuid ORDER BY p.name`, claims.MerchantID, claims.IdentityID)
+		p.created_at,p.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0),p.owner_shop_id::text FROM products p CROSS JOIN ctx CROSS JOIN shop WHERE p.merchant_id=$1::uuid AND product_in_list(p.owner_shop_id,shop.list) ORDER BY p.name`, claims.MerchantID, claims.IdentityID, claims.MembershipID, shopID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +152,7 @@ func (s *Service) ListProducts(ctx context.Context, claims *authdto.Claims) ([]P
 	out := []Product{}
 	for rows.Next() {
 		var v Product
-		if err := rows.Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Barcode, &v.Description, &v.ProductType, &v.IsActive, &v.CategoryIDs, &v.CategoryNames, &v.ManufactureDate, &v.ExpiredDate, &v.OriginalPrice, &v.SellPrice, &v.CreatedAt, &v.UpdatedAt, &v.SyncVersion); err != nil {
+		if err := rows.Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Barcode, &v.Description, &v.ProductType, &v.IsActive, &v.CategoryIDs, &v.CategoryNames, &v.ManufactureDate, &v.ExpiredDate, &v.OriginalPrice, &v.SellPrice, &v.CreatedAt, &v.UpdatedAt, &v.SyncVersion, &v.OwnerShopID); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -235,13 +235,22 @@ func (s *Service) GetProduct(ctx context.Context, claims *authdto.Claims, id str
 		p.manufacture_date,p.expired_date,
 		(SELECT pv.original_price::text FROM product_variants pv WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id ORDER BY pv.created_at ASC LIMIT 1),
 		(SELECT pp.amount::text FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id WHERE pv.merchant_id=p.merchant_id AND pv.product_id=p.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pl.is_default DESC, pp.valid_from DESC LIMIT 1),
-		p.created_at,p.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0) FROM products p CROSS JOIN ctx WHERE p.merchant_id=$1::uuid AND p.id=$2::uuid`, claims.MerchantID, id, claims.IdentityID).Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Barcode, &v.Description, &v.ProductType, &v.IsActive, &v.CategoryIDs, &v.CategoryNames, &v.ManufactureDate, &v.ExpiredDate, &v.OriginalPrice, &v.SellPrice, &v.CreatedAt, &v.UpdatedAt, &v.SyncVersion)
+		p.created_at,p.updated_at,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='CATALOG_PRODUCT' AND entity_id=p.id),0),p.owner_shop_id::text FROM products p CROSS JOIN ctx WHERE p.merchant_id=$1::uuid AND p.id=$2::uuid`, claims.MerchantID, id, claims.IdentityID).Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Barcode, &v.Description, &v.ProductType, &v.IsActive, &v.CategoryIDs, &v.CategoryNames, &v.ManufactureDate, &v.ExpiredDate, &v.OriginalPrice, &v.SellPrice, &v.CreatedAt, &v.UpdatedAt, &v.SyncVersion, &v.OwnerShopID)
 	if err != nil {
 		return v, err
 	}
 	v.Images, err = s.ListImages(ctx, claims, v.ID)
 	return v, err
 }
+
+// AuthorizeCatalogRecord refuses a catalog record that the member's own shop does not list.
+func (s *Service) AuthorizeCatalogRecord(ctx context.Context, c *authdto.Claims, kind, id string) error {
+	if c.PlatformAdmin {
+		return nil
+	}
+	return database.RequireListedProduct(ctx, database.Tenant(s.pool, c.IdentityID, c.MerchantID), c.MerchantID, c.MembershipID, kind, id)
+}
+
 func given(value *string) bool { return value != nil && strings.TrimSpace(*value) != "" }
 
 func (s *Service) CreateProduct(ctx context.Context, claims *authdto.Claims, r ProductRequest) (Product, error) {
@@ -282,8 +291,12 @@ func (s *Service) CreateProduct(ctx context.Context, claims *authdto.Claims, r P
 			r.StandardVariant.SellPrice = r.SellPrice
 		}
 	}
+	ownerShopID, err := database.ProductOwnerShop(ctx, tx, claims.MerchantID, claims.MembershipID, r.ShopID)
+	if err != nil {
+		return Product{}, err
+	}
 	var v Product
-	err = tx.QueryRow(ctx, `INSERT INTO products(merchant_id,brand_id,name,description,product_type,is_active,manufacture_date,expired_date) VALUES($1::uuid,$2::uuid,$3,$4,$5,COALESCE($6::boolean,true),$7,$8) RETURNING id,merchant_id,brand_id,name,description,product_type,is_active,manufacture_date,expired_date,created_at,updated_at`, claims.MerchantID, r.BrandID, strings.TrimSpace(r.Name), r.Description, typ, r.IsActive, r.ManufactureDate, r.ExpiredDate).Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Description, &v.ProductType, &v.IsActive, &v.ManufactureDate, &v.ExpiredDate, &v.CreatedAt, &v.UpdatedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO products(merchant_id,brand_id,name,description,product_type,is_active,manufacture_date,expired_date,owner_shop_id) VALUES($1::uuid,$2::uuid,$3,$4,$5,COALESCE($6::boolean,true),$7,$8,$9::uuid) RETURNING id,merchant_id,brand_id,name,description,product_type,is_active,manufacture_date,expired_date,created_at,updated_at,owner_shop_id::text`, claims.MerchantID, r.BrandID, strings.TrimSpace(r.Name), r.Description, typ, r.IsActive, r.ManufactureDate, r.ExpiredDate, ownerShopID).Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Description, &v.ProductType, &v.IsActive, &v.ManufactureDate, &v.ExpiredDate, &v.CreatedAt, &v.UpdatedAt, &v.OwnerShopID)
 	if err != nil {
 		return Product{}, err
 	}
@@ -400,7 +413,7 @@ func (s *Service) UpdateProduct(ctx context.Context, claims *authdto.Claims, id 
 		return Product{}, err
 	}
 	var v Product
-	err = tx.QueryRow(ctx, `UPDATE products SET brand_id=$3::uuid,name=$4,description=$5,product_type=$6,is_active=COALESCE($7::boolean,is_active),manufacture_date=$8,expired_date=$9,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2::uuid RETURNING id,merchant_id,brand_id,name,description,product_type,is_active,manufacture_date,expired_date,created_at,updated_at`, claims.MerchantID, id, r.BrandID, strings.TrimSpace(r.Name), r.Description, typ, r.IsActive, r.ManufactureDate, r.ExpiredDate).Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Description, &v.ProductType, &v.IsActive, &v.ManufactureDate, &v.ExpiredDate, &v.CreatedAt, &v.UpdatedAt)
+	err = tx.QueryRow(ctx, `UPDATE products SET brand_id=$3::uuid,name=$4,description=$5,product_type=$6,is_active=COALESCE($7::boolean,is_active),manufacture_date=$8,expired_date=$9,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2::uuid RETURNING id,merchant_id,brand_id,name,description,product_type,is_active,manufacture_date,expired_date,created_at,updated_at,owner_shop_id::text`, claims.MerchantID, id, r.BrandID, strings.TrimSpace(r.Name), r.Description, typ, r.IsActive, r.ManufactureDate, r.ExpiredDate).Scan(&v.ID, &v.MerchantID, &v.BrandID, &v.Name, &v.Description, &v.ProductType, &v.IsActive, &v.ManufactureDate, &v.ExpiredDate, &v.CreatedAt, &v.UpdatedAt, &v.OwnerShopID)
 	if err != nil {
 		return Product{}, err
 	}

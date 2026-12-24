@@ -40,6 +40,8 @@ export type ApiEnvelope<T> = {
 
 export type Product = {
   id: string;
+  /** The only shop that lists this product; empty for the merchant's shared products. */
+  owner_shop_id?: string;
   name: string;
   barcode?: string;
   description?: string;
@@ -168,6 +170,8 @@ export type Conversion = {
 export type DeliveryPaymentStatus = "UN_PAID" | "COMPLETE";
 
 export type Shop = {
+  /** false: the shop uses only its own products. Set in the admin dashboard. */
+  share_merchant_products?: boolean;
   delivery_payment_status_auto_complete?: boolean;
   id: string;
   business_type_id?: string;

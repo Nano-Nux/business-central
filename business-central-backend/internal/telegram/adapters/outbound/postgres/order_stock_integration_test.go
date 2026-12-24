@@ -84,6 +84,11 @@ func TestConfiguredDatabaseTelegramMultiProductStock(t *testing.T) {
 		exec(`INSERT INTO product_prices(merchant_id,price_list_id,variant_id,amount) VALUES($1,$2,$3,$4)`, merchantID, priceListID, variantIDs[index], []int{800000, 1000000}[index])
 		exec(`INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,destination_location_id,quantity,unit_cost,event_key) VALUES($1,$2,'ADJUSTMENT',$3,10,600000,$4)`, merchantID, variantIDs[index], locationID, "opening:"+variantIDs[index])
 	}
+	// Another shop's own product may carry the same name and SKU.
+	privateShop, privateProduct := uuid.NewString(), uuid.NewString()
+	exec(`INSERT INTO shops(id,merchant_id,code,name,share_merchant_products) VALUES($1,$2,'OWN','Own products',false)`, privateShop, merchantID)
+	exec(`INSERT INTO products(id,merchant_id,name,owner_shop_id) VALUES($1,$2,'wo phone',$3)`, privateProduct, merchantID, privateShop)
+	exec(`WITH v AS (INSERT INTO product_variants(merchant_id,product_id,sku,name,base_unit_id) VALUES($1,$2,'WO-001','Standard',$3) RETURNING id) INSERT INTO product_prices(merchant_id,price_list_id,variant_id,amount) SELECT $1,$4,id,5 FROM v`, merchantID, privateProduct, unitID, priceListID)
 	repo := NewRepository(pool)
 	invoices := pospostgres.NewService(pool)
 	invoiceClaims := &authdto.Claims{MerchantID: merchantID}

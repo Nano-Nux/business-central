@@ -247,6 +247,24 @@ export async function listCachedResources<T>(scope: OfflineScope) {
   }));
 }
 
+/** Applies one change to every cached list whose path is accepted. */
+export async function updateCachedLists<T>(
+  scope: OfflineScope,
+  matches: (path: string) => boolean,
+  update: (items: T[]) => T[],
+) {
+  const resources = await listCachedResources<T[]>(scope).catch(() => []);
+  await Promise.all(
+    resources
+      .filter((resource) => matches(resource.path) && Array.isArray(resource.data))
+      .map((resource) =>
+        putCachedResource(scope, resource.path, update(resource.data), resource.meta).catch(
+          () => undefined,
+        ),
+      ),
+  );
+}
+
 export async function putCachedEntity<T>(
   scope: OfflineScope,
   entityType: string,

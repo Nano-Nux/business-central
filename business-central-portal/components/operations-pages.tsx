@@ -22,6 +22,7 @@ import { patch, post, remove } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useAuth } from "@/lib/auth";
 import { useShop } from "@/lib/shop";
+import { forShop } from "@/lib/shop-path";
 import { useOffline } from "@/lib/offline";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { formatMoney, formatQuantity } from "@/lib/currency";
@@ -299,7 +300,9 @@ function ShopMovementsPage({ shop }: { shop: Shop }) {
   const { data, loading, error } = useResource<Movement>(
     `/inventory/movements?page_index=0&page_size=200&shop_id=${encodeURIComponent(shop.id)}`,
   );
-  const variants = useResource<Variant>("/pos/catalog?page_index=0&page_size=500");
+  const variants = useResource<Variant>(
+    forShop("/pos/catalog?page_index=0&page_size=500", shop.id),
+  );
   const locations = useResource<Location>("/inventory/locations?page_index=0&page_size=200");
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");

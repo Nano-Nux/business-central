@@ -20,6 +20,8 @@ import { useResource } from "@/lib/use-resource";
 import type { PriceList, ProductPrice, Variant } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
+import { useShop } from "@/lib/shop";
+import { forShop } from "@/lib/shop-path";
 import { currencyLabel, formatMoney } from "@/lib/currency";
 import { priceSyncID, queuePriceDelete, queuePriceUpsert } from "@/lib/offline-pricing";
 import {
@@ -32,15 +34,18 @@ import { confirmDialog } from "@/components/app-dialogs";
 function Prices({ list }: { list: PriceList }) {
   const offline = useOffline();
   const { merchant } = useAuth();
+  const { currentShop } = useShop();
   const simple = merchant?.pos_complexity_level !== "COMPLEX";
   const prices = useResource<ProductPrice>(
-    `/pricing/price-lists/${list.id}/prices?page_index=0&page_size=200`,
+    forShop(`/pricing/price-lists/${list.id}/prices?page_index=0&page_size=200`, currentShop?.id),
   );
   const [priceQuery, setPriceQuery] = useState("");
   const [priceFilter, setPriceFilter] = useState("ALL");
   const [priceSort, setPriceSort] = useState("PRODUCT_ASC");
   const [priceReferenceTime] = useState(() => Date.now());
-  const variants = useResource<Variant>("/pos/catalog?page_index=0&page_size=200");
+  const variants = useResource<Variant>(
+    forShop("/pos/catalog?page_index=0&page_size=200", currentShop?.id),
+  );
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<ProductPrice | null>(null);
   const [error, setError] = useState("");
@@ -147,9 +152,9 @@ function Prices({ list }: { list: PriceList }) {
   }
   async function destroy(item: ProductPrice) {
     if (
-      !await confirmDialog(
+      !(await confirmDialog(
         `Remove the ${formatMoney(item.amount, list.currency_code)} price for ${variantName(item.variant_id)}?`,
-      )
+      ))
     )
       return;
     try {
@@ -244,7 +249,8 @@ function Prices({ list }: { list: PriceList }) {
               </div>
               <b>{formatMoney(item.amount, list.currency_code)}</b>
               <div className="row-actions">
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => {
                     setSelected(item);
                     setOpen(true);
@@ -453,7 +459,8 @@ export function PricingPage() {
                 <Badge tone={list.is_default ? "success" : "neutral"}>
                   {list.is_default ? "Default" : "Additional"}
                 </Badge>
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => {
                     setEditing(list);
                     setOpen(true);

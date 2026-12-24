@@ -3,12 +3,15 @@
 import { type FormEvent, useState } from "react";
 import { post } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
+import { useShop } from "@/lib/shop";
+import { forShop } from "@/lib/shop-path";
 import type { Brand, Category, PriceList, Product, ProductPrice, Variant } from "@/lib/types";
 import { BarcodeScanner } from "./barcode-scanner";
 import { ImageSourceField } from "./image-source-input";
 import { Button, Field, Form, Loading } from "./ui";
 
 function RetailPriceFields({ product }: { product: Product }) {
+  const { currentShop } = useShop();
   const [now] = useState(() => Date.now());
   const variants = useResource<Variant>(
     `/catalog/products/${product.id}/variants?page_index=0&page_size=100`,
@@ -22,7 +25,12 @@ function RetailPriceFields({ product }: { product: Product }) {
   );
   const retail = lists.data.find((list) => list.code === "RETAIL");
   const prices = useResource<ProductPrice>(
-    retail ? `/pricing/price-lists/${retail.id}/prices?page_index=0&page_size=200` : "",
+    retail
+      ? forShop(
+          `/pricing/price-lists/${retail.id}/prices?page_index=0&page_size=200`,
+          currentShop?.id,
+        )
+      : "",
     undefined,
     true,
   );

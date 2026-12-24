@@ -27,9 +27,11 @@ type Product struct {
 	Images          []Image    `json:"images"`
 	OriginalPrice   *string    `json:"original_price,omitempty"`
 	SellPrice       *string    `json:"sell_price,omitempty"`
-	SyncVersion     int64      `json:"sync_version,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	// OwnerShopID names the only shop that lists the product; nil is the shared list.
+	OwnerShopID *string   `json:"owner_shop_id,omitempty"`
+	SyncVersion int64     `json:"sync_version,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 type Variant struct {
 	ID             string          `json:"id"`
@@ -158,6 +160,8 @@ type ProductRequest struct {
 	OriginalPrice   *string                 `json:"original_price,omitempty"`
 	SellPrice       *string                 `json:"sell_price,omitempty"`
 	StandardVariant *StandardVariantRequest `json:"standard_variant,omitempty"`
+	// ShopID is the shop the product is created in. It only matters on create.
+	ShopID string `json:"shop_id,omitempty"`
 }
 
 func parseFlexPrice(v any) *string {

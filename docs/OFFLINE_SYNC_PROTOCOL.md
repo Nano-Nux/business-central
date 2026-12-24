@@ -136,7 +136,10 @@ requests replay the exact API mutation with a stable `Idempotency-Key`; those
 endpoints persist the key transactionally and return the original result on a
 same-request retry.
 `sync_changes.shop_id` filters assigned-shop downloads without hiding
-merchant-wide changes. Purchase-order receiving, transfers, adjustments,
+merchant-wide changes. Product, variant, and price changes of a shop's own
+products carry that shop, so devices assigned to other shops do not receive them.
+A `CATALOG_PRODUCT` `CREATE` payload may carry `shop_id`, the shop whose product
+list the new product joins. Purchase-order receiving, transfers, adjustments,
 refunds, permissions, modules, promotion definitions, approvals, and remaining
 lifecycle commands
 remain explicitly unsupported offline; they must never be silently client-wins.
