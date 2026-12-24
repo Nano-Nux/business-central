@@ -17,6 +17,7 @@ type Config struct {
 	CORSOrigin                     string
 	AuthRateLimitPerMinute         int
 	PortalBundlesDir               string
+	BackupsDir                     string
 	SeaweedFSFilerURL              string
 	SeaweedFSFilerAuthorization    string
 	JWTSecret                      []byte
@@ -113,6 +114,7 @@ func Load() (Config, error) {
 		CORSOrigin:                     corsOrigin,
 		AuthRateLimitPerMinute:         authRateLimit,
 		PortalBundlesDir:               envOr("PORTAL_BUNDLES_DIR", "./data/bundles"),
+		BackupsDir:                     envOr("BACKUPS_DIR", "./data/backups"),
 		SeaweedFSFilerURL:              envOr("SEAWEEDFS_FILER_URL", "http://localhost:8888"),
 		SeaweedFSFilerAuthorization:    strings.TrimSpace(os.Getenv("SEAWEEDFS_FILER_AUTHORIZATION")),
 		JWTSecret:                      []byte(secret),

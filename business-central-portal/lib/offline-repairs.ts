@@ -510,14 +510,11 @@ export async function queueRepairPayment(
     payment,
   );
   const paid = Number(repair.deposit_paid ?? 0) + Number(body.amount ?? 0);
-  const completed = Number(repair.total_cost ?? 0) > 0 && paid >= Number(repair.total_cost ?? 0);
+  // Paying does not finish the work: staff complete the repair themselves.
+  const fullyPaid = Number(repair.total_cost ?? 0) > 0 && paid >= Number(repair.total_cost ?? 0);
   await updateRepairProjection(scope, repair, {
     deposit_paid: paid.toFixed(2),
-    payment_status: completed ? "PAID" : "AMOUNT_PAID",
-    status: completed ? "COMPLETED" : repair.status,
-    completed_at: completed
-      ? (repair.completed_at ?? new Date().toISOString())
-      : repair.completed_at,
+    payment_status: fullyPaid ? "PAID" : "AMOUNT_PAID",
   });
   return operation;
 }

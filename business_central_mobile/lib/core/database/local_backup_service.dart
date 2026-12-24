@@ -1,7 +1,9 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' show SecureRandom;
 import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
 
 import 'app_database.dart';
 
@@ -13,11 +15,23 @@ class LocalBackupException implements Exception {
 }
 
 /// Exports/restores local operational data without exporting credentials or
-/// authorization assignments. The caller must authenticate the local owner
-/// before restoring into the matching merchant.
+/// sessions. The caller must authenticate the local owner before restoring into
+/// the matching merchant, which merges; a new device starts empty.
 class LocalBackupService {
   LocalBackupService(this.database);
   final AppDatabase database;
+
+  static const ownerPermissions = [
+    'tenant.read',
+    'tenant.write',
+    'pos.checkout',
+    'inventory.read',
+    'catalog.read',
+    'reports.read',
+  ];
+
+  /// The first schema version whose backups can still be read.
+  static const oldestSchemaVersion = 27;
 
   Future<String> exportMerchant({required String merchantId}) async {
     final merchant = await (database.select(
@@ -150,6 +164,8 @@ class LocalBackupService {
         'currency_code': merchant.currencyCode,
         'created_at': merchant.createdAt,
       },
+      'people': await _exportPeople(merchantId),
+      'roles': await _exportRoles(merchantId),
       'shops': [
         for (final row in shops)
           {
@@ -620,14 +636,7 @@ class LocalBackupService {
     if (checksum is! String || checksum != _checksum(data)) {
       throw const LocalBackupException('Backup checksum is invalid.');
     }
-    if (![
-      27,
-      database.schemaVersion,
-    ].contains((data['schema_version'] as num?)?.toInt())) {
-      throw const LocalBackupException(
-        'Backup schema version is incompatible.',
-      );
-    }
+    requireReadableVersion(data['schema_version'], database.schemaVersion);
     await _requireRowsInMerchant(data, merchantId);
     await database.transaction(() async {
       await _restoreShops(data['shops'], merchantId);
@@ -705,6 +714,226 @@ class LocalBackupService {
       await _restoreOperationQueue(data['operation_queue'], merchantId);
     });
   }
+
+  static void requireReadableVersion(Object? version, int current) {
+    if (version is! int || version < oldestSchemaVersion) {
+      throw const LocalBackupException(
+        'This backup was made by an app version that is too old to be read.',
+      );
+    }
+    if (version > current) {
+      throw const LocalBackupException(
+        'This backup was made by a newer app version. Update the app, then try again.',
+      );
+    }
+  }
+
+  /// Names, shops and roles of the staff, so that history keeps showing who did
+  /// what on a replacement device. Passwords and sessions are never exported.
+  Future<List<Map<String, Object?>>> _exportPeople(String merchantId) async {
+    final rows = await database
+        .customSelect(
+          '''SELECT um.id,um.display_name,um.shop_id,um.is_active,um.created_at,ui.email,ui.phone,
+          (SELECT r.code FROM membership_roles mr JOIN roles r ON r.id=mr.role_id AND r.merchant_id=mr.merchant_id
+            WHERE mr.merchant_id=um.merchant_id AND mr.membership_id=um.id ORDER BY r.code LIMIT 1) AS role_code
+          FROM user_memberships um JOIN user_identities ui ON ui.id=um.identity_id
+          WHERE um.merchant_id=? ORDER BY um.created_at,um.id''',
+          variables: [Variable.withString(merchantId)],
+        )
+        .get();
+    return [
+      for (final row in rows)
+        {
+          ...row.data,
+          'merchant_id': merchantId,
+          'is_active': row.data['is_active'] == 1,
+        },
+    ];
+  }
+
+  Future<List<Map<String, Object?>>> _exportRoles(String merchantId) async {
+    final roles = await (database.select(
+      database.roles,
+    )..where((row) => row.merchantId.equals(merchantId))).get();
+    return [
+      for (final role in roles)
+        {
+          'merchant_id': merchantId,
+          'code': role.code,
+          'name': role.name,
+          'permission_codes': [
+            for (final permission in await (database.select(
+              database.rolePermissions,
+            )..where((row) => row.roleId.equals(role.id))).get())
+              permission.permissionCode,
+          ],
+        },
+    ];
+  }
+
+  /// Sets up an empty device from a backup. Either everything is restored or
+  /// nothing is. The owner gets the new sign-in; staff keep their name and
+  /// history, but stay deactivated until the owner sets a new password.
+  Future<({String merchantId, String membershipId})> restoreToNewDevice({
+    required String payload,
+    required String ownerEmail,
+    required String passwordHash,
+    required String passwordSalt,
+  }) => database.transaction(() async {
+    if ((await database.select(database.merchants).get()).isNotEmpty) {
+      throw const LocalBackupException(
+        'This device already has a workspace. Restore the backup on a new installation.',
+      );
+    }
+    final decoded = jsonDecode(payload);
+    final merchant = decoded is Map ? decoded['merchant'] : null;
+    if (decoded is! Map || merchant is! Map) {
+      throw const LocalBackupException('Backup merchant is invalid.');
+    }
+    final business = Map<String, Object?>.from(merchant);
+    final merchantId = _string(business, 'id');
+    await database
+        .into(database.merchants)
+        .insert(
+          MerchantsCompanion.insert(
+            id: merchantId,
+            name: _string(business, 'name'),
+            slug: _string(business, 'slug'),
+            currencyCode: _string(business, 'currency_code'),
+            createdAt: _string(business, 'created_at'),
+          ),
+        );
+    // Checks the checksum, version and merchant of every row before writing.
+    await restoreMerchant(merchantId: merchantId, payload: payload);
+
+    const uuid = Uuid();
+    final now = DateTime.now().toUtc().toIso8601String();
+    final roleIds = <String, String>{};
+    final roles = {
+      for (final role in _rows(decoded['roles'] ?? const []))
+        _string(role, 'code'): role,
+    };
+    for (final code in {'merchant', ...roles.keys}) {
+      final id = uuid.v4();
+      final owner = _ownerRoles.contains(code);
+      roleIds[code] = id;
+      await database
+          .into(database.roles)
+          .insert(
+            RolesCompanion.insert(
+              id: id,
+              merchantId: merchantId,
+              code: code,
+              name:
+                  _nullable(roles[code] ?? const {}, 'name') ??
+                  'Merchant owner',
+              isSystem: const Value(true),
+            ),
+          );
+      final permissions = owner
+          ? ownerPermissions
+          : [
+              for (final permission
+                  in roles[code]?['permission_codes'] as List? ?? const [])
+                if (['tenant.read', 'tenant.write'].contains(permission))
+                  permission as String,
+            ];
+      for (final permission in permissions) {
+        await database
+            .into(database.permissions)
+            .insertOnConflictUpdate(
+              PermissionsCompanion.insert(code: permission),
+            );
+        await database
+            .into(database.rolePermissions)
+            .insert(
+              RolePermissionsCompanion.insert(
+                roleId: id,
+                permissionCode: permission,
+              ),
+            );
+      }
+    }
+
+    final shops = {
+      for (final shop in _rows(decoded['shops'])) _string(shop, 'id'),
+    };
+    final people = _rows(decoded['people'] ?? const []);
+    // Older backups do not name anyone: the owner then starts a new membership.
+    final owner =
+        people
+            .where(
+              (person) =>
+                  _ownerRoles.contains(person['role_code']) &&
+                  person['is_active'] == true,
+            )
+            .firstOrNull ??
+        <String, Object?>{'role_code': 'merchant'};
+    final membershipId = _nullable(owner, 'id') ?? uuid.v4();
+    final emails = {ownerEmail};
+    for (final person in [owner, ...people.where((p) => p != owner)]) {
+      final isOwner = identical(person, owner);
+      if (!isOwner && person['merchant_id'] != merchantId) {
+        throw const LocalBackupException('Backup staff cross merchant scope.');
+      }
+      final membership = isOwner ? membershipId : _string(person, 'id');
+      final identity = uuid.v4();
+      var email = isOwner
+          ? ownerEmail
+          : (_nullable(person, 'email') ?? '').toLowerCase();
+      if (!isOwner && (email.isEmpty || !emails.add(email))) {
+        email = '$membership@restored.invalid';
+      }
+      await database
+          .into(database.userIdentities)
+          .insert(
+            UserIdentitiesCompanion.insert(
+              id: identity,
+              email: email,
+              phone: Value(_nullable(person, 'phone')),
+              // Random bytes are not the hash of any password.
+              passwordHash: isOwner ? passwordHash : _randomText(),
+              passwordSalt: isOwner ? passwordSalt : _randomText(),
+              createdAt: now,
+            ),
+          );
+      final shop = _nullable(person, 'shop_id');
+      await database
+          .into(database.userMemberships)
+          .insert(
+            UserMembershipsCompanion.insert(
+              id: membership,
+              merchantId: merchantId,
+              identityId: identity,
+              displayName:
+                  _nullable(person, 'display_name') ??
+                  _string(business, 'name'),
+              shopId: Value(!isOwner && shops.contains(shop) ? shop : null),
+              isActive: Value(isOwner),
+              createdAt: _nullable(person, 'created_at') ?? now,
+            ),
+          );
+      final role = roleIds[person['role_code']];
+      if (role == null) continue;
+      await database
+          .into(database.membershipRoles)
+          .insert(
+            MembershipRolesCompanion.insert(
+              merchantId: merchantId,
+              membershipId: membership,
+              roleId: role,
+              grantedAt: now,
+            ),
+          );
+    }
+    return (merchantId: merchantId, membershipId: membershipId);
+  });
+
+  static const _ownerRoles = ['merchant', 'owner'];
+
+  String _randomText() => base64UrlEncode([
+    for (var i = 0; i < 32; i++) SecureRandom.defaultRandom.nextInt(256),
+  ]);
 
   String _checksum(Map<String, Object?> data) {
     return sha256.convert(utf8.encode(jsonEncode(data))).toString();

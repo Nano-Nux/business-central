@@ -39,6 +39,8 @@ export type OfflineOperation = {
   dependencyOperationId?: string;
   status: OfflineOperationStatus;
   retryCount: number;
+  /** Attempts in which this change itself failed, not the connection. */
+  failedAttempts?: number;
   nextRetryAt?: string;
   lastError?: string;
   serverPayload?: Record<string, unknown>;
@@ -410,27 +412,11 @@ export async function discardOfflineOperation(
   notifyOfflineChange();
 }
 
-export async function discardOfflineOperations(
-  scope: OfflineScope,
-  operations: Array<Pick<OfflineOperation, "operationId" | "entityType" | "entityId">>,
-) {
-  if (operations.length === 0) return;
-  const database = await openDatabase();
-  const transaction = database.transaction([STORES.entities, STORES.operations], "readwrite");
-  const opsStore = transaction.objectStore(STORES.operations);
-  const entitiesStore = transaction.objectStore(STORES.entities);
-  for (const operation of operations) {
-    opsStore.delete(operation.operationId);
-    entitiesStore.delete(entityKey(scope, operation.entityType, operation.entityId));
-  }
-  await transactionDone(transaction);
-  database.close();
-  notifyOfflineChange();
-}
-
 export async function retryOfflineOperation(operation: OfflineOperation) {
   await updateOperation(operation.operationId, {
     status: "PENDING",
+    retryCount: 0,
+    failedAttempts: 0,
     nextRetryAt: undefined,
     lastError: undefined,
   });
@@ -448,6 +434,8 @@ export async function retryOfflineOperations(operations: OfflineOperation[]) {
       store.put({
         ...current,
         status: "PENDING",
+        retryCount: 0,
+        failedAttempts: 0,
         nextRetryAt: undefined,
         lastError: undefined,
       });

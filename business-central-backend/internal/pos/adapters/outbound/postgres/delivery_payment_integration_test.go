@@ -178,7 +178,7 @@ func TestConfiguredDatabaseDeliveryPayment(t *testing.T) {
 			if detail.Entry.PaidTotal != "106.00" || detail.Entry.OutstandingTotal != "0.00" {
 				t.Fatalf("wrong re-collection: %+v", detail.Entry)
 			}
-			invoices, err := service.ListInvoices(ctx, claims)
+			invoices, _, err := service.ListInvoices(ctx, claims, app.NewListQuery("", "", 0, 100))
 			if err != nil || len(invoices) != 1 || invoices[0].DeliveryPaymentStatus != "COMPLETE" {
 				t.Fatalf("invoice status: %+v, %v", invoices, err)
 			}

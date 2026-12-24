@@ -25,7 +25,7 @@ func NewFileSystemStorage(baseDir string) (*FileSystemStorage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve backups base dir: %w", err)
 	}
-	if err := os.MkdirAll(abs, 0755); err != nil {
+	if err := os.MkdirAll(abs, 0700); err != nil {
 		return nil, fmt.Errorf("create backups base dir: %w", err)
 	}
 	return &FileSystemStorage{baseDir: abs}, nil
@@ -46,10 +46,10 @@ func (s *FileSystemStorage) Store(ctx context.Context, relativePath string, read
 		return err
 	}
 	dir := filepath.Dir(fullPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create backup dir: %w", err)
 	}
-	file, err := os.Create(fullPath)
+	file, err := os.OpenFile(fullPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
 		return fmt.Errorf("create backup file: %w", err)
 	}

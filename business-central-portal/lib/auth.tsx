@@ -230,9 +230,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (next.user.platform_admin)
       throw new Error("Platform administrators should use the admin application.");
     const roleCodes = next.user.roles.map((role) => role.code.toUpperCase());
-    if (roleCodes.includes("MANAGER"))
-      throw new Error("Manager access is not available in this portal release yet.");
-    if (!roleCodes.some((role) => role === "OWNER" || role === "MERCHANT" || role === "STAFF")) {
+    if (!roleCodes.some((role) => ["OWNER", "MERCHANT", "MANAGER", "STAFF"].includes(role))) {
       throw new Error("This account does not have a supported merchant or staff role.");
     }
     if (!offline && usesDeviceAccess()) {

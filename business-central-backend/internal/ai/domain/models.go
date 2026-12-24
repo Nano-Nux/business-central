@@ -84,5 +84,3 @@ type PurgeAIResult struct {
 	DeletedConversations int           `json:"deleted_conversations"`
 	Log                  AIDeletionLog `json:"log"`
 }
-
-

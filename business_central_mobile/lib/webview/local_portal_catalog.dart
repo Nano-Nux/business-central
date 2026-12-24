@@ -2,30 +2,32 @@ part of 'native_database_bridge.dart';
 
 extension LocalPortalCatalog on NativeDatabaseBridge {
   Future<List<Map<String, dynamic>>> _localProducts(String merchant) async {
-    final categories = await _records(merchant, 'CATEGORY');
+    final categories = await _recordsById(merchant, 'CATEGORY');
+    final records = await _recordsById(merchant, 'PRODUCT');
+    final links = _groupBy(
+      await _sql(
+        'SELECT product_id,category_id FROM cached_catalog_product_categories WHERE merchant_id=?',
+        [merchant],
+      ),
+      'product_id',
+    );
     return [
       for (final row in await _sql(
         "SELECT * FROM cached_catalog_products WHERE merchant_id=? AND id NOT IN (SELECT entity_id FROM local_canonical_records WHERE merchant_id=? AND entity_type='PRODUCT' AND is_deleted=1) ORDER BY name",
         [merchant, merchant],
       ))
         {
-          ...?await _record(merchant, 'PRODUCT', row['id'] as String),
+          ...?records[row['id']],
           ...row,
           'is_active': row['is_active'] == 1,
           'category_ids': [
-            for (final link in await _sql(
-              'SELECT category_id FROM cached_catalog_product_categories WHERE merchant_id=? AND product_id=?',
-              [merchant, row['id']],
-            ))
+            for (final link in links[row['id']] ?? const [])
               link['category_id'],
           ],
           'category_names': [
-            for (final link in await _sql(
-              'SELECT category_id FROM cached_catalog_product_categories WHERE merchant_id=? AND product_id=?',
-              [merchant, row['id']],
-            ))
-              for (final category in categories)
-                if (category['id'] == link['category_id']) category['name'],
+            for (final link in links[row['id']] ?? const [])
+              if (categories[link['category_id']] case final category?)
+                category['name'],
           ],
         },
     ];
@@ -34,43 +36,57 @@ extension LocalPortalCatalog on NativeDatabaseBridge {
   Future<List<Map<String, dynamic>>> _localVariants(
     String merchant, {
     String? product,
-  }) async => [
-    for (final row in await _sql(
+  }) async {
+    final rows = await _sql(
       'SELECT * FROM cached_catalog_variants WHERE merchant_id=?${product == null ? '' : ' AND product_id=?'} ORDER BY name',
       [merchant, ?product],
-    ))
-      {
-        ...?await _record(merchant, 'VARIANT', row['id'] as String),
-        ...row,
-        'is_stock_tracked': row['is_stock_tracked'] == 1,
-        'price': await _activeLocalPrice(merchant, row['id'] as String),
-      },
-  ];
+    );
+    final records = await _recordsById(merchant, 'VARIANT');
+    final prices = await _activeLocalPrices(merchant);
+    return [
+      for (final row in rows)
+        {
+          ...?records[row['id']],
+          ...row,
+          'is_stock_tracked': row['is_stock_tracked'] == 1,
+          'price': prices[row['id']] ?? '0',
+          // A price of zero is a decision; a missing price is not.
+          'has_price': prices.containsKey(row['id']),
+        },
+    ];
+  }
 
-  Future<String> _activeLocalPrice(String merchant, String variant) async {
-    final lists = (await _records(
+  /// The current retail price of every variant that has one.
+  Future<Map<String, String>> _activeLocalPrices(String merchant) async {
+    final retail = (await _records(
       merchant,
       'PRICE_LIST',
-    )).where((p) => p['code'] == 'RETAIL').toList();
-    if (lists.isEmpty) return '0';
+    )).where((p) => p['code'] == 'RETAIL').firstOrNull;
+    if (retail == null) return {};
     final now = DateTime.now().toUtc();
-    final prices =
-        (await _records(merchant, 'PRODUCT_PRICE'))
-            .where(
-              (p) =>
-                  p['price_list_id'] == lists.first['id'] &&
-                  p['variant_id'] == variant &&
-                  !DateTime.parse(p['valid_from'].toString()).isAfter(now) &&
-                  (p['valid_until'] == null ||
-                      DateTime.parse(p['valid_until'].toString()).isAfter(now)),
-            )
-            .toList()
-          ..sort(
-            (a, b) => b['valid_from'].toString().compareTo(
-              a['valid_from'].toString(),
-            ),
-          );
-    return prices.firstOrNull?['amount']?.toString() ?? '0';
+    final current = <String, Map<String, dynamic>>{};
+    for (final price in await _records(merchant, 'PRODUCT_PRICE')) {
+      if (price['price_list_id'] != retail['id'] ||
+          price['amount'] == null ||
+          DateTime.parse(price['valid_from'].toString()).isAfter(now) ||
+          (price['valid_until'] != null &&
+              !DateTime.parse(price['valid_until'].toString()).isAfter(now))) {
+        continue;
+      }
+      final variant = price['variant_id'].toString();
+      final newest = current[variant];
+      if (newest == null ||
+          price['valid_from'].toString().compareTo(
+                newest['valid_from'].toString(),
+              ) >
+              0) {
+        current[variant] = price;
+      }
+    }
+    return {
+      for (final entry in current.entries)
+        entry.key: entry.value['amount'].toString(),
+    };
   }
 
   Future<void> _saveLocalVariant(
@@ -107,8 +123,11 @@ extension LocalPortalCatalog on NativeDatabaseBridge {
     )).isNotEmpty) {
       throw StateError('Variant belongs to another merchant.');
     }
-    final price =
-        value['price']?.toString() ?? value['sell_price']?.toString() ?? '0';
+    final given = [value['price'], value['sell_price']]
+        .map((amount) => amount?.toString().trim() ?? '')
+        .where((amount) => amount.isNotEmpty)
+        .firstOrNull;
+    final price = given ?? '0';
     _moneyMinor(price);
     final existing = await _sql(
       'SELECT * FROM cached_catalog_variants WHERE merchant_id=? AND id=?',
@@ -145,7 +164,8 @@ extension LocalPortalCatalog on NativeDatabaseBridge {
           ),
         );
     await _putRecord(merchant, 'VARIANT', {...value, 'base_unit_id': unit});
-    if (existing.isEmpty) {
+    // Without a price the item stays unpriced and cannot be sold yet.
+    if (existing.isEmpty && given != null) {
       final retail = (await _records(
         merchant,
         'PRICE_LIST',
@@ -293,7 +313,7 @@ extension LocalPortalCatalog on NativeDatabaseBridge {
             'sku': 'STD-${id.replaceAll('-', '')}',
             'name': next['name'],
             'barcode': body['barcode'],
-            'price': body['sell_price'] ?? standard['sell_price'] ?? '0',
+            'price': body['sell_price'] ?? standard['sell_price'],
           });
         }
         if (method == 'PATCH') {
@@ -512,6 +532,26 @@ extension LocalPortalCatalog on NativeDatabaseBridge {
         if (uri.queryParameters['active_only'] == 'true' ||
             uri.queryParameters['filter'] == 'is_active:true') {
           rows = rows.where((r) => r['is_active'] == true).toList();
+        }
+        if (type == 'PROMOTION') {
+          final scopes = _groupBy(
+            await _records(merchant, 'PROMOTION_SCOPE'),
+            'promotion_id',
+          );
+          rows = [
+            for (final row in rows)
+              {
+                ...row,
+                'products': [
+                  for (final scope in scopes[row['id']] ?? const [])
+                    {
+                      'product_id': scope['product_id'],
+                      if (scope['variant_id'] != null)
+                        'variant_id': scope['variant_id'],
+                    },
+                ],
+              },
+          ];
         }
         if (type == 'ATTRIBUTE') {
           rows = [

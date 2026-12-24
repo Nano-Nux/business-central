@@ -396,11 +396,15 @@ export function DeliveriesPage() {
                           {t("common.edit")}
                         </Link>
                         {" · "}
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() => void deleteDelivery(item)}
+                        >
+                          {t("common.remove")}
+                        </button>
                       </>
                     )}
-                    <button type="button" className="text-link" onClick={() => void deleteDelivery(item)}>
-                      {t("common.remove")}
-                    </button>
                   </td>
                 </tr>
               ))}

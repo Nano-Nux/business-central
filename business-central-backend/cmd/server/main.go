@@ -72,6 +72,12 @@ func main() {
 		}
 	}
 
+	if ignores, roleErr := database.IgnoresTenantRules(ctx, pool); roleErr != nil {
+		log.Fatal(roleErr)
+	} else if ignores {
+		log.Print("WARNING: the database user is a superuser or has BYPASSRLS, so PostgreSQL does not separate merchants. See deploy/harden-database-role.sql.")
+	}
+
 	authService := authpostgres.NewRepository(pool, cfg.JWTSecret, cfg.AccessTokenTTL, cfg.RefreshTokenTTL, cfg.PasswordCost)
 	if cfg.AdminEmail != "" {
 		created, err := authService.BootstrapDefaultAdmin(ctx, cfg.AdminEmail, cfg.AdminPassword)
@@ -90,7 +96,7 @@ func main() {
 		log.Printf("platform admin bootstrap ready for %s", cfg.PlatformAdminEmail)
 	}
 	imageStorage := catalogseaweedfs.New(cfg.SeaweedFSFilerURL, cfg.SeaweedFSFilerAuthorization)
-	backupsStorage, err := backupstorage.NewFileSystemStorage("./data/backups")
+	backupsStorage, err := backupstorage.NewFileSystemStorage(cfg.BackupsDir)
 	if err != nil {
 		log.Fatal(err)
 	}

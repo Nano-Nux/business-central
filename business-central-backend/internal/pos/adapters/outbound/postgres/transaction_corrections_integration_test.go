@@ -1,11 +1,13 @@
 package postgres_test
 
 import (
+	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	historypg "business-central-backend/internal/operations/adapters/outbound/postgres"
 	pospg "business-central-backend/internal/pos/adapters/outbound/postgres"
 	posdto "business-central-backend/internal/pos/application/dto"
 	"context"
+	"errors"
 	"github.com/google/uuid"
 	"testing"
 	"time"
@@ -119,6 +121,28 @@ func TestConfiguredDatabaseTransactionCorrections(t *testing.T) {
 		t.Fatal(err)
 	}
 	del := posdto.TransactionDeleteRequest{ShopID: shop, ExpectedUpdatedAt: detail.Order.UpdatedAt.Format(time.RFC3339Nano), IdempotencyKey: uuid.NewString()}
+	// Money already went back to the customer, so the sale must stay as it is.
+	var refused *app.Error
+	if err = svc.DeleteTransaction(ctx, c, order.ID, del); !errors.As(err, &refused) || refused.Code != "REFUND_EXISTS" {
+		t.Fatalf("delete of a refunded sale: %v", err)
+	}
+	request.IdempotencyKey, request.ExpectedUpdatedAt, request.Lines[0].Quantity = uuid.NewString(), del.ExpectedUpdatedAt, "1"
+	if _, err = svc.UpdateTransaction(ctx, c, order.ID, request); !errors.As(err, &refused) || refused.Code != "REFUND_EXISTS" {
+		t.Fatalf("edit of a refunded sale: %v", err)
+	}
+	var refundCount int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM refunds WHERE merchant_id=$1 AND order_id=$2`, merchant, order.ID).Scan(&refundCount); err != nil || refundCount != 1 {
+		t.Fatalf("refund record lost: %d %v", refundCount, err)
+	}
+	order, err = svc.CreateSale(ctx, c, posdto.CreateSaleRequest{ShopID: shop, PaymentMethod: "Cash", IdempotencyKey: uuid.NewString(), Lines: []posdto.SaleLineRequest{{VariantID: variant, Quantity: "2"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err = history.GetTransactionHistoryDetail(ctx, c, order.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del = posdto.TransactionDeleteRequest{ShopID: shop, ExpectedUpdatedAt: detail.Order.UpdatedAt.Format(time.RFC3339Nano), IdempotencyKey: uuid.NewString()}
 	if err = svc.DeleteTransaction(ctx, c, order.ID, del); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +159,7 @@ func TestConfiguredDatabaseTransactionCorrections(t *testing.T) {
 			t.Fatalf("%s retained data: %d %v", table, count, err)
 		}
 	}
-	if err = pool.QueryRow(ctx, `SELECT quantity_on_hand::text FROM inventory_balances WHERE merchant_id=$1 AND variant_id=$2`, merchant, variant).Scan(&balance); err != nil || balance != "20.000000" {
+	if err = pool.QueryRow(ctx, `SELECT quantity_on_hand::text FROM inventory_balances WHERE merchant_id=$1 AND variant_id=$2`, merchant, variant).Scan(&balance); err != nil || balance != "17.000000" {
 		t.Fatalf("stock not restored: %s %v", balance, err)
 	}
 }

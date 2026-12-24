@@ -5,8 +5,9 @@ import { formatMoney, formatQuantity } from "@/lib/currency";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { projectStorageStock } from "@/lib/offline-stock";
+import { useShop } from "@/lib/shop";
 import { useResource } from "@/lib/use-resource";
-import type { StorageItem } from "@/lib/types";
+import type { Shop, StorageItem } from "@/lib/types";
 import { Icon } from "./icons";
 import { Button, EmptyState, Loading, PageHeader, Pagination } from "./ui";
 import { StorageStockDialog } from "./storage-stock-dialog";
@@ -75,6 +76,13 @@ function CatalogPath({ value }: { value?: string }) {
 }
 
 export function StoragePage() {
+  const { currentShop } = useShop();
+  if (!currentShop) return <Loading />;
+  // Remount per shop so another shop's stock is never shown while loading.
+  return <ShopStoragePage key={currentShop.id} shop={currentShop} />;
+}
+
+function ShopStoragePage({ shop }: { shop: Shop }) {
   const { isMerchant, merchant } = useAuth();
   const offline = useOffline();
   const [editing, setEditing] = useState<{
@@ -99,12 +107,13 @@ export function StoragePage() {
   const params = new URLSearchParams({
     page_index: String(pageIndex),
     page_size: String(pageSize),
+    shop_id: shop.id,
     sort: `${sort[0]}:${sort[1] ? "asc" : "desc"}`,
   });
   if (query.trim()) params.set("query", query.trim());
   if (filterQuery) params.set("filter", filterQuery);
   const resource = useResource<StorageItem>(`/inventory/storage?${params.toString()}`);
-  const items = projectStorageStock(resource.data, offline.operations);
+  const items = projectStorageStock(resource.data, offline.operations, shop.id);
   const currency = merchant?.default_currency_code;
 
   function updateFilter(key: keyof StorageItem, value: string) {
@@ -132,7 +141,7 @@ export function StoragePage() {
   return (
     <>
       <PageHeader
-        eyebrow="Operations · Inventory"
+        eyebrow={`Operations · Inventory · ${shop.name}`}
         title="Storage"
         description={
           isMerchant

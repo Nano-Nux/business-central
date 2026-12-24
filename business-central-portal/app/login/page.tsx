@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { Icon } from "@/components/icons";
 import { BrandIcon } from "@/components/brand-icon";
+import { Button } from "@/components/ui";
 import type { User } from "@/lib/types";
 import { api, post } from "@/lib/api";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
@@ -15,7 +16,8 @@ function dashboardFor(user: User) {
     const code = role.code.toUpperCase();
     return code === "OWNER" || code === "MERCHANT";
   });
-  return isMerchant ? "/select-shop" : "/staff/dashboard";
+  // Owners and managers are not tied to one shop, so they choose one first.
+  return isMerchant || !user.shop_id ? "/select-shop" : "/staff/dashboard";
 }
 
 export default function LoginPage() {
@@ -34,6 +36,8 @@ export default function LoginPage() {
   const [merchantName, setMerchantName] = useState("");
   const [shopName, setShopName] = useState("");
   const [currency, setCurrency] = useState("USD");
+  const [restoring, setRestoring] = useState(false);
+  const [backupPassword, setBackupPassword] = useState("");
 
   useEffect(() => {
     if (!usingFullyOfflineNativeDatabase()) return;
@@ -69,13 +73,23 @@ export default function LoginPage() {
     setLoading(true);
     try {
       if (setup) {
-        const next = await post<Session>("/local/setup", {
-          merchant_name: merchantName,
-          shop_name: shopName,
-          currency_code: currency,
-          email: email.trim(),
-          password,
-        });
+        const next = restoring
+          ? await post<Session | { status: "dismissed" }>("/local/restore", {
+              backup_password: backupPassword,
+              email: email.trim(),
+              password,
+            })
+          : await post<Session>("/local/setup", {
+              merchant_name: merchantName,
+              shop_name: shopName,
+              currency_code: currency,
+              email: email.trim(),
+              password,
+            });
+        if (!("user" in next)) {
+          setError("No backup file was chosen.");
+          return;
+        }
         localStorage.setItem("bc.session", JSON.stringify(next));
         window.dispatchEvent(new CustomEvent("bc-session", { detail: next }));
         router.replace(dashboardFor(next.user));
@@ -144,11 +158,36 @@ export default function LoginPage() {
             </span>
             Business Central
           </div>
-          <p className="eyebrow">Welcome back</p>
-          <h2>{setup ? "Set up your workspace" : "Sign in to your workspace"}</h2>
-          <p className="login-intro">Use your merchant or staff account to continue.</p>
+          <p className="eyebrow">{setup ? "Welcome" : "Welcome back"}</p>
+          <h2>
+            {!setup
+              ? "Sign in to your workspace"
+              : restoring
+                ? "Restore from a backup"
+                : "Set up your workspace"}
+          </h2>
+          <p className="login-intro">
+            {!setup
+              ? "Use your merchant or staff account to continue."
+              : restoring
+                ? "Choose the backup file of your business and a new sign-in for the owner. Staff need a new password from you afterwards."
+                : "Your business data stays on this device."}
+          </p>
           <form className="login-form" onSubmit={submit}>
-            {setup && (
+            {setup && restoring && (
+              <label className="field">
+                <span>Backup password</span>
+                <input
+                  type="password"
+                  required
+                  autoComplete="off"
+                  value={backupPassword}
+                  onChange={(event) => setBackupPassword(event.target.value)}
+                />
+                <small>The password that was chosen when the backup was made.</small>
+              </label>
+            )}
+            {setup && !restoring && (
               <>
                 <label className="field">
                   <span>Business name</span>
@@ -177,7 +216,7 @@ export default function LoginPage() {
               </>
             )}
             <label className="field">
-              <span>Email address</span>
+              <span>{restoring ? "New owner email address" : "Email address"}</span>
               <input
                 type="email"
                 autoComplete="email"
@@ -189,14 +228,14 @@ export default function LoginPage() {
               />
             </label>
             <div className="field">
-              <label htmlFor="login-password">Password</label>
+              <label htmlFor="login-password">{restoring ? "New password" : "Password"}</label>
               <div className="password-field">
                 <input
                   key={showPassword ? "visible-password" : "hidden-password"}
                   id="login-password"
                   ref={passwordInputRef}
                   type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
+                  autoComplete={setup ? "new-password" : "current-password"}
                   minLength={setup ? 8 : undefined}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
@@ -226,17 +265,19 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
-            <details className="merchant-id">
-              <summary>Sign in to a specific merchant</summary>
-              <label className="field">
-                <span>Merchant ID</span>
-                <input
-                  value={merchantId}
-                  onChange={(event) => setMerchantId(event.target.value)}
-                  placeholder="Only needed for multi-merchant accounts"
-                />
-              </label>
-            </details>
+            {!setup && (
+              <details className="merchant-id">
+                <summary>Sign in to a specific merchant</summary>
+                <label className="field">
+                  <span>Merchant ID</span>
+                  <input
+                    value={merchantId}
+                    onChange={(event) => setMerchantId(event.target.value)}
+                    placeholder="Only needed for multi-merchant accounts"
+                  />
+                </label>
+              </details>
+            )}
             {error && (
               <div className="form-error" role="alert">
                 <Icon name="close" size={16} />
@@ -247,16 +288,31 @@ export default function LoginPage() {
               {loading ? (
                 <>
                   <span className="spinner" />
-                  Signing in…
+                  {!setup ? "Signing in…" : restoring ? "Restoring…" : "Creating…"}
                 </>
               ) : (
                 <>
-                  {setup ? "Create workspace" : "Sign in"} <Icon name="arrow" size={18} />
+                  {!setup ? "Sign in" : restoring ? "Choose backup file" : "Create workspace"}{" "}
+                  <Icon name="arrow" size={18} />
                 </>
               )}
             </button>
           </form>
-          <p className="login-help">Having trouble? Contact your merchant owner.</p>
+          {setup ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={loading}
+              onClick={() => {
+                setError("");
+                setRestoring(!restoring);
+              }}
+            >
+              {restoring ? "Start a new workspace instead" : "Restore from a backup"}
+            </Button>
+          ) : (
+            <p className="login-help">Having trouble? Contact your merchant owner.</p>
+          )}
         </div>
       </section>
     </main>

@@ -59,50 +59,73 @@ class LocalEncryptedBackupService {
     required String password,
     required String payload,
   }) async {
-    _validatePassword(password);
-    final decoded = jsonDecode(payload);
-    if (decoded is! Map) {
+    final plaintext = await _decrypt(payload, password, merchantId: merchantId);
+    await LocalBackupService(
+      database,
+    ).restoreMerchant(merchantId: merchantId, payload: plaintext);
+  }
+
+  /// Restores a backup file on a device that has no workspace yet.
+  Future<({String merchantId, String membershipId})> restoreToNewDevice({
+    required String password,
+    required String payload,
+    required String ownerEmail,
+    required String passwordHash,
+    required String passwordSalt,
+  }) async => LocalBackupService(database).restoreToNewDevice(
+    payload: await _decrypt(payload, password),
+    ownerEmail: ownerEmail,
+    passwordHash: passwordHash,
+    passwordSalt: passwordSalt,
+  );
+
+  Future<String> _decrypt(
+    String payload,
+    String password, {
+    String? merchantId,
+  }) async {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(payload);
+    } on FormatException {
       throw const LocalBackupException(
-        'Encrypted backup must be a JSON object.',
+        'This file is not a Business Central backup.',
+      );
+    }
+    if (decoded is! Map || decoded['format'] != _format) {
+      throw const LocalBackupException(
+        'This file is not a Business Central backup.',
       );
     }
     final data = Map<String, Object?>.from(decoded);
-    if (data['format'] != _format || data['merchant_id'] != merchantId) {
+    if (merchantId != null && data['merchant_id'] != merchantId) {
       throw const LocalBackupException(
-        'Encrypted backup format or merchant scope is invalid.',
+        'This backup belongs to another business.',
       );
     }
-    if ((data['schema_version'] as num?)?.toInt() != database.schemaVersion) {
-      throw const LocalBackupException(
-        'Encrypted backup schema version is incompatible.',
-      );
-    }
+    LocalBackupService.requireReadableVersion(
+      data['schema_version'],
+      database.schemaVersion,
+    );
     final salt = _decode(data, 'salt');
     final nonce = _decode(data, 'nonce');
     final ciphertext = _decode(data, 'ciphertext');
     final mac = _decode(data, 'mac');
-    final checksum = data['checksum'];
-    if (checksum is! String ||
-        checksum !=
-            _checksum(
-              '${base64UrlEncode(ciphertext)}.${base64UrlEncode(mac)}',
-            )) {
-      throw const LocalBackupException('Encrypted backup checksum is invalid.');
+    if (data['checksum'] !=
+        _checksum('${base64UrlEncode(ciphertext)}.${base64UrlEncode(mac)}')) {
+      throw const LocalBackupException(
+        'This backup file is damaged or incomplete.',
+      );
     }
     try {
-      final key = await _deriveKey(password, salt);
-      final plaintext = await _cipher.decrypt(
-        SecretBox(ciphertext, nonce: nonce, mac: Mac(mac)),
-        secretKey: SecretKey(key),
+      return utf8.decode(
+        await _cipher.decrypt(
+          SecretBox(ciphertext, nonce: nonce, mac: Mac(mac)),
+          secretKey: SecretKey(await _deriveKey(password, salt)),
+        ),
       );
-      await LocalBackupService(database).restoreMerchant(
-        merchantId: merchantId,
-        payload: utf8.decode(plaintext),
-      );
-    } catch (_) {
-      throw const LocalBackupException(
-        'Encrypted backup could not be authenticated with this password.',
-      );
+    } on SecretBoxAuthenticationError {
+      throw const LocalBackupException('The backup password is not correct.');
     }
   }
 

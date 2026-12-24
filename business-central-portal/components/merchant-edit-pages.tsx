@@ -6,6 +6,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, patch, post } from "@/lib/api";
+import { withAttemptKey } from "@/lib/attempt-key";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { useShop } from "@/lib/shop";
@@ -349,6 +350,21 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
   }, [repair.service_id, serviceItems.data, workItems]);
   const serviceLines = serviceLineOverride ?? catalogServiceLines;
 
+  function takePayment(kind: "DEPOSIT" | "FINAL", type: PaymentType, amount: number) {
+    const payment = {
+      kind,
+      payment_type_id: type.id,
+      method: type.name,
+      amount: amount.toFixed(2),
+    };
+    return withAttemptKey(`repair-payment:${repair.id}`, payment, (idempotency_key) =>
+      post(`/repairs/orders/${encodeURIComponent(repair.id)}/payments`, {
+        ...payment,
+        idempotency_key,
+      }),
+    );
+  }
+
   async function submitRefund(payment: RepairPayment) {
     if (!refundAmount || Number(refundAmount) <= 0) {
       setError("Enter a refund amount greater than zero.");
@@ -361,12 +377,17 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
     setBusy(true);
     setError("");
     try {
-      await post(`/repairs/orders/${encodeURIComponent(repair.id)}/refunds`, {
+      const refund = {
         payment_id: payment.id,
         amount: refundAmount,
         reason: refundReason.trim() || undefined,
-        idempotency_key: `repair-refund:${repair.id}:${payment.id}:${crypto.randomUUID()}`,
-      });
+      };
+      await withAttemptKey(`repair-refund:${repair.id}`, refund, (idempotency_key) =>
+        post(`/repairs/orders/${encodeURIComponent(repair.id)}/refunds`, {
+          ...refund,
+          idempotency_key,
+        }),
+      );
       setRefundPaymentId("");
       setRefundAmount("");
       setRefundReason("");
@@ -472,13 +493,7 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
         }
         if (requestedDeposit > currentPaid + 0.005) {
           if (!paymentType) throw new Error("Select an active payment type.");
-          await post(`/repairs/orders/${encodeURIComponent(repair.id)}/payments`, {
-            kind: "DEPOSIT",
-            payment_type_id: paymentType.id,
-            method: paymentType.name,
-            amount: (requestedDeposit - currentPaid).toFixed(2),
-            idempotency_key: `repair-edit-deposit:${repair.id}:${crypto.randomUUID()}`,
-          });
+          await takePayment("DEPOSIT", paymentType, requestedDeposit - currentPaid);
         }
       } else if (requestedPaymentStatus === "PAID") {
         const total = Number(billing.total_cost || 0);
@@ -488,13 +503,7 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
         const remaining = total - currentPaid;
         if (remaining > 0.005) {
           if (!paymentType) throw new Error("Select an active payment type.");
-          await post(`/repairs/orders/${encodeURIComponent(repair.id)}/payments`, {
-            kind: "FINAL",
-            payment_type_id: paymentType.id,
-            method: paymentType.name,
-            amount: remaining.toFixed(2),
-            idempotency_key: `repair-edit-final:${repair.id}:${crypto.randomUUID()}`,
-          });
+          await takePayment("FINAL", paymentType, remaining);
         }
       }
       router.push("/repairs");

@@ -374,21 +374,26 @@ func (r *Repository) GetShopContext(ctx context.Context, merchantID, shopID stri
 
 func (r *Repository) GetAdminAIStats(ctx context.Context) (domain.AIAdminStats, error) {
 	var stats domain.AIAdminStats
+	tx, err := r.beginActorTx(ctx, "", true)
+	if err != nil {
+		return stats, err
+	}
+	defer tx.Rollback(ctx)
 
 	// Count messages
-	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM ai_messages`).Scan(&stats.TotalMessages)
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM ai_messages`).Scan(&stats.TotalMessages)
 	if err != nil {
 		return stats, fmt.Errorf("count ai_messages: %w", err)
 	}
 
 	// Count conversations
-	err = r.pool.QueryRow(ctx, `SELECT count(*) FROM ai_conversations`).Scan(&stats.TotalConversations)
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM ai_conversations`).Scan(&stats.TotalConversations)
 	if err != nil {
 		return stats, fmt.Errorf("count ai_conversations: %w", err)
 	}
 
 	// Count merchants with AI assistant enabled
-	err = r.pool.QueryRow(ctx, `SELECT count(*) FROM merchants WHERE COALESCE(ai_assistant_enabled, false) = true`).Scan(&stats.TotalMerchantsWithAI)
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM merchants WHERE COALESCE(ai_assistant_enabled, false) = true`).Scan(&stats.TotalMerchantsWithAI)
 	if err != nil {
 		return stats, fmt.Errorf("count merchants with ai: %w", err)
 	}
@@ -396,7 +401,7 @@ func (r *Repository) GetAdminAIStats(ctx context.Context) (domain.AIAdminStats, 
 	// Last deletion log
 	var lastLog domain.AIDeletionLog
 	var delByIdentityID *string
-	row := r.pool.QueryRow(ctx, `
+	row := tx.QueryRow(ctx, `
 		SELECT id, deleted_by_identity_id::text, deleted_by_email, deleted_by_name, deleted_at, messages_count, conversations_count, created_at
 		FROM ai_chat_deletion_logs
 		ORDER BY deleted_at DESC
@@ -413,7 +418,7 @@ func (r *Repository) GetAdminAIStats(ctx context.Context) (domain.AIAdminStats, 
 }
 
 func (r *Repository) PurgeAllAIChats(ctx context.Context, adminIdentityID string) (domain.PurgeAIResult, error) {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := r.beginActorTx(ctx, "", false)
 	if err != nil {
 		return domain.PurgeAIResult{}, fmt.Errorf("begin purge transaction: %w", err)
 	}
@@ -486,7 +491,12 @@ func (r *Repository) ListAIDeletionLogs(ctx context.Context, limit int) ([]domai
 		limit = 50
 	}
 
-	rows, err := r.pool.Query(ctx, `
+	tx, err := r.beginActorTx(ctx, "", true)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `
 		SELECT id, deleted_by_identity_id::text, deleted_by_email, deleted_by_name, deleted_at, messages_count, conversations_count, created_at
 		FROM ai_chat_deletion_logs
 		ORDER BY deleted_at DESC

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"business-central-backend/internal/database"
+
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	"github.com/google/uuid"
@@ -28,7 +30,7 @@ func (s *Service) ListPaymentTypeCategories(ctx context.Context) ([]PaymentTypeC
 }
 
 func (s *Service) ListPaymentTypes(ctx context.Context, c *authdto.Claims, activeOnly bool) ([]PaymentType, error) {
-	rows, err := s.pool.Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
 		SELECT p.id,p.merchant_id,p.category_code,p.name,p.is_active,p.created_at,p.updated_at
 		FROM payment_types p CROSS JOIN scope WHERE p.merchant_id=$1::uuid AND (NOT $3 OR p.is_active)
 		ORDER BY CASE p.category_code WHEN 'CASH' THEN 1 WHEN 'ONLINE' THEN 2 ELSE 3 END,lower(p.name)`, c.MerchantID, c.IdentityID, activeOnly)

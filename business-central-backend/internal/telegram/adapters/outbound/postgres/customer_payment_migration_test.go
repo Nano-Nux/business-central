@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"business-central-backend/internal/app"
 	"bytes"
 	"context"
 	"os"
@@ -84,7 +85,7 @@ func TestConfiguredDatabaseTelegramCustomerPaymentMigration(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(current_setting('app.telegram_service',true),'')='on'`).Scan(&leaked); err != nil || leaked {
 		t.Fatalf("migration leaked service authority: %v %v", leaked, err)
 	}
-	rows, err := pospostgres.NewService(pool).ListInvoices(ctx, &authdto.Claims{MerchantID: merchantID})
+	rows, _, err := pospostgres.NewService(pool).ListInvoices(ctx, &authdto.Claims{MerchantID: merchantID}, app.NewListQuery("", "", 0, 100))
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("migrated invoices: %+v %v", rows, err)
 	}

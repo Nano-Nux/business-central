@@ -7,6 +7,7 @@ import (
 
 	"business-central-backend/internal/backup/domain"
 	"business-central-backend/internal/backup/ports/outbound"
+	"business-central-backend/internal/database"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -21,12 +22,16 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
+func (r *Repository) tenant(ctx context.Context, merchantID string) database.TenantPool {
+	return database.Tenant(r.db, domain.Actor(ctx), merchantID)
+}
+
 func (r *Repository) Save(ctx context.Context, b domain.MerchantBackup) error {
 	query := `
 		INSERT INTO merchant_backups (id, merchant_id, device_id, file_path, file_size_bytes, sha256_checksum, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
-	_, err := r.db.Exec(ctx, query, b.ID, b.MerchantID, b.DeviceID, b.FilePath, b.FileSizeBytes, b.SHA256Checksum, b.CreatedAt)
+	_, err := r.tenant(ctx, b.MerchantID).Exec(ctx, query, b.ID, b.MerchantID, b.DeviceID, b.FilePath, b.FileSizeBytes, b.SHA256Checksum, b.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("save backup: %w", err)
 	}
@@ -40,7 +45,7 @@ func (r *Repository) List(ctx context.Context, merchantID string) ([]domain.Merc
 		WHERE merchant_id = $1
 		ORDER BY created_at DESC
 	`
-	rows, err := r.db.Query(ctx, query, merchantID)
+	rows, err := r.tenant(ctx, merchantID).Query(ctx, query, merchantID)
 	if err != nil {
 		return nil, fmt.Errorf("list backups: %w", err)
 	}
@@ -69,7 +74,7 @@ func (r *Repository) GetLatest(ctx context.Context, merchantID string) (*domain.
 		LIMIT 1
 	`
 	var b domain.MerchantBackup
-	err := r.db.QueryRow(ctx, query, merchantID).Scan(
+	err := r.tenant(ctx, merchantID).QueryRow(ctx, query, merchantID).Scan(
 		&b.ID, &b.MerchantID, &b.DeviceID, &b.FilePath, &b.FileSizeBytes, &b.SHA256Checksum, &b.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -88,7 +93,7 @@ func (r *Repository) GetByID(ctx context.Context, merchantID, backupID string) (
 		WHERE merchant_id = $1 AND id = $2
 	`
 	var b domain.MerchantBackup
-	err := r.db.QueryRow(ctx, query, merchantID, backupID).Scan(
+	err := r.tenant(ctx, merchantID).QueryRow(ctx, query, merchantID, backupID).Scan(
 		&b.ID, &b.MerchantID, &b.DeviceID, &b.FilePath, &b.FileSizeBytes, &b.SHA256Checksum, &b.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -112,7 +117,7 @@ func (r *Repository) PruneOldBackups(ctx context.Context, merchantID string, kee
 		ORDER BY created_at DESC
 		OFFSET $2
 	`
-	rows, err := r.db.Query(ctx, querySelect, merchantID, keepCount)
+	rows, err := r.tenant(ctx, merchantID).Query(ctx, querySelect, merchantID, keepCount)
 	if err != nil {
 		return nil, fmt.Errorf("select old backups to prune: %w", err)
 	}
@@ -140,7 +145,7 @@ func (r *Repository) PruneOldBackups(ctx context.Context, merchantID string, kee
 		DELETE FROM merchant_backups
 		WHERE merchant_id = $1 AND id = ANY($2)
 	`
-	if _, err := r.db.Exec(ctx, deleteQuery, merchantID, deleteIDs); err != nil {
+	if _, err := r.tenant(ctx, merchantID).Exec(ctx, deleteQuery, merchantID, deleteIDs); err != nil {
 		return nil, fmt.Errorf("delete pruned backup rows: %w", err)
 	}
 

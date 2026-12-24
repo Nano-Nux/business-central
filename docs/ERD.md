@@ -303,10 +303,16 @@ erDiagram
 - `receptionist_daily_usage`: `day` (primary key) and `requests`, for the daily budget.
 - `receptionist_oauth_states`: `state_hash`, `verifier_ciphertext`, `expires_at`, for the Google OAuth handshake.
 
-## Merchant backups (open gap)
+## Merchant backups (migration 0058)
 
-The backup module reads and writes `merchant_backups`, but no DDL for it exists in `schema.sql`, the runner's inline SQL, `internal/database/*.sql`, or the `migrations/` reference folder. Backup upload and download will fail on a database built from these sources until the table is created.
+`merchant_backups` holds one row for each uploaded device backup: `id`, `merchant_id`, `device_id`, `file_path`, `file_size_bytes`, `sha256_checksum`, `created_at`. The files are in `BACKUPS_DIR`, not in the database, and the newest seven are kept for each merchant.
 
-- `merchant_backups` as the backup repository uses it: `id`, `merchant_id`, `device_id`, `file_path`, `file_size_bytes`, `sha256_checksum`, `created_at`. The read queries filter by `merchant_id`.
+## Integrity and tenant rules (migration 0058)
 
-Resolve this with a migration (add it to the runner list) and a matching `schema.sql` change. Do not create the table ad hoc in production.
+- Row-level security works for a database user without administrator rights. The backend must not connect as a superuser or a `BYPASSRLS` role, because PostgreSQL then ignores every tenant rule. The backend writes a warning at startup when it does.
+- Every table with merchant data has forced row-level security.
+- A merchant has exactly one default price list.
+- Barcodes are compared without regard to upper and lower case or outer spaces.
+- Change numbers for synchronization are assigned at commit, one merchant transaction at a time, so a device never passes a change that is not yet visible.
+- Customers of one merchant with the same phone number and name were merged into the oldest record. Records that could not be merged safely were left unchanged.
+- Exact duplicate indexes and foreign keys were removed, and missing indexes were added.

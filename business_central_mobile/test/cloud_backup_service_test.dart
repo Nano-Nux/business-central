@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:business_central_mobile/core/backup/cloud_backup_service.dart';
 import 'package:business_central_mobile/core/database/app_database.dart';
-import 'package:business_central_mobile/core/database/local_backup_service.dart';
+import 'package:business_central_mobile/core/database/local_encrypted_backup_service.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -58,7 +58,9 @@ void main() {
               Response(
                 requestOptions: options,
                 statusCode: 201,
-                data: {'backup_id': 'bk-123', 'status': 'UPLOADED'},
+                data: {
+                  'data': {'id': 'bk-123', 'merchant_id': 'm1'},
+                },
               ),
             );
           },
@@ -75,9 +77,10 @@ void main() {
         merchantId: 'm1',
         deviceId: 'device-abc',
         authToken: 'token-xyz',
+        password: 'a long backup password',
       );
 
-      expect(res['backup_id'], 'bk-123');
+      expect(res['id'], 'bk-123');
       expect(capturedOptions, isNotNull);
       expect(
         capturedOptions!.path,
@@ -86,16 +89,21 @@ void main() {
       expect(capturedOptions!.headers['Authorization'], 'Bearer token-xyz');
       expect(capturedOptions!.headers['X-Device-ID'], 'device-abc');
       expect(capturedOptions!.headers['X-Backup-Checksum'], isNotNull);
-      expect(capturedOptions!.data, isA<FormData>());
+      final form = capturedOptions!.data as FormData;
+      final uploaded = utf8.decode(
+        await form.files.single.value.finalize().expand((c) => c).toList(),
+      );
+      expect(uploaded, contains('"cipher":"aes-256-gcm"'));
+      expect(uploaded, isNot(contains('Test Merchant')));
     },
   );
 
   test(
     'restoreLatestBackup downloads and restores into local database',
     () async {
-      // Generate valid backup payload using LocalBackupService
-      final localBackup = LocalBackupService(database);
-      final validPayload = await localBackup.exportMerchant(merchantId: 'm1');
+      final validPayload = await LocalEncryptedBackupService(
+        database,
+      ).exportMerchant(merchantId: 'm1', password: 'a long backup password');
       final payloadBytes = utf8.encode(validPayload);
       final checksum = sha256.convert(payloadBytes).toString();
 
@@ -106,21 +114,25 @@ void main() {
       dio.interceptors.add(
         InterceptorsWrapper(
           onRequest: (options, handler) {
-            if (options.path.endsWith('/latest')) {
+            if (options.path.endsWith('/backups')) {
               return handler.resolve(
                 Response(
                   requestOptions: options,
                   statusCode: 200,
                   data: {
-                    'backup_id': 'bk-latest-99',
-                    'merchant_id': 'm1',
-                    'checksum': checksum,
-                    'file_name': 'backup.json',
-                    'file_size': payloadBytes.length,
+                    'data': [
+                      {
+                        'id': 'bk-latest-99',
+                        'merchant_id': 'm1',
+                        'sha256_checksum': checksum,
+                        'file_size_bytes': payloadBytes.length,
+                      },
+                      {'id': 'bk-older', 'merchant_id': 'm1'},
+                    ],
                   },
                 ),
               );
-            } else if (options.path.contains('/download')) {
+            } else if (options.path.endsWith('/bk-latest-99/download')) {
               return handler.resolve(
                 Response<List<int>>(
                   requestOptions: options,
@@ -143,6 +155,7 @@ void main() {
       final restored = await service.restoreLatestBackup(
         merchantId: 'm1',
         authToken: 'token-xyz',
+        password: 'a long backup password',
       );
 
       expect(restored, isTrue);

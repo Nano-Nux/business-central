@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { formatMoney, formatQuantity } from "@/lib/currency";
 import { projectStorageStock } from "@/lib/offline-stock";
+import { useShop } from "@/lib/shop";
 import { useResource } from "@/lib/use-resource";
 import type { Product, StorageItem, Variant } from "@/lib/types";
 import { Badge, EmptyState, Loading, Pagination, useListPagination } from "./ui";
@@ -55,9 +56,11 @@ const columns: { key: ColumnKey; label: string; merchantOnly?: boolean }[] = [
 
 function ProductStockLoader({
   product,
+  shopID,
   onLoaded,
 }: {
   product: Product;
+  shopID: string;
   onLoaded: (id: string, snapshot: StockSnapshot) => void;
 }) {
   const offline = useOffline();
@@ -70,12 +73,13 @@ function ProductStockLoader({
     page_index: "0",
     page_size: "100",
     filter: `product_name:${product.name}`,
+    shop_id: shopID,
   });
   const storage = useResource<StorageItem>(`/inventory/storage?${params}`, undefined, true);
   const snapshot = useMemo<StockSnapshot>(() => {
     const variantIDs = new Set(variants.data.map((variant) => variant.id));
     return {
-      items: projectStorageStock(storage.data, offline.operations).filter((item) =>
+      items: projectStorageStock(storage.data, offline.operations, shopID).filter((item) =>
         variantIDs.has(item.id),
       ),
       loading: variants.loading || storage.loading,
@@ -91,6 +95,7 @@ function ProductStockLoader({
     storage.error,
     storage.reload,
     offline.operations,
+    shopID,
   ]);
   useEffect(() => {
     onLoaded(product.id, snapshot);
@@ -125,7 +130,11 @@ function ProductStockRow({
   return (
     <tr>
       <td>
-        <button type="button" className="product-cell-btn product-link" onClick={() => onEdit(product)}>
+        <button
+          type="button"
+          className="product-cell-btn product-link"
+          onClick={() => onEdit(product)}
+        >
           <div className="cell-main">
             <strong>{product.name}</strong>
             {product.barcode && <small>{product.barcode}</small>}
@@ -207,6 +216,7 @@ export function NanoProductsTable({
 }) {
   const { isMerchant, merchant } = useAuth();
   const [filters, setFilters] = useState<Partial<Record<ColumnKey, string>>>({});
+  const { currentShop } = useShop();
   const [filterRevision, setFilterRevision] = useState(0);
   function updateFilter(key: ColumnKey, value: string) {
     setFilters((current) => ({ ...current, [key]: value }));
@@ -273,9 +283,16 @@ export function NanoProductsTable({
   const pagination = useListPagination(rows, 10, `${resetKey}|${filterRevision}`);
   return (
     <>
-      {products.map((product) => (
-        <ProductStockLoader key={product.id} product={product} onLoaded={onLoaded} />
-      ))}
+      {currentShop &&
+        products.map((product) => (
+          <ProductStockLoader
+            key={`${currentShop.id}:${product.id}`}
+            product={product}
+            shopID={currentShop.id}
+            onLoaded={onLoaded}
+          />
+        ))}
+      {currentShop && <p className="muted-text">Stock in {currentShop.name}</p>}
       {notice && (
         <p role="status" className="banner">
           {notice}

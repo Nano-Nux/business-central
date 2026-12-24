@@ -40,6 +40,7 @@ export type User = {
   email: string;
   display_name: string;
   phone?: string;
+  shop_id?: string | null;
   is_active: boolean;
   platform_admin: boolean;
   super_admin?: boolean;
@@ -313,8 +314,21 @@ export const refreshSession = (refreshToken: string) =>
     method: "POST",
     body: JSON.stringify({ refresh_token: refreshToken }),
   }).then((result) => result.data);
-export const logout = (token: string) =>
-  request<void>("/auth/logout", { method: "POST" }, token);
+export const logout = (token: string, refreshToken: string) =>
+  request<void>(
+    "/auth/logout",
+    { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) },
+    token,
+  );
+/** Ends the session on the server too, so a copied token stops working. */
+export async function endAdminSession(session: Session) {
+  const pause = new Promise<void>((resolve) => setTimeout(resolve, 3000));
+  await Promise.race([
+    logout(session.access_token, session.refresh_token).catch(() => undefined),
+    pause,
+  ]);
+  localStorage.removeItem("bc_admin_session");
+}
 type Page<T> = { data: T[]; meta: { total: number; total_pages: number } };
 
 async function listAllPages<T>(path: string, token: string, merchantID?: string) {
@@ -366,6 +380,7 @@ export const createUser = (
     display_name: string;
     phone?: string;
     role_ids: string[];
+    shop_id?: string;
   },
 ) =>
   request<{ data: User }>(
@@ -614,8 +629,28 @@ export const listMerchantBackups = (token: string, merchantID: string) =>
     merchantID,
   );
 
-export const getBackupDownloadUrl = (merchantID: string, backupID: string) =>
-  `${baseURL}/merchants/${merchantID}/backups/${backupID}/download`;
+/** A plain link cannot send the sign-in token, so the file is fetched first. */
+export async function downloadMerchantBackup(
+  token: string,
+  merchantID: string,
+  backupID: string,
+): Promise<Blob> {
+  const response = await fetch(
+    `${baseURL}/merchants/${merchantID}/backups/${backupID}/download`,
+    { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" },
+  );
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: { message?: string };
+    };
+    throw new ApiError(
+      response.status,
+      "DOWNLOAD_FAILED",
+      body.error?.message ?? "The backup could not be downloaded.",
+    );
+  }
+  return response.blob();
+}
 
 export async function backendHealth(): Promise<boolean> {
   try {

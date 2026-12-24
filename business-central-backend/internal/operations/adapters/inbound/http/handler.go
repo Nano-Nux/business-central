@@ -11,9 +11,11 @@ import (
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	"business-central-backend/internal/auth/ports/inbound"
+	"business-central-backend/internal/database"
 	operationsdto "business-central-backend/internal/operations/application/dto"
 	operationsinbound "business-central-backend/internal/operations/ports/inbound"
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -148,9 +150,13 @@ func (h *Handler) listReceivableLines(c fiber.Ctx) error {
 	if err := h.requirePermission(c, "tenant.read"); err != nil {
 		return err
 	}
+	shopID, err := stockShopID(c)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	items, err := h.Operations.ListReceivableLines(ctx, claims(c))
+	items, err := h.Operations.ListReceivableLines(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)
 	}
@@ -204,6 +210,9 @@ func (h *Handler) listPriceLists(c fiber.Ctx) error {
 }
 
 func (h *Handler) createPriceList(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.PriceListRequest
 	return h.operationsCreate(c, &r, func(ctx context.Context, r any) (any, error) {
 		return h.Operations.CreatePriceList(ctx, claims(c), *r.(*operationsdto.PriceListRequest))
@@ -211,6 +220,9 @@ func (h *Handler) createPriceList(c fiber.Ctx) error {
 }
 
 func (h *Handler) updatePriceList(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.PriceListRequest
 	return h.operationsUpdate(c, &r, func(ctx context.Context, r any) (any, error) {
 		return h.Operations.UpdatePriceList(ctx, claims(c), c.Params("id"), *r.(*operationsdto.PriceListRequest))
@@ -218,6 +230,9 @@ func (h *Handler) updatePriceList(c fiber.Ctx) error {
 }
 
 func (h *Handler) deletePriceList(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	return h.operationsDelete(c, func(ctx context.Context) error {
 		return h.Operations.DeletePriceList(ctx, claims(c), c.Params("id"))
 	}, "Price list")
@@ -239,6 +254,9 @@ func (h *Handler) listPrices(c fiber.Ctx) error {
 }
 
 func (h *Handler) upsertPrice(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.ProductPriceRequest
 	return h.operationsCreateStatus(c, &r, func(ctx context.Context, r any) (any, error) {
 		return h.Operations.UpsertPrice(ctx, claims(c), *r.(*operationsdto.ProductPriceRequest))
@@ -246,6 +264,9 @@ func (h *Handler) upsertPrice(c fiber.Ctx) error {
 }
 
 func (h *Handler) deletePrice(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.ProductPriceRequest
 	if err := c.Bind().JSON(&r); err != nil {
 		return app.NewError("VALIDATION_ERROR", "Request body must be valid JSON.", 400)
@@ -277,6 +298,9 @@ func (h *Handler) listPromotions(c fiber.Ctx) error {
 }
 
 func (h *Handler) createPromotion(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.PromotionRequest
 	return h.operationsCreate(c, &r, func(ctx context.Context, r any) (any, error) {
 		return h.Operations.CreatePromotion(ctx, claims(c), *r.(*operationsdto.PromotionRequest))
@@ -284,6 +308,9 @@ func (h *Handler) createPromotion(c fiber.Ctx) error {
 }
 
 func (h *Handler) updatePromotion(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.PromotionRequest
 	return h.operationsUpdate(c, &r, func(ctx context.Context, r any) (any, error) {
 		return h.Operations.UpdatePromotion(ctx, claims(c), c.Params("id"), *r.(*operationsdto.PromotionRequest))
@@ -291,12 +318,18 @@ func (h *Handler) updatePromotion(c fiber.Ctx) error {
 }
 
 func (h *Handler) deletePromotion(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	return h.operationsDelete(c, func(ctx context.Context) error {
 		return h.Operations.DeletePromotion(ctx, claims(c), c.Params("id"))
 	}, "Promotion")
 }
 
 func (h *Handler) createPromotionCode(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.PromotionCodeRequest
 	return h.operationsCreate(c, &r, func(ctx context.Context, r any) (any, error) {
 		return h.Operations.CreatePromotionCode(ctx, claims(c), *r.(*operationsdto.PromotionCodeRequest))
@@ -304,12 +337,18 @@ func (h *Handler) createPromotionCode(c fiber.Ctx) error {
 }
 
 func (h *Handler) deletePromotionCode(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	return h.operationsDelete(c, func(ctx context.Context) error {
 		return h.Operations.DeletePromotionCode(ctx, claims(c), c.Params("id"))
 	}, "Promotion code")
 }
 
 func (h *Handler) assignPromotionProduct(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	var r operationsdto.PromotionProductRequest
 	return h.operationsNoContent(c, &r, func(ctx context.Context, r any) error {
 		return h.Operations.AssignPromotionProduct(ctx, claims(c), *r.(*operationsdto.PromotionProductRequest))
@@ -317,18 +356,39 @@ func (h *Handler) assignPromotionProduct(c fiber.Ctx) error {
 }
 
 func (h *Handler) removePromotionProduct(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "membership.manage"); err != nil {
+		return err
+	}
 	return h.operationsDelete(c, func(ctx context.Context) error {
 		return h.Operations.RemovePromotionProduct(ctx, claims(c), c.Params("id"))
 	}, "Promotion product")
+}
+
+// stockShopID reads the optional selected shop for stock lists. The repository
+// keeps shop-assigned members on their own shop whatever is requested.
+func stockShopID(c fiber.Ctx) (string, error) {
+	value := strings.TrimSpace(c.Query("shop_id"))
+	if value == "" {
+		return "", nil
+	}
+	id, err := uuid.Parse(value)
+	if err != nil {
+		return "", app.Validation("Choose a valid shop.", nil)
+	}
+	return id.String(), nil
 }
 
 func (h *Handler) listMovements(c fiber.Ctx) error {
 	if err := h.requirePermission(c, "tenant.read"); err != nil {
 		return err
 	}
+	shopID, err := stockShopID(c)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	v, err := h.Operations.ListMovements(ctx, claims(c))
+	v, err := h.Operations.ListMovements(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)
 	}
@@ -341,9 +401,13 @@ func (h *Handler) listStockAssets(c fiber.Ctx) error {
 	if err := h.requirePermission(c, "tenant.read"); err != nil {
 		return err
 	}
+	shopID, err := stockShopID(c)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	items, err := h.Operations.ListStockAssets(ctx, claims(c))
+	items, err := h.Operations.ListStockAssets(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)
 	}
@@ -356,9 +420,13 @@ func (h *Handler) listStorage(c fiber.Ctx) error {
 	if err := h.requirePermission(c, "tenant.read"); err != nil {
 		return err
 	}
+	shopID, err := stockShopID(c)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	items, err := h.Operations.ListStorage(ctx, claims(c))
+	items, err := h.Operations.ListStorage(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)
 	}
@@ -653,18 +721,7 @@ func noRows(err error) error {
 	return databaseError(err)
 }
 
-func databaseError(err error) error {
-	if apiErr, ok := err.(*app.Error); ok {
-		return apiErr
-	}
-	if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique constraint") {
-		return app.NewError("CONFLICT", "The requested resource conflicts with an existing record.", 409)
-	}
-	if strings.Contains(err.Error(), "no rows") {
-		return app.NewError("NOT_FOUND", "User not found.", 404)
-	}
-	return &app.Error{Code: "INTERNAL_ERROR", Message: err.Error(), Status: 500, Internal: err}
-}
+func databaseError(err error) error { return database.APIError(err) }
 
 func noResource(err error, resource string) error {
 	if errors.Is(err, pgx.ErrNoRows) {

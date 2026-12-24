@@ -58,6 +58,26 @@ func (h *Handler) requireTenantAccess(c fiber.Ctx, targetMerchantID string, perm
 	return nil
 }
 
+// A backup holds every shop's sales, costs and customers, so only the owner may
+// list or restore one. Staff devices may still upload.
+func (h *Handler) requireBackupOwner(c fiber.Ctx, merchantID string) error {
+	if err := h.requireTenantAccess(c, merchantID, "tenant.read"); err != nil {
+		return err
+	}
+	cl := claims(c)
+	if cl.PlatformAdmin {
+		return nil
+	}
+	owner, err := h.Authorization.HasAnyRole(c.Context(), cl, "merchant", "owner")
+	if err != nil {
+		return app.Internal(err)
+	}
+	if !owner {
+		return app.NewError("FORBIDDEN", "Only the business owner can view or restore backups.", 403)
+	}
+	return nil
+}
+
 func (h *Handler) uploadBackup(c fiber.Ctx) error {
 	merchantID := c.Params("id")
 	if err := h.requireTenantAccess(c, merchantID, "tenant.write"); err != nil {
@@ -77,6 +97,9 @@ func (h *Handler) uploadBackup(c fiber.Ctx) error {
 	var size int64
 
 	fileHeader, err := c.FormFile("backup")
+	if err != nil {
+		fileHeader, err = c.FormFile("file")
+	}
 	if err == nil && fileHeader != nil {
 		size = fileHeader.Size
 		file, openErr := fileHeader.Open()
@@ -124,7 +147,7 @@ func (h *Handler) uploadBackup(c fiber.Ctx) error {
 
 func (h *Handler) listBackups(c fiber.Ctx) error {
 	merchantID := c.Params("id")
-	if err := h.requireTenantAccess(c, merchantID, "tenant.read"); err != nil {
+	if err := h.requireBackupOwner(c, merchantID); err != nil {
 		return err
 	}
 
@@ -141,7 +164,7 @@ func (h *Handler) listBackups(c fiber.Ctx) error {
 
 func (h *Handler) getLatestBackup(c fiber.Ctx) error {
 	merchantID := c.Params("id")
-	if err := h.requireTenantAccess(c, merchantID, "tenant.read"); err != nil {
+	if err := h.requireBackupOwner(c, merchantID); err != nil {
 		return err
 	}
 
@@ -155,10 +178,11 @@ func (h *Handler) getLatestBackup(c fiber.Ctx) error {
 		}
 		return app.Internal(err)
 	}
-	defer file.Close()
+	// The response body is sent after this handler returns, and the server closes
+	// the file then. Closing it here would break every download.
 
 	c.Set("Content-Type", "application/octet-stream")
-	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="backup_%s.zip"`, backup.ID))
+	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="backup_%s.json"`, backup.ID))
 	c.Set("X-Backup-ID", backup.ID)
 	c.Set("X-Backup-Checksum", backup.SHA256Checksum)
 	c.Set("X-Device-ID", backup.DeviceID)
@@ -169,7 +193,7 @@ func (h *Handler) getLatestBackup(c fiber.Ctx) error {
 func (h *Handler) downloadBackup(c fiber.Ctx) error {
 	merchantID := c.Params("id")
 	backupID := c.Params("backupId")
-	if err := h.requireTenantAccess(c, merchantID, "tenant.read"); err != nil {
+	if err := h.requireBackupOwner(c, merchantID); err != nil {
 		return err
 	}
 
@@ -183,10 +207,11 @@ func (h *Handler) downloadBackup(c fiber.Ctx) error {
 		}
 		return app.Internal(err)
 	}
-	defer file.Close()
+	// The response body is sent after this handler returns, and the server closes
+	// the file then. Closing it here would break every download.
 
 	c.Set("Content-Type", "application/octet-stream")
-	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="backup_%s.zip"`, backup.ID))
+	c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="backup_%s.json"`, backup.ID))
 	c.Set("X-Backup-ID", backup.ID)
 	c.Set("X-Backup-Checksum", backup.SHA256Checksum)
 	c.Set("X-Device-ID", backup.DeviceID)
@@ -195,7 +220,7 @@ func (h *Handler) downloadBackup(c fiber.Ctx) error {
 }
 
 func contextWithTimeout(c fiber.Ctx) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(c.Context(), 60*time.Second)
+	return context.WithTimeout(domain.WithActor(c.Context(), claims(c).IdentityID), 60*time.Second)
 }
 
 func claims(c fiber.Ctx) *authdto.Claims {

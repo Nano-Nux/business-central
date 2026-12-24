@@ -109,8 +109,8 @@ async function pendingOperations(scope: OfflineScope) {
   const all = await listOperations(scope);
   return all.filter(
     (operation) =>
-      (operation.status === "PENDING" || operation.status === "FAILED") &&
-      (operation.retryCount ?? 0) < MAX_SYNC_RETRY_COUNT &&
+      (operation.status === "PENDING" ||
+        (operation.status === "FAILED" && (operation.retryCount ?? 0) < MAX_SYNC_RETRY_COUNT)) &&
       (!operation.nextRetryAt || Date.parse(operation.nextRetryAt) <= now) &&
       dependencyReady(operation, all),
   );
@@ -321,6 +321,44 @@ async function markDeferredDependentsBlocked(
   }
 }
 
+/** The server was not reached or could not take work, so no change is at fault. */
+function connectionProblem(error: unknown) {
+  return (
+    error instanceof NetworkUnavailableError ||
+    (error instanceof ApiError && (error.status === 429 || [502, 503, 504].includes(error.status)))
+  );
+}
+
+/** Waits longer after each attempt but never gives up on a saved change. */
+async function postponeOperation(operation: OfflineOperation, message: string) {
+  const retryCount = operation.retryCount + 1;
+  await updateOperation(operation.operationId, {
+    status: "PENDING",
+    retryCount,
+    nextRetryAt: new Date(Date.now() + retryDelayMs(retryCount)).toISOString(),
+    lastError: message,
+  });
+}
+
+/** Counts a failure of this change itself. Returns the reason once it is final. */
+async function countFailedAttempt(operation: OfflineOperation, message: string) {
+  // A long time without internet must not use up the attempts of a change.
+  const previous = operation.failedAttempts ?? 0;
+  const failedAttempts = previous + 1;
+  const failed = failedAttempts >= MAX_SYNC_RETRY_COUNT;
+  const reason = `Failed after ${failedAttempts} attempts: ${message}`;
+  await updateOperation(operation.operationId, {
+    status: failed ? "FAILED" : "PENDING",
+    failedAttempts,
+    retryCount: failedAttempts,
+    nextRetryAt: failed
+      ? undefined
+      : new Date(Date.now() + retryDelayMs(failedAttempts)).toISOString(),
+    lastError: failed ? reason : message,
+  });
+  return failed ? reason : null;
+}
+
 async function runDeferredOperations(scope: OfflineScope, operations: OfflineOperation[]) {
   const mappings = await deferredIdMappings(scope);
   let pushed = 0;
@@ -376,29 +414,15 @@ async function runDeferredOperations(scope: OfflineScope, operations: OfflineOpe
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "The deferred portal mutation failed.";
-      if (
-        error instanceof NetworkUnavailableError ||
-        !(error instanceof ApiError) ||
-        error.status >= 500
-      ) {
-        const retryCount = operation.retryCount + 1;
-        const failed = retryCount >= MAX_SYNC_RETRY_COUNT;
-        await updateOperation(operation.operationId, {
-          status: failed ? "FAILED" : "PENDING",
-          retryCount,
-          nextRetryAt: failed
-            ? undefined
-            : new Date(Date.now() + retryDelayMs(retryCount)).toISOString(),
-          lastError: failed ? `Failed after ${retryCount} attempts: ${message}` : message,
-        });
-        if (failed) {
-          await markDeferredDependentsBlocked(
-            scope,
-            operation.operationId,
-            `Failed after ${retryCount} attempts: ${message}`,
-          );
-        }
+      if (connectionProblem(error)) {
+        await postponeOperation(operation, message);
         throw error;
+      }
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        // Only this change is failing. The others still get their turn.
+        const reason = await countFailedAttempt(operation, message);
+        if (reason) await markDeferredDependentsBlocked(scope, operation.operationId, reason);
+        continue;
       }
       if (error instanceof ApiError && (error.status === 409 || error.status === 412)) {
         conflicts += 1;
@@ -422,21 +446,10 @@ async function runDeferredOperations(scope: OfflineScope, operations: OfflineOpe
 }
 
 async function markTransportFailure(operations: OfflineOperation[], error: unknown) {
+  // The whole request failed, so none of these changes is known to be wrong.
+  // Marking them as failed would invite people to delete good sales.
   const message = error instanceof Error ? error.message : "Synchronization request failed.";
-  await Promise.all(
-    operations.map((operation) => {
-      const retryCount = operation.retryCount + 1;
-      const failed = retryCount >= MAX_SYNC_RETRY_COUNT;
-      return updateOperation(operation.operationId, {
-        status: failed ? "FAILED" : "PENDING",
-        retryCount,
-        nextRetryAt: failed
-          ? undefined
-          : new Date(Date.now() + retryDelayMs(retryCount)).toISOString(),
-        lastError: failed ? `Failed after ${retryCount} attempts: ${message}` : message,
-      });
-    }),
-  );
+  await Promise.all(operations.map((operation) => postponeOperation(operation, message)));
 }
 
 async function applyPushResults(
@@ -524,6 +537,13 @@ async function applyPushResults(
       await discardOfflineOperation(scope, operation);
       continue;
     }
+    if (result.code === "OPERATION_FAILED") {
+      await countFailedAttempt(
+        operation,
+        result.message ?? "The server could not save this change.",
+      );
+      continue;
+    }
     rejected += 1;
     await updateOperation(operation.operationId, {
       status: "REJECTED",
@@ -593,22 +613,13 @@ async function runSync(scope: OfflineScope): Promise<SyncSummary> {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "The offline image could not be uploaded.";
-      if (
-        error instanceof NetworkUnavailableError ||
-        !(error instanceof ApiError) ||
-        error.status >= 500
-      ) {
-        const retryCount = operation.retryCount + 1;
-        const failed = retryCount >= MAX_SYNC_RETRY_COUNT;
-        await updateOperation(operation.operationId, {
-          status: failed ? "FAILED" : "PENDING",
-          retryCount,
-          nextRetryAt: failed
-            ? undefined
-            : new Date(Date.now() + retryDelayMs(retryCount)).toISOString(),
-          lastError: failed ? `Failed after ${retryCount} attempts: ${message}` : message,
-        });
+      if (connectionProblem(error)) {
+        await postponeOperation(operation, message);
         throw error;
+      }
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        await countFailedAttempt(operation, message);
+        continue;
       }
       rejected += 1;
       await updateOperation(operation.operationId, {

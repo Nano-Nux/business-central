@@ -1,12 +1,13 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearOfflineScope, listOperations } from "./offline-db";
+import { clearOfflineScope, listOperations, putCachedEntity } from "./offline-db";
 import {
+  calculateOfflineCheckoutSnapshot,
   listOfflineCheckouts,
   pendingCheckoutQuantities,
   queueOfflineCheckout,
 } from "./offline-checkout";
-import type { Shop, Variant } from "./types";
+import type { Promotion, Shop, Variant } from "./types";
 
 const scope = { merchantId: "merchant-checkout", membershipId: "cashier-checkout" };
 const shop: Shop = {
@@ -55,6 +56,28 @@ describe("offline POS checkout", () => {
     },
   );
 
+  it("limits a promotion to its products and refuses it for other carts", async () => {
+    const promotion = {
+      id: "00000000-0000-0000-0000-000000000009",
+      name: "Widget week",
+      promotion_type: "PERCENTAGE",
+      value: "50",
+      is_active: true,
+      products: [{ product_id: item.product_id }],
+    } as Promotion;
+    const other = { ...item, id: "other", product_id: "other-product", price: "30.00" };
+    const quote = (lines: Variant[]) =>
+      calculateOfflineCheckoutSnapshot({
+        shop: { ...shop, include_tax: false },
+        currencyCode: "USD",
+        lines: lines.map((line) => ({ item: line, quantity: 1 })),
+        paymentMethod: "CASH",
+        promotion,
+      } as Parameters<typeof calculateOfflineCheckoutSnapshot>[0]);
+    expect(quote([item, other])).toMatchObject({ discount_total: "5.00", grand_total: "35.00" });
+    expect(() => quote([other])).toThrow("does not apply");
+  });
+
   it("atomically saves a complete provisional cash checkout and typed operation", async () => {
     const saved = await queueOfflineCheckout({
       scope,
@@ -93,6 +116,9 @@ describe("offline POS checkout", () => {
     expect(operation.payload.request).toMatchObject({ delivery_fee: "1.00" });
     expect(operation.payload.request).not.toHaveProperty("delivery_id");
     expect(operation.payloadHash).toMatch(/^[a-f0-9]{64}$/);
+    await expect(listOfflineCheckouts(scope)).resolves.toHaveLength(1);
+    // Synchronization also delivers the checkouts of other devices.
+    await putCachedEntity(scope, "POS_CHECKOUT", "other-device", { line_snapshots: [] });
     await expect(listOfflineCheckouts(scope)).resolves.toHaveLength(1);
   });
 

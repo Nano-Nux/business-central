@@ -10,7 +10,7 @@ import {
 } from "./offline-db";
 import { queueDeferredMutation } from "./offline-deferred";
 import { resolvePortalConflict, synchronizePortal } from "./portal-sync";
-import { api, post, upload } from "./api";
+import { api, ApiError, NetworkUnavailableError, post, upload } from "./api";
 import { imageUploadMarker, PORTAL_IMAGE_UPLOADS } from "./offline-images";
 import { queueStockReceipt, queueStockReduction } from "./offline-stock";
 
@@ -19,7 +19,13 @@ vi.mock("./api", () => ({
   post: vi.fn(),
   upload: vi.fn(),
   ApiError: class MockApiError extends Error {
-    status = 400;
+    constructor(
+      public status = 400,
+      public code = "",
+      message = "",
+    ) {
+      super(message);
+    }
   },
   NetworkUnavailableError: class MockNetworkUnavailableError extends Error {},
 }));
@@ -596,17 +602,21 @@ describe("portal synchronization", () => {
       }
       return { changes: [], next_sequence: 1, current_sequence: 1, has_more: false };
     });
-    mockedApi.mockRejectedValue(new Error("backend unavailable"));
+    mockedApi.mockRejectedValue(new NetworkUnavailableError("backend unavailable"));
 
-    await expect(synchronizePortal(scope)).rejects.toThrow("backend unavailable");
-    await expect(listOperations(scope)).resolves.toMatchObject([
-      {
-        operationId: queued.operationId,
-        status: "PENDING",
-        retryCount: 1,
-        lastError: "backend unavailable",
-      },
-    ]);
+    // A long time without internet must never turn a saved change into a failure.
+    for (let attempt = 1; attempt <= 7; attempt += 1) {
+      await expect(synchronizePortal(scope)).rejects.toThrow("backend unavailable");
+      await expect(listOperations(scope)).resolves.toMatchObject([
+        {
+          operationId: queued.operationId,
+          status: "PENDING",
+          retryCount: attempt,
+          lastError: "backend unavailable",
+        },
+      ]);
+      await updateOperation(queued.operationId, { nextRetryAt: undefined });
+    }
   });
 
   it("clears superseded rejected deletes after a later delete succeeds", async () => {
@@ -740,6 +750,43 @@ describe("portal synchronization", () => {
     expect(await getEntityVersion(scope, "SHOP_SETTINGS", conflict.entityId)).toBe(4);
   });
 
+  it("still sends the other changes when one of them fails", async () => {
+    for (const id of ["bad", "good"]) {
+      await queueDeferredMutation(
+        scope,
+        {
+          entityType: "REPAIR_SERVICE",
+          entityId: `service-${id}`,
+          operationType: "CREATE",
+          request: { path: "/services/catalog", method: "POST", body: { name: id } },
+        },
+        { id: `service-${id}`, name: id },
+      );
+    }
+    mockedPost.mockImplementation(async (path) => {
+      if (path === "/sync/handshake") {
+        return {
+          protocol_version: "1",
+          schema_version: "1",
+          server_sequence: 1,
+          device: { id: "dev-1" },
+          session: { id: "sess-1", scope: "merchant" },
+        };
+      }
+      return { changes: [], next_sequence: 1, current_sequence: 1, has_more: false };
+    });
+    mockedApi.mockImplementation(async (_path, init) => {
+      if (String(init?.body).includes("bad")) throw new ApiError(500, "INTERNAL", "Server error");
+      return { id: "canonical-good" };
+    });
+    await expect(synchronizePortal(scope)).resolves.toMatchObject({ pushed: 1 });
+    const statuses = new Map(
+      (await listOperations(scope)).map((operation) => [operation.entityId, operation.status]),
+    );
+    expect(statuses.get("service-bad")).toBe("PENDING");
+    expect(statuses.get("service-good")).toBe("SYNCED");
+  });
+
   it("marks deferred operation FAILED after 5 consecutive server errors and stops auto-retry", async () => {
     await queueDeferredMutation(
       scope,
@@ -777,7 +824,7 @@ describe("portal synchronization", () => {
 
     // Run 4 times: status remains PENDING
     for (let attempt = 1; attempt <= 4; attempt += 1) {
-      await expect(synchronizePortal(scope)).rejects.toThrow("context deadline exceeded");
+      await synchronizePortal(scope);
       const [op] = await listOperations(scope);
       expect(op.status).toBe("PENDING");
       expect(op.retryCount).toBe(attempt);
@@ -786,7 +833,7 @@ describe("portal synchronization", () => {
     }
 
     // 5th run: reaches limit (5) and transitions to FAILED
-    await expect(synchronizePortal(scope)).rejects.toThrow("context deadline exceeded");
+    await synchronizePortal(scope);
     const [failedOp] = await listOperations(scope);
     expect(failedOp.status).toBe("FAILED");
     expect(failedOp.retryCount).toBe(5);

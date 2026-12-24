@@ -6,7 +6,7 @@ import { Icon } from "./icons";
 import { Badge, Button, EmptyState, Loading, Modal, StatusBadge } from "./ui";
 import { InvoiceReceipt } from "./invoice-receipt";
 import { formatShopAddress } from "@/lib/shop-address";
-import { api, NetworkUnavailableError, post } from "@/lib/api";
+import { api, post } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useShop } from "@/lib/shop";
 import { useAuth } from "@/lib/auth";
@@ -30,6 +30,7 @@ import type {
 import { getMetadata, putMetadata } from "@/lib/offline-db";
 import { BarcodeScanner } from "./barcode-scanner";
 import { randomUuid } from "@/lib/random-uuid";
+import { isServerUnreachable } from "@/lib/attempt-key";
 import { useTranslation } from "@/lib/i18n";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 
@@ -39,6 +40,7 @@ type SaleItem = Variant & {
   quantity_on_hand?: string;
   stock_asset_id?: string;
   barcode_match?: string;
+  has_price?: boolean;
 };
 type CartItem = { item: SaleItem; quantity: number };
 function addToCart(cart: CartItem[], item: SaleItem): CartItem[] {
@@ -48,8 +50,7 @@ function addToCart(cart: CartItem[], item: SaleItem): CartItem[] {
     ? cart.map((row) => (same(row) ? { ...row, quantity: row.quantity + 1 } : row))
     : [...cart, { item, quantity: 1 }];
 }
-function saleName(item: SaleItem, simple: boolean) {
-  if (!simple) return item.name;
+function saleName(item: SaleItem) {
   const productName = item.product_name ?? item.name;
   return item.name === productName ? productName : `${productName} · ${item.name}`;
 }
@@ -108,6 +109,10 @@ export function PosPage() {
   );
   const restoredDraftFor = useRef<string | null>(null);
   const earlyItems = useRef<SaleItem[]>([]);
+  // The key of the sale in the cart. It stays the same until the sale is saved or
+  // the cart changes, so pressing Checkout again cannot sell the cart twice.
+  const attempt = useRef<{ content: string; key: string } | null>(null);
+  const latestQuoteRequest = useRef<(() => Promise<SaleQuote>) | null>(null);
   const deliveryResource = useResource<Delivery>(
     currentShop ? `/shops/${currentShop.id}/deliveries?page_index=0&page_size=100` : "",
   );
@@ -137,8 +142,10 @@ export function PosPage() {
       paymentType?: string;
       promotionId?: string;
     }>(offline.scope, `pos-draft:${shopID}`)
-      .then((draft) => {
+      .then((saved) => {
         if (!active || restoredDraftFor.current !== null) return;
+        // A draft without products only holds details of a finished sale.
+        const draft = saved?.cart?.length ? saved : null;
         // Keep anything tapped while the saved cart was still loading.
         setCart(earlyItems.current.reduce(addToCart, draft?.cart ?? []));
         setCustomerName(draft?.customerName ?? "");
@@ -222,6 +229,10 @@ export function PosPage() {
   function add(item: SaleItem) {
     setQuote(null);
     setError("");
+    if (item.has_price === false) {
+      setError(`${saleName(item)} has no selling price yet. Add a price before selling it.`);
+      return;
+    }
     if (restoredDraftFor.current === null) earlyItems.current.push(item);
     setCart((current) => addToCart(current, item));
   }
@@ -305,6 +316,28 @@ export function PosPage() {
     });
   }
 
+  useEffect(() => {
+    latestQuoteRequest.current = requestQuote;
+  });
+  // Show the full amount, with fees, discounts and tax, before anyone pays.
+  const quoteNeeded = cart.length > 0 && subtotal > 0 && !quote && !busy && Boolean(currentShop);
+  useEffect(() => {
+    if (!quoteNeeded) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      latestQuoteRequest
+        .current?.()
+        .then((next) => {
+          if (active) setQuote(next);
+        })
+        .catch(() => undefined);
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [quoteNeeded, cart, deliveryFee, manualPromotion, effectiveDeliveryPaymentStatus]);
+
   async function applyPromotion(nextPromotionId: string) {
     setPromotionId(nextPromotionId);
     setQuote(null);
@@ -335,21 +368,44 @@ export function PosPage() {
     }
   }
 
+  /** Nothing about one customer may carry over to the next one. */
+  function startNextSale() {
+    attempt.current = null;
+    setCart([]);
+    setCustomerName("");
+    setCustomerPhone("");
+    setDeliveryId("");
+    setDeliveryFee("0");
+    setDeliveryPaymentStatus("UN_PAID");
+    setManualPromotion("0");
+    setNote("");
+    setPromotionId("");
+    setQuote(null);
+    setInvoicePreview(false);
+  }
+
   async function openCheckout() {
     setBusy(true);
     setError("");
     try {
       if (usingFullyOfflineNativeDatabase() || !navigator.onLine || offline.status === "offline") {
-        await saveOfflineCheckout();
+        await saveOfflineCheckout(selectedPaymentTypeId, checkoutKey(selectedPaymentTypeId));
         return;
       }
       const nextQuote = await requestQuote();
+      const shownTotal = Number(quote?.grand_total ?? subtotal);
       setQuote(nextQuote);
+      if (Math.abs(Number(nextQuote.grand_total) - shownTotal) >= 0.005) {
+        setError(
+          `The total to pay is ${formatMoney(nextQuote.grand_total, nextQuote.currency_code)}. Check it with the customer, then press Checkout again.`,
+        );
+        return;
+      }
       await pay(selectedPaymentTypeId, nextQuote);
     } catch (reason) {
-      if (reason instanceof NetworkUnavailableError) {
+      if (isServerUnreachable(reason)) {
         try {
-          await saveOfflineCheckout();
+          await saveOfflineCheckout(selectedPaymentTypeId, checkoutKey(selectedPaymentTypeId));
           return;
         } catch (offlineReason) {
           setError(
@@ -366,6 +422,32 @@ export function PosPage() {
     } finally {
       setBusy(false);
     }
+  }
+  /** The sale as the server receives it. */
+  function saleRequest(method: string) {
+    return {
+      shop_id: currentShop?.id,
+      lines: cart.map((row) => ({
+        variant_id: row.item.id,
+        quantity: String(row.quantity),
+        asset_id: row.item.stock_asset_id,
+      })),
+      promotion_id: promotionId || undefined,
+      payment_type_id: method,
+      payment_method: usablePaymentTypes.find((item) => item.id === method)?.name,
+      customer_name: customerName.trim() || null,
+      customer_phone: customerPhone || undefined,
+      delivery_id: deliveryId || undefined,
+      delivery_fee: deliveryFee || undefined,
+      delivery_payment_status: effectiveDeliveryPaymentStatus,
+      manual_promotion: manualPromotion || undefined,
+      note: note || undefined,
+    };
+  }
+  function checkoutKey(method: string) {
+    const content = JSON.stringify(saleRequest(method));
+    if (attempt.current?.content !== content) attempt.current = { content, key: randomUuid() };
+    return attempt.current.key;
   }
   async function saveOfflineCheckout(method = selectedPaymentTypeId, provisionalId?: string) {
     if (!currentShop || !offline.scope)
@@ -391,13 +473,7 @@ export function PosPage() {
         usablePaymentTypes.find((item) => item.id === method)?.category_code ?? "CASH",
     });
     setProvisionalReceipt(projection);
-    setCustomerName("");
-    setCustomerPhone("");
-    setDeliveryPaymentStatus("UN_PAID");
-    setCart([]);
-    setPromotionId("");
-    setQuote(null);
-    setInvoicePreview(false);
+    startNextSale();
     // Checkout is already committed at this point. A refresh failure must not
     // be presented as a failed sale or encourage the cashier to retry it.
     await Promise.all([offline.refresh(), refreshOfflineCheckouts(), catalog.reload()]).catch(
@@ -407,40 +483,25 @@ export function PosPage() {
   async function pay(method: string, confirmedQuote: SaleQuote | null = quote) {
     setBusy(true);
     setError("");
-    const checkoutId = randomUuid();
+    const checkoutId = checkoutKey(method);
     try {
       if (!currentShop || !confirmedQuote)
         throw new Error("Confirm the checkout total before charging.");
       const result = await post<{ id: string }>("/pos/orders", {
-        shop_id: currentShop.id,
-        lines: cart.map((row) => ({
-          variant_id: row.item.id,
-          quantity: String(row.quantity),
-          asset_id: row.item.stock_asset_id,
-        })),
-        promotion_id: promotionId || undefined,
-        payment_type_id: method,
-        payment_method: usablePaymentTypes.find((item) => item.id === method)?.name,
-        customer_name: customerName.trim() || null,
-        customer_phone: customerPhone || undefined,
-        delivery_id: deliveryId || undefined,
-        delivery_fee: deliveryFee || undefined,
-        delivery_payment_status: effectiveDeliveryPaymentStatus,
-        manual_promotion: manualPromotion || undefined,
-        note: note || undefined,
+        ...saleRequest(method),
         idempotency_key: checkoutId,
       });
-      setCart([]);
-      setCustomerName("");
-      setCustomerPhone("");
-      setDeliveryPaymentStatus("UN_PAID");
-      setPromotionId("");
-      setQuote(null);
-      setInvoicePreview(false);
+      startNextSale();
       router.push(`/transaction-history?invoice=${result.id}`);
     } catch (reason) {
-      if (reason instanceof NetworkUnavailableError) {
-        await saveOfflineCheckout(method, checkoutId);
+      if (isServerUnreachable(reason)) {
+        // The sale may already be saved. The device sends it again with the same
+        // key, and the server then returns the first sale.
+        try {
+          await saveOfflineCheckout(method, checkoutId);
+        } catch {
+          setError(reason instanceof Error ? reason.message : "Checkout could not be confirmed.");
+        }
         return;
       }
       setError(reason instanceof Error ? reason.message : "Checkout could not be completed.");
@@ -482,7 +543,7 @@ export function PosPage() {
     tax: Number(quote?.tax_total ?? 0),
     total: Number(quote?.grand_total ?? subtotal),
     items: cart.map((row) => ({
-      name: saleName(row.item, simple),
+      name: saleName(row.item),
       quantity: row.quantity,
       price: Number(row.item.price ?? 0),
     })),
@@ -586,7 +647,7 @@ export function PosPage() {
         ) : (
           <div className="product-grid">
             {visible.map((item) => {
-              const displayName = saleName(item, simple);
+              const displayName = saleName(item);
               const quantity = quantityInCart(item);
               const atStockLimit = item.is_stock_tracked && quantity >= availableQuantity(item);
               return (
@@ -595,21 +656,30 @@ export function PosPage() {
                     type="button"
                     className="product-tile-main"
                     aria-label={`Add ${displayName} to cart`}
-                    disabled={item.is_stock_tracked && availableQuantity(item) <= 0}
+                    disabled={
+                      item.has_price === false ||
+                      (item.is_stock_tracked && availableQuantity(item) <= 0)
+                    }
                     onClick={() => add(item)}
                   >
                     <span>
                       <Icon name="box" />
                     </span>
                     <div>
-                      {!simple && <small>{item.product_name ?? "Product"}</small>}
-                      <strong>{displayName}</strong>
+                      <strong>{simple ? displayName : (item.product_name ?? item.name)}</strong>
+                      {!simple && item.product_name && item.product_name !== item.name && (
+                        <small>{item.name}</small>
+                      )}
                       <p className="product-tile-stock">
                         {!simple && <>{item.sku} · </>}
                         {availableQuantity(item).toLocaleString()} available stock
                       </p>
                     </div>
-                    <b>{formatMoney(item.price, currencyCode)}</b>
+                    <b>
+                      {item.has_price === false
+                        ? "No price yet"
+                        : formatMoney(item.price, currencyCode)}
+                    </b>
                   </button>
                   <div className="mobile-product-quantity">
                     <button
@@ -624,7 +694,7 @@ export function PosPage() {
                     <button
                       type="button"
                       aria-label={`Increase ${displayName} quantity`}
-                      disabled={atStockLimit}
+                      disabled={atStockLimit || item.has_price === false}
                       onClick={() => add(item)}
                     >
                       +
@@ -670,11 +740,10 @@ export function PosPage() {
                 {t("pos.items_count", { count: cart.reduce((sum, row) => sum + row.quantity, 0) })}
               </span>
               {cart.length > 0 && (
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => {
-                    setCart([]);
-                    setQuote(null);
-                    setPromotionId("");
+                    startNextSale();
                     setError("");
                   }}
                 >
@@ -692,21 +761,23 @@ export function PosPage() {
               />
             ) : (
               cart.map((row) => (
-                <div className="cart-line" key={row.item.id}>
+                <div className="cart-line" key={`${row.item.id}:${row.item.stock_asset_id ?? ""}`}>
                   <span className="cart-product">
                     <Icon name="box" size={16} />
                   </span>
                   <div>
-                    <strong>{saleName(row.item, simple)}</strong>
+                    <strong>{saleName(row.item)}</strong>
                     <small>{formatMoney(row.item.price, currencyCode)}</small>
                     <div className="qty">
-                      <button type="button"
+                      <button
+                        type="button"
                         onClick={() => changeQuantity(row.item.id, -1, row.item.stock_asset_id)}
                       >
                         −
                       </button>
                       <span>{row.quantity}</span>
-                      <button type="button"
+                      <button
+                        type="button"
                         disabled={
                           row.item.is_stock_tracked && row.quantity >= availableQuantity(row.item)
                         }
@@ -760,6 +831,12 @@ export function PosPage() {
               <span>{t("pos.total_amount", "Order total")}</span>
               <strong>{formatMoney(quote?.grand_total ?? subtotal, currencyCode)}</strong>
             </div>
+            {quote && Number(quote.tax_total) > 0 && (
+              <div>
+                <span>{t("pos.tax_amount", "Tax")}</span>
+                <strong>{formatMoney(quote.tax_total, currencyCode)}</strong>
+              </div>
+            )}
             {quote && Number(deliveryFee) > 0 && (
               <>
                 <div>
@@ -972,12 +1049,17 @@ export function PosPage() {
         )}
         {error && <div className="form-error">{error}</div>}
         <div className="payment-methods">
-          <button type="button" disabled={busy || !quote} onClick={() => pay(selectedPaymentTypeId)}>
+          <button
+            type="button"
+            disabled={busy || !quote}
+            onClick={() => pay(selectedPaymentTypeId)}
+          >
             <span>{currencyLabel(currencyCode)}</span>
             <strong>Cash</strong>
             <small>Record a cash payment</small>
           </button>
-          <button type="button"
+          <button
+            type="button"
             disabled={busy || !quote}
             onClick={() => {
               setPaymentType("CARD");
@@ -988,7 +1070,8 @@ export function PosPage() {
             <strong>Card</strong>
             <small>External card terminal</small>
           </button>
-          <button type="button"
+          <button
+            type="button"
             disabled={busy || !quote}
             onClick={() => {
               setPaymentType("QR");
@@ -1022,7 +1105,7 @@ export function PosPage() {
         description={
           usingFullyOfflineNativeDatabase()
             ? "Saved in this device's database. Fully offline operation does not synchronize."
-            : "Saved durably on this device. It is not a canonical invoice and remains pending synchronization."
+            : "Saved on this device. It is sent to the server when the connection returns, and then gets its invoice number."
         }
       >
         {provisionalReceipt && (
@@ -1062,8 +1145,8 @@ export function PosPage() {
         )}
       </Modal>
       {savedCheckouts.length > 0 && (
-        <section className="panel provisional-checkouts">
-          <div className="panel-heading">
+        <section className="card provisional-checkouts">
+          <div className="card-head">
             <div>
               <p className="eyebrow">This device</p>
               <h2>Offline checkouts</h2>
@@ -1083,7 +1166,8 @@ export function PosPage() {
           </div>
           {savedCheckouts.map((item) => (
             <article className="sync-operation-list" key={item.entityId}>
-              <button type="button"
+              <button
+                type="button"
                 className="row-action"
                 onClick={() => {
                   const payload = item.payload as unknown as OfflineCheckoutProjection;
@@ -1106,11 +1190,12 @@ export function PosPage() {
                   order_number?: string;
                 } | null;
                 return canonical?.id ? (
-                  <button type="button"
+                  <button
+                    type="button"
                     className="button button-secondary"
                     onClick={() => router.push(`/transaction-history?invoice=${canonical.id}`)}
                   >
-                    Open {canonical.order_number ?? "canonical invoice"}
+                    Open {canonical.order_number ?? "invoice"}
                   </button>
                 ) : null;
               })()}

@@ -31,6 +31,7 @@ export async function nativeLocalApi<T>(
       access_token: session?.access_token ?? "",
       shop_id: session?.user.shop_id || localStorage.getItem("bc.current-shop"),
     },
-    path === "/local/backups/export" ? 300000 : 30000,
+    // Choosing a file or a destination waits for the person, not for the app.
+    path === "/local/backups/export" || path === "/local/restore" ? 600000 : 30000,
   );
 }

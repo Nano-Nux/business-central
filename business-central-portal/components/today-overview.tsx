@@ -7,13 +7,14 @@ import { EmptyState, Loading, StatCard } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import type { RepairOrder } from "@/lib/types";
 import { useShop } from "@/lib/shop";
-import { formatMoney } from "@/lib/currency";
+import { formatMoney, formatQuantity } from "@/lib/currency";
 import { cachedApi } from "@/lib/offline-resource";
 
 type Summary = {
   order_count: number;
   item_quantity: string;
   net_sales: string;
+  refunds?: string;
   gross_profit: string;
   gross_margin_percent: string;
 };
@@ -118,14 +119,18 @@ export function TodayOverview() {
           <StatCard
             label="Net sales today"
             value={money(summary?.net_sales)}
-            note={`${summary?.order_count ?? 0} completed orders`}
+            note={
+              Number(summary?.refunds ?? 0) > 0
+                ? `Before ${money(summary?.refunds)} in refunds`
+                : `${summary?.order_count ?? 0} completed orders`
+            }
             icon="chart"
             tone="mint"
           />
           <StatCard
             label="Orders"
             value={String(summary?.order_count ?? 0)}
-            note={`${summary?.item_quantity ?? "0"} items sold`}
+            note={`${formatQuantity(summary?.item_quantity)} items sold`}
             icon="receipt"
             tone="blue"
           />
@@ -199,6 +204,9 @@ export function TodayOverview() {
                 <div>
                   <strong>{summary?.order_count ?? 0} sales completed</strong>
                   <small>{money(summary?.net_sales)} in net sales today</small>
+                  {Number(summary?.refunds ?? 0) > 0 && (
+                    <small>{money(summary?.refunds)} refunded today</small>
+                  )}
                 </div>
                 <strong>Today</strong>
               </div>

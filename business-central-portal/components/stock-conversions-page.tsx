@@ -250,7 +250,11 @@ export function StockConversionsPage() {
   const { currentShop } = useShop();
   const offline = useOffline();
   const rules = useResource<StockConversionRule>("/inventory/stock-conversion-rules");
-  const history = useResource<StockConversion>("/inventory/stock-conversions");
+  const history = useResource<StockConversion>(
+    currentShop
+      ? `/inventory/stock-conversions?shop_id=${encodeURIComponent(currentShop.id)}&page_index=0&page_size=100`
+      : "",
+  );
   const products = useResource<Product>(
     canSetup ? "/catalog/products?page_index=0&page_size=100" : "",
     undefined,

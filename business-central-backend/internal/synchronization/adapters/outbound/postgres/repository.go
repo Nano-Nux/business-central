@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"business-central-backend/internal/database"
+	servicespostgres "business-central-backend/internal/services/adapters/outbound/postgres"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -99,6 +101,12 @@ func advanceCanonicalOrderStatus(ctx context.Context, tx pgx.Tx, merchantID, ord
 		current = next
 	}
 	return nil
+}
+
+// managedEntity lists the records that only a manager or owner may change, the
+// same ones the direct catalog and pricing routes protect.
+func managedEntity(entityType string) bool {
+	return strings.HasPrefix(entityType, "CATALOG_") || entityType == "PRODUCT_PRICE" || entityType == "PRICE_LIST"
 }
 
 type shopSettingsPayload struct {
@@ -321,6 +329,36 @@ type offlineCheckoutSyncPayload struct {
 	Snapshot           offlineCheckoutSnapshot  `json:"snapshot"`
 	LineSnapshots      json.RawMessage          `json:"line_snapshots"`
 	InventorySnapshots json.RawMessage          `json:"inventory_snapshots"`
+	Review             offlineCheckoutReview    `json:"review"`
+}
+
+// offlineCheckoutReview is what a person confirmed about a refused checkout
+// before sending it again.
+type offlineCheckoutReview struct {
+	// PaymentReceived confirms that a non-cash payment reached the shop.
+	PaymentReceived bool `json:"payment_received"`
+	// KeepOfflineTotals records the sale at the prices the customer paid,
+	// although the server prices have changed. It needs a manager or owner.
+	KeepOfflineTotals bool `json:"keep_offline_totals"`
+}
+
+// acceptedSale is the amounts that were charged offline.
+func acceptedSale(payload offlineCheckoutSyncPayload) (*posdto.AcceptedSale, error) {
+	var lines []struct {
+		VariantID string      `json:"variant_id"`
+		UnitPrice json.Number `json:"unit_price"`
+	}
+	if err := json.Unmarshal(payload.LineSnapshots, &lines); err != nil || len(lines) != len(payload.Request.Lines) {
+		return nil, errors.New("the offline prices are incomplete")
+	}
+	accepted := &posdto.AcceptedSale{CurrencyCode: payload.Snapshot.CurrencyCode, DiscountTotal: payload.Snapshot.DiscountTotal, TaxTotal: payload.Snapshot.TaxTotal}
+	for index, line := range lines {
+		if line.VariantID != payload.Request.Lines[index].VariantID {
+			return nil, errors.New("the offline prices do not match the sold items")
+		}
+		accepted.UnitPrices = append(accepted.UnitPrices, line.UnitPrice.String())
+	}
+	return accepted, nil
 }
 
 var taxRatePattern = regexp.MustCompile(`^\d+(\.\d{1,4})?$`)
@@ -379,36 +417,6 @@ func (r *Repository) RegisterDevice(ctx context.Context, claims *authdto.Claims,
 	return dto.Handshake{ProtocolVersion: dto.ProtocolVersion, SchemaVersion: "1", Device: device, Session: session, ServerSequence: serverSequence}, nil
 }
 
-func (r *Repository) Push(ctx context.Context, claims *authdto.Claims, request dto.PushRequest) (dto.PushResponse, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return dto.PushResponse{}, err
-	}
-	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return dto.PushResponse{}, err
-	}
-	deviceID, err := sessionDevice(ctx, tx, claims, request.SessionID)
-	if err != nil {
-		return dto.PushResponse{}, err
-	}
-	results := make([]dto.OperationResult, 0, len(request.Operations))
-	for _, operation := range request.Operations {
-		result, operationErr := r.applyOperation(ctx, tx, claims, deviceID, request.SessionID, operation)
-		if operationErr != nil {
-			return dto.PushResponse{}, operationErr
-		}
-		results = append(results, result)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE sync_devices SET last_seen_at=now() WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, deviceID); err != nil {
-		return dto.PushResponse{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return dto.PushResponse{}, err
-	}
-	return dto.PushResponse{Results: results}, nil
-}
-
 func (r *Repository) applyOperation(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, deviceID, sessionID string, operation dto.Operation) (dto.OperationResult, error) {
 	result := dto.OperationResult{ClientOperationID: operation.ClientOperationID}
 	computedHash, err := canonicalPayloadHash(operation.Payload)
@@ -432,6 +440,13 @@ func (r *Repository) applyOperation(ctx context.Context, tx pgx.Tx, claims *auth
 		WHERE o.merchant_id=$1::uuid AND o.device_id=$2::uuid AND o.client_operation_id=$3
 		FOR UPDATE OF o`, claims.MerchantID, deviceID, operation.ClientOperationID).
 		Scan(&existingServerID, &existingEntityType, &existingEntityID, &existingOperationType, &existing.Status, &existingSequence, &existingVersion, &existingRequestPayload, &existingPayloadHash, &existingPayload, &existingBaseVersion)
+	if lookupErr == nil && existing.Status == "REJECTED" && existingEntityType == operation.EntityType && existingEntityID == operation.EntityID && existingOperationType == operation.OperationType {
+		// A refusal changed nothing, so the device may correct and resend it.
+		if err := archiveRejected(ctx, tx, claims.MerchantID, deviceID, operation.ClientOperationID); err != nil {
+			return result, err
+		}
+		lookupErr = pgx.ErrNoRows
+	}
 	if lookupErr == nil {
 		effectiveHash := ""
 		if existingPayloadHash != nil {
@@ -478,6 +493,15 @@ func (r *Repository) applyOperation(ctx context.Context, tx pgx.Tx, claims *auth
 		}
 		if !allowed {
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "PERMISSION_REVOKED", "The active membership no longer has permission to synchronize this operation.")
+		}
+	}
+	if managedEntity(operation.EntityType) && !claims.PlatformAdmin {
+		var allowed bool
+		if err := tx.QueryRow(ctx, `SELECT app_has_permission('membership.manage')`).Scan(&allowed); err != nil {
+			return result, err
+		}
+		if !allowed {
+			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "FORBIDDEN", "Only a manager or owner can change products and prices.")
 		}
 	}
 	payload := operation.Payload
@@ -540,6 +564,15 @@ func (r *Repository) applyOperation(ctx context.Context, tx pgx.Tx, claims *auth
 	}
 	if operation.ShopID != nil && strings.TrimSpace(*operation.ShopID) != operation.EntityID {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "SHOP_SCOPE_MISMATCH", "The shop scope does not match the settings entity.")
+	}
+	if !claims.PlatformAdmin {
+		var allowed bool
+		if err := tx.QueryRow(ctx, `SELECT app_has_permission('membership.manage')`).Scan(&allowed); err != nil {
+			return result, err
+		}
+		if !allowed {
+			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "FORBIDDEN", "Only a manager or owner can change shop settings.")
+		}
 	}
 	var settings shopSettingsPayload
 	if err := json.Unmarshal(payload, &settings); err != nil {
@@ -628,10 +661,27 @@ func (r *Repository) applyOfflineCheckoutOperation(ctx context.Context, tx pgx.T
 		}
 	}
 	payload.Request.IdempotencyKey = operation.ClientOperationID
+	payload.Request.OccurredAt = operation.ClientCreatedAt
+	if payload.Review.KeepOfflineTotals {
+		if !claims.PlatformAdmin {
+			var allowed bool
+			if err := tx.QueryRow(ctx, `SELECT app_has_permission('membership.manage')`).Scan(&allowed); err != nil {
+				return dto.OperationResult{}, err
+			}
+			if !allowed {
+				return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "FORBIDDEN", "Only a manager or owner can keep the offline prices.")
+			}
+		}
+		accepted, err := acceptedSale(payload)
+		if err != nil {
+			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_CHECKOUT_PAYLOAD", err.Error())
+		}
+		payload.Request.Accepted = accepted
+	}
 	requestedPaymentMethod := strings.ToUpper(strings.TrimSpace(payload.Request.PaymentMethod))
 	requestedPaymentCategory := requestedPaymentMethod
 	if strings.TrimSpace(payload.Request.PaymentTypeID) != "" {
-		if err := tx.QueryRow(ctx, `SELECT category_code FROM payment_types WHERE merchant_id=$1::uuid AND id=$2::uuid AND is_active`, claims.MerchantID, payload.Request.PaymentTypeID).Scan(&requestedPaymentCategory); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT category_code FROM payment_types WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, payload.Request.PaymentTypeID).Scan(&requestedPaymentCategory); err != nil {
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "VALIDATION_ERROR", "The selected payment type is not available for this merchant.")
 		}
 	}
@@ -640,7 +690,10 @@ func (r *Repository) applyOfflineCheckoutOperation(ctx context.Context, tx pgx.T
 	// external method, so no order, payment, stock movement, audit, idempotency
 	// record, or ordered change can be reported as captured without provider
 	// authorization.
-	payload.Request.PaymentMethod = "CASH"
+	paymentConfirmed := requestedPaymentCategory == "CASH" || payload.Review.PaymentReceived
+	if !paymentConfirmed {
+		payload.Request.PaymentMethod = "CASH"
+	}
 	if _, err := tx.Exec(ctx, `SAVEPOINT offline_checkout_attempt`); err != nil {
 		return dto.OperationResult{}, err
 	}
@@ -666,7 +719,8 @@ func (r *Repository) applyOfflineCheckoutOperation(ctx context.Context, tx pgx.T
 	if payload.Snapshot.DeliveryPaymentStatus != "" {
 		authoritative.DeliveryPaymentStatus = canonical.DeliveryPaymentStatus
 	}
-	if authoritative != payload.Snapshot {
+	// A replayed sale was already paid and recorded online; only its answer was lost.
+	if authoritative != payload.Snapshot && !canonical.Replayed {
 		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT offline_checkout_attempt`); err != nil {
 			return dto.OperationResult{}, err
 		}
@@ -678,7 +732,7 @@ func (r *Repository) applyOfflineCheckoutOperation(ctx context.Context, tx pgx.T
 		})
 		return insertRejectedWithPayload(ctx, tx, claims, deviceID, sessionID, operation, "CHECKOUT_RECONCILIATION_REQUIRED", "Current price, tax, promotion, stock, or delivery payment defaults differ from the provisional checkout.", serverPayload)
 	}
-	if requestedPaymentCategory != "CASH" {
+	if !paymentConfirmed && !canonical.Replayed {
 		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT offline_checkout_attempt`); err != nil {
 			return dto.OperationResult{}, err
 		}
@@ -2347,11 +2401,9 @@ func (r *Repository) applyRepairTicketOperation(ctx context.Context, tx pgx.Tx, 
 	if err != nil {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYLOAD", err.Error())
 	}
-	customerID := ""
-	if payload.CustomerName != nil && strings.TrimSpace(*payload.CustomerName) != "" {
-		if err := tx.QueryRow(ctx, `INSERT INTO customers(merchant_id,customer_number,display_name,phone) VALUES($1::uuid,'REP-'||substring(uuid_generate_v4()::text,1,8),$2,$3) RETURNING id`, claims.MerchantID, strings.TrimSpace(*payload.CustomerName), nullableSyncString(payload.CustomerPhone)).Scan(&customerID); err != nil {
-			return dto.OperationResult{}, err
-		}
+	customerID, err := database.FindOrCreateCustomer(ctx, tx, claims.MerchantID, "REP-", syncText(payload.CustomerName), syncText(payload.CustomerPhone))
+	if err != nil {
+		return dto.OperationResult{}, err
 	}
 	additional := 0.0
 	if strings.TrimSpace(payload.AdditionalFee) != "" {
@@ -2370,8 +2422,10 @@ func (r *Repository) applyRepairTicketOperation(ctx context.Context, tx pgx.Tx, 
 	total := math.Round((additional+tax)*100) / 100
 	orderID := uuid.New().String()
 	serviceOrderID := uuid.New().String()
-	if _, err := tx.Exec(ctx, `INSERT INTO orders(id,merchant_id,customer_id,order_number,channel,status,currency_code,subtotal,discount_total,tax_total,shipping_total,grand_total,placed_at)
-		SELECT $1::uuid,$2::uuid,NULLIF($3,'')::uuid,$4,'SERVICE','CONFIRMED',m.default_currency_code,$5,0,$6,0,$7,now() FROM merchants m WHERE m.id=$2::uuid`, orderID, claims.MerchantID, customerID, payload.OrderNumber, additional, tax, total); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO orders(id,merchant_id,customer_id,order_number,channel,status,currency_code,subtotal,discount_total,tax_total,shipping_total,grand_total,placed_at,fulfillment_location_id)
+		SELECT $1::uuid,$2::uuid,NULLIF($3,'')::uuid,$4,'SERVICE','CONFIRMED',m.default_currency_code,$5,0,$6,0,$7,now(),
+		       (SELECT id FROM locations WHERE merchant_id=$2::uuid AND shop_id=$8::uuid AND is_active ORDER BY CASE location_type WHEN 'SHOP' THEN 0 ELSE 1 END,id LIMIT 1)
+		  FROM merchants m WHERE m.id=$2::uuid`, orderID, claims.MerchantID, customerID, payload.OrderNumber, additional, tax, total, payload.ShopID); err != nil {
 		return dto.OperationResult{}, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO order_lines(merchant_id,order_id,line_number,description,quantity,unit_price,discount_amount,tax_amount,line_total) VALUES($1::uuid,$2::uuid,1,'Repair service',1,$3,0,$4,$5)`, claims.MerchantID, orderID, additional, tax, total); err != nil {
@@ -2422,6 +2476,9 @@ func (r *Repository) applyRepairTicketOperation(ctx context.Context, tx pgx.Tx, 
 		}
 		item.IssueDescription = strings.TrimSpace(item.Issues[0])
 		issuesJSON, _ := json.Marshal(item.Issues)
+		if item.Conditions == nil {
+			item.Conditions = make([]string, 0)
+		}
 		conditionsJSON, _ := json.Marshal(item.Conditions)
 		var waitingStart, waitingEnd string
 		var waitingDays int
@@ -2492,6 +2549,13 @@ func (r *Repository) applyRepairTicketOperation(ctx context.Context, tx pgx.Tx, 
 	}
 	version := int64(1)
 	return dto.OperationResult{ClientOperationID: operation.ClientOperationID, ServerOperationID: serverID, Status: "APPLIED", ServerSequence: &sequence, EntityVersion: &version, ServerPayload: resultPayload}, nil
+}
+
+func syncText(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func nullableSyncString(value *string) any {
@@ -2912,14 +2976,14 @@ func (r *Repository) applyRepairPartOperation(ctx context.Context, tx pgx.Tx, cl
 			}
 		}
 	}
-	var repairTotal string
-	if err := tx.QueryRow(ctx, `SELECT total_cost::text FROM repair_orders WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, payload.RepairOrderID).Scan(&repairTotal); err != nil {
+	settlement, err := servicespostgres.SettleRepairPayment(ctx, tx, claims.MerchantID, payload.RepairOrderID)
+	if err != nil {
 		return dto.OperationResult{}, err
 	}
 	resultPayload, err := json.Marshal(map[string]any{
 		"id": operation.EntityID, "shop_id": payload.ShopID, "repair_order_id": payload.RepairOrderID,
 		"work_item_id": payload.WorkItemID, "variant_id": payload.VariantID, "customer_supplied_part_id": payload.CustomerSuppliedPartID,
-		"quantity": payload.Quantity, "unit_price": actualUnitPrice, "status": status, "repair_total": repairTotal,
+		"quantity": payload.Quantity, "unit_price": actualUnitPrice, "status": status, "repair_total": settlement.Total,
 	})
 	if err != nil {
 		return dto.OperationResult{}, err
@@ -2967,8 +3031,8 @@ func (r *Repository) applyRepairPaymentOperation(ctx context.Context, tx pgx.Tx,
 	if existing {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "ALREADY_EXISTS", "The repair payment identifier is already in use.")
 	}
-	var totalCost, paid, serviceOrderID, orderIDCanonical string
-	if err := tx.QueryRow(ctx, `SELECT ro.total_cost::text,COALESCE((SELECT SUM(p.amount) FROM repair_payment_allocations a JOIN payments p ON p.merchant_id=a.merchant_id AND p.id=a.payment_id WHERE a.merchant_id=ro.merchant_id AND a.repair_order_id=ro.id AND p.status='CAPTURED'),0)::text,ro.service_order_id,so.order_id FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2::uuid FOR UPDATE`, claims.MerchantID, payload.RepairOrderID).Scan(&totalCost, &paid, &serviceOrderID, &orderIDCanonical); err != nil {
+	var totalCost, paid, orderIDCanonical string
+	if err := tx.QueryRow(ctx, `SELECT ro.total_cost::text,COALESCE((SELECT SUM(p.amount-COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.merchant_id=p.merchant_id AND rf.payment_id=p.id AND rf.status='SUCCEEDED'),0)) FROM repair_payment_allocations a JOIN payments p ON p.merchant_id=a.merchant_id AND p.id=a.payment_id WHERE a.merchant_id=ro.merchant_id AND a.repair_order_id=ro.id AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')),0)::text,so.order_id FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2::uuid FOR UPDATE`, claims.MerchantID, payload.RepairOrderID).Scan(&totalCost, &paid, &orderIDCanonical); err != nil {
 		return dto.OperationResult{}, err
 	}
 	totalValue, _ := strconv.ParseFloat(totalCost, 64)
@@ -2996,7 +3060,6 @@ func (r *Repository) applyRepairPaymentOperation(ctx context.Context, tx pgx.Tx,
 			return dto.OperationResult{}, err
 		}
 		if onlyWorkItem == "" {
-			_, _ = tx.Exec(ctx, `DELETE FROM repair_payment_allocations WHERE merchant_id=$1::uuid AND payment_id=$2::uuid; DELETE FROM payments WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, operation.EntityID)
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "PAYMENT_ALLOCATION_REQUIRED", "Multi-device repair payments require work-item allocations.")
 		}
 		payload.Allocations = append(payload.Allocations, struct {
@@ -3011,7 +3074,6 @@ func (r *Repository) applyRepairPaymentOperation(ctx context.Context, tx pgx.Tx,
 		workItemID := strings.TrimSpace(allocation.WorkItemID)
 		allocationAmount = math.Round(allocationAmount*100) / 100
 		if parseErr != nil || math.IsNaN(allocationAmount) || math.IsInf(allocationAmount, 0) || allocationAmount <= 0 || seenAllocations[workItemID] {
-			_, _ = tx.Exec(ctx, `DELETE FROM service_work_item_payment_allocations WHERE merchant_id=$1::uuid AND payment_id=$2::uuid; DELETE FROM repair_payment_allocations WHERE merchant_id=$1::uuid AND payment_id=$2::uuid; DELETE FROM payments WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, operation.EntityID)
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYMENT_ALLOCATION", "A payment allocation is invalid or references another ticket.")
 		}
 		var allocationBalance float64
@@ -3031,7 +3093,6 @@ func (r *Repository) applyRepairPaymentOperation(ctx context.Context, tx pgx.Tx,
 			return dto.OperationResult{}, balanceErr
 		}
 		if errors.Is(balanceErr, pgx.ErrNoRows) || allocationAmount-allocationBalance > 0.021 {
-			_, _ = tx.Exec(ctx, `DELETE FROM service_work_item_payment_allocations WHERE merchant_id=$1::uuid AND payment_id=$2::uuid; DELETE FROM repair_payment_allocations WHERE merchant_id=$1::uuid AND payment_id=$2::uuid; DELETE FROM payments WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, operation.EntityID)
 			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYMENT_ALLOCATION", "A payment allocation is invalid, exceeds the work-item balance, or references another ticket.")
 		}
 		seenAllocations[workItemID] = true
@@ -3041,49 +3102,17 @@ func (r *Repository) applyRepairPaymentOperation(ctx context.Context, tx pgx.Tx,
 		}
 	}
 	if math.Abs(allocated-amount) > 0.005 {
-		_, _ = tx.Exec(ctx, `DELETE FROM service_work_item_payment_allocations WHERE merchant_id=$1::uuid AND payment_id=$2::uuid; DELETE FROM repair_payment_allocations WHERE merchant_id=$1::uuid AND payment_id=$2::uuid; DELETE FROM payments WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, operation.EntityID)
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYMENT_ALLOCATION", "Work-item allocations must equal the payment amount.")
 	}
-	newPaid := paidValue + amount
-	newStatus := "UNPAID"
-	if newPaid > 0 {
-		newStatus = "DEPOSIT_PAID"
-	}
-	if newPaid+0.005 >= totalValue && totalValue > 0 {
-		newStatus = "PAID"
-	}
-	if _, err := tx.Exec(ctx, `UPDATE repair_orders SET deposit_paid=$3,payment_status=$4,status=CASE WHEN $5='PAID' THEN 'COMPLETED' ELSE status END,completed_at=CASE WHEN $5='PAID' THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, payload.RepairOrderID, fmt.Sprintf("%.2f", newPaid), newStatus, newStatus); err != nil {
+	settlement, err := servicespostgres.SettleRepairPayment(ctx, tx, claims.MerchantID, payload.RepairOrderID)
+	if err != nil {
 		return dto.OperationResult{}, err
-	}
-	canonicalTarget := "PENDING_PAYMENT"
-	if newStatus == "PAID" {
-		canonicalTarget = "FULFILLED"
-	}
-	if err := advanceCanonicalOrderStatus(ctx, tx, claims.MerchantID, orderIDCanonical, canonicalTarget); err != nil {
-		return dto.OperationResult{}, err
-	}
-	if newStatus == "PAID" {
-		if _, err := tx.Exec(ctx, `UPDATE service_orders SET status='COMPLETED',completed_at=COALESCE(completed_at,now()) WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, serviceOrderID); err != nil {
-			return dto.OperationResult{}, err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,entered_quantity,order_line_id,event_key)
-			SELECT ol.merchant_id,ol.variant_id,'SALE',o.fulfillment_location_id,convert_unit_quantity(ol.merchant_id,ol.quantity,ol.unit_id,pv.base_unit_id),ol.unit_id,ol.quantity,ol.id,'repair-order-line:'||ol.id
-			FROM order_lines ol JOIN orders o ON o.merchant_id=ol.merchant_id AND o.id=ol.order_id JOIN product_variants pv ON pv.merchant_id=ol.merchant_id AND pv.id=ol.variant_id
-			WHERE ol.merchant_id=$1::uuid AND ol.order_id=$2::uuid AND pv.is_stock_tracked AND o.status='FULFILLED' AND NOT EXISTS (SELECT 1 FROM inventory_movements im WHERE im.merchant_id=ol.merchant_id AND im.order_line_id=ol.id AND im.movement_type='SALE')`, claims.MerchantID, orderIDCanonical); err != nil {
-			return dto.OperationResult{}, err
-		}
 	}
 	resultPayload, err := json.Marshal(map[string]any{
 		"id": operation.EntityID, "shop_id": payload.ShopID, "repair_order_id": payload.RepairOrderID,
 		"kind": payload.Kind, "method": payload.Method, "status": "CAPTURED", "amount": amountText,
 		"allocations":    payload.Allocations,
-		"payment_status": newStatus, "deposit_paid": fmt.Sprintf("%.2f", newPaid),
-		"parent_status": func() string {
-			if newStatus == "PAID" {
-				return "COMPLETED"
-			}
-			return ""
-		}(),
+		"payment_status": settlement.PaymentStatus, "deposit_paid": settlement.Paid, "parent_status": settlement.Status,
 	})
 	if err != nil {
 		return dto.OperationResult{}, err
@@ -3112,13 +3141,13 @@ func (r *Repository) applyDeliveryOperation(ctx context.Context, tx pgx.Tx, clai
 	if err := validateDeliveryPayload(payload, *operation.ShopID); err != nil {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYLOAD", "A delivery needs a matching shop, name, and contact info.")
 	}
-	if operation.OperationType == "UPDATE" {
+	if operation.OperationType != "CREATE" {
 		var merchant bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM membership_roles mr JOIN roles r ON r.merchant_id=mr.merchant_id AND r.id=mr.role_id WHERE mr.merchant_id=$1::uuid AND mr.membership_id=$2::uuid AND lower(r.code)=ANY($3::text[]))`, claims.MerchantID, claims.MembershipID, []string{"owner", "merchant"}).Scan(&merchant); err != nil {
 			return dto.OperationResult{}, err
 		}
 		if !merchant {
-			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "FORBIDDEN", "Merchant owner access is required to edit delivery options.")
+			return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "FORBIDDEN", "Merchant owner access is required to edit or remove delivery options.")
 		}
 	}
 	if claims.MembershipID != "" && !claims.PlatformAdmin {
@@ -3205,25 +3234,6 @@ func validateDeliveryPayload(payload deliverySyncPayload, expectedShopID string)
 	return nil
 }
 
-func insertRejected(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, deviceID, sessionID string, operation dto.Operation, code, message string) (dto.OperationResult, error) {
-	return insertRejectedWithPayload(ctx, tx, claims, deviceID, sessionID, operation, code, message, nil)
-}
-
-func insertRejectedWithPayload(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, deviceID, sessionID string, operation dto.Operation, code, message string, serverPayload json.RawMessage) (dto.OperationResult, error) {
-	var serverID string
-	var sequence int64
-	if err := tx.QueryRow(ctx, `
-		INSERT INTO sync_operations(merchant_id,device_id,session_id,client_operation_id,entity_type,entity_id,operation_type,base_version,payload_hash,dependency_client_operation_id,status,payload,result_payload)
-		VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6::uuid,$7,$8,$9,$10,'REJECTED',$11::jsonb,$12::jsonb)
-		RETURNING id,server_sequence`, claims.MerchantID, deviceID, sessionID, operation.ClientOperationID, operation.EntityType, operation.EntityID, operation.OperationType, operation.BaseVersion, operation.PayloadHash, nilIfEmpty(operation.DependencyOperationID), operation.Payload, serverPayload).Scan(&serverID, &sequence); err != nil {
-		return dto.OperationResult{}, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO sync_logs(merchant_id,device_id,operation_id,level,message,details) VALUES($1::uuid,$2::uuid,$3::uuid,'WARN',$4,$5::jsonb)`, claims.MerchantID, deviceID, serverID, message, fmt.Sprintf(`{"code":%q}`, code)); err != nil {
-		return dto.OperationResult{}, err
-	}
-	return dto.OperationResult{ClientOperationID: operation.ClientOperationID, ServerOperationID: serverID, Status: "REJECTED", Code: code, Message: message, ServerSequence: &sequence, ServerPayload: serverPayload}, nil
-}
-
 func insertConflict(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, deviceID, sessionID string, operation dto.Operation, currentVersion int64, serverPayload json.RawMessage) (dto.OperationResult, error) {
 	var serverID string
 	var sequence int64
@@ -3287,6 +3297,15 @@ func (r *Repository) ResolveConflict(ctx context.Context, claims *authdto.Claims
 	}
 	if entityType != "SHOP_SETTINGS" {
 		return dto.ConflictResolution{}, app.NewError("UNSUPPORTED_CONFLICT", "Conflict resolution is not enabled for this entity type.", 409)
+	}
+	if !claims.PlatformAdmin {
+		var allowed bool
+		if err := tx.QueryRow(ctx, `SELECT app_has_permission('membership.manage')`).Scan(&allowed); err != nil {
+			return dto.ConflictResolution{}, err
+		}
+		if !allowed {
+			return dto.ConflictResolution{}, app.NewError("FORBIDDEN", "Only a manager or owner can change shop settings.", 403)
+		}
 	}
 	if claims.MembershipID != "" && !claims.PlatformAdmin {
 		var assignedShop *string

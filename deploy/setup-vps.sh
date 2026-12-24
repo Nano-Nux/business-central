@@ -83,6 +83,7 @@ fi
 
 mkdir -p "$APP_ROOT/bin" "$APP_ROOT/releases" "$CONFIG_ROOT" "$CLOUDFLARED_ROOT" \
   "$HDD_ROOT/bundles" \
+  "$HDD_ROOT/backups" \
   "$HDD_ROOT/postgresql/data" \
   "$HDD_ROOT/seaweedfs/master" \
   "$HDD_ROOT/seaweedfs/volume" \
@@ -90,6 +91,9 @@ mkdir -p "$APP_ROOT/bin" "$APP_ROOT/releases" "$CONFIG_ROOT" "$CLOUDFLARED_ROOT"
   "$HDD_ROOT/seaweedfs/filer"
 chown -R postgres:postgres "$HDD_ROOT/postgresql"
 chown -R seaweedfs:seaweedfs "$HDD_ROOT/seaweedfs"
+# Merchant backups hold private data: only the backend may read or write them.
+chown business-central:business-central "$HDD_ROOT/backups"
+chmod 0700 "$HDD_ROOT/backups"
 chmod 0750 "$CONFIG_ROOT"
 chown root:cloudflared "$CLOUDFLARED_ROOT"
 chmod 0750 "$CLOUDFLARED_ROOT"
@@ -101,6 +105,13 @@ chmod 0750 "$CLOUDFLARED_ROOT"
 # when Cloudflare is configured later.
 mkdir -p /etc/nginx/http.d
 cat > /etc/nginx/http.d/business-central.conf <<EOF
+# The Cloudflare tunnel connects from this machine. Take the visitor's address
+# from its header, or every visitor would share one login limit. Other
+# connections keep their own address, so the header cannot be faked from outside.
+set_real_ip_from 127.0.0.1;
+set_real_ip_from ::1;
+real_ip_header CF-Connecting-IP;
+
 server {
   listen ${PUBLIC_HTTP_BIND}:${PUBLIC_HTTP_PORT} default_server;
   server_name _;
@@ -255,6 +266,7 @@ if [ ! -f "$BACKEND_ENV" ]; then
     printf 'export SEAWEEDFS_FILER_URL=%s\n' "$(quote_for_shell http://127.0.0.1:8888)"
     printf 'export SEAWEEDFS_FILER_AUTHORIZATION=%s\n' "$(quote_for_shell "${SEAWEEDFS_FILER_AUTHORIZATION:-}")"
     printf 'export PORTAL_BUNDLES_DIR=%s\n' "$(quote_for_shell "$HDD_ROOT/bundles")"
+    printf 'export BACKUPS_DIR=%s\n' "$(quote_for_shell "$HDD_ROOT/backups")"
     printf 'export JWT_SECRET=%s\n' "$(quote_for_shell "$jwt_secret")"
     printf 'export ACCESS_TOKEN_TTL=%s\n' "$(quote_for_shell 24h)"
     printf 'export REFRESH_TOKEN_TTL=%s\n' "$(quote_for_shell 336h)"

@@ -1,6 +1,9 @@
 package dto
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type PriceList struct {
 	ID           string `json:"id"`
@@ -58,6 +61,9 @@ type Promotion struct {
 	IsActive        bool       `json:"is_active"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+	// Products limits the promotion to these items; empty means every item. Only
+	// the list carries it, so that a device can work out a discount offline.
+	Products json.RawMessage `json:"products,omitempty"`
 }
 
 type PromotionCode struct {

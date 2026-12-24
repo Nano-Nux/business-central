@@ -1,7 +1,7 @@
 import { patch, NetworkUnavailableError } from "./api";
 import { queueDeferredMutation } from "./offline-deferred";
 import { putCachedResource, type OfflineScope } from "./offline-db";
-import { randomUuid } from "./random-uuid";
+import { withAttemptKey } from "./attempt-key";
 import type { DeliveryPaymentStatus, TransactionHistoryDetail } from "./types";
 
 // Older saved detail responses predate the separate delivery field. Their POS
@@ -43,14 +43,17 @@ export async function updateDeliveryPayment(
   if (!order) throw new Error("An order is required.");
   if (detail.delivery_payment_pending)
     throw new Error("Synchronize the pending delivery change before editing again.");
-  const body = {
+  const change = {
     delivery_payment_status: status,
     expected_status: order.delivery_payment_status,
-    idempotency_key: randomUuid(),
   };
   const path = `/pos/orders/${order.id}/delivery-payment`;
+  let body = { ...change, idempotency_key: "" };
   try {
-    await patch(path, body);
+    await withAttemptKey(path, change, (idempotency_key) => {
+      body = { ...change, idempotency_key };
+      return patch(path, body);
+    });
     return "Delivery payment updated.";
   } catch (error) {
     if (!(error instanceof NetworkUnavailableError) || !scope) throw error;

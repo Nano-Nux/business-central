@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	posdomain "business-central-backend/internal/pos/domain"
 	"context"
 	"encoding/json"
 	"errors"
@@ -132,10 +133,11 @@ func (r *Repository) CreateDraft(ctx context.Context, in outbound.DraftInput) (o
 	}
 	orderID := uuid.NewString()
 	var orderNumber string
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, g.MerchantID+":telegram-order-number"); err != nil {
-		return outbound.DraftResult{}, app.Internal(err)
-	}
-	err = tx.QueryRow(ctx, `SELECT 'TG-'||to_char(now(),'YYYYMMDD')||'-'||lpad((count(*)+1)::text,4,'0') FROM orders WHERE merchant_id=$1::uuid AND channel='TELEGRAM' AND created_at::date=current_date`, g.MerchantID).Scan(&orderNumber)
+	// The counter only moves forward, so a deleted order never frees its number.
+	err = tx.QueryRow(ctx, `INSERT INTO document_sequences AS s(merchant_id,document_type,prefix,padding,next_number)
+		SELECT $1::uuid,'TELEGRAM_ORDER','TG-',4,2+GREATEST(count(*),COALESCE(max(substring(order_number FROM '^TG-[0-9]{8}-([0-9]{1,9})$')::bigint),0)) FROM orders WHERE merchant_id=$1::uuid AND channel='TELEGRAM'
+		ON CONFLICT(merchant_id,document_type) DO UPDATE SET next_number=s.next_number+1
+		RETURNING 'TG-'||to_char(now(),'YYYYMMDD')||'-'||lpad((next_number-1)::text,GREATEST(4,length((next_number-1)::text)),'0')`, g.MerchantID).Scan(&orderNumber)
 	if err != nil {
 		return outbound.DraftResult{}, app.Internal(err)
 	}
@@ -145,7 +147,9 @@ func (r *Repository) CreateDraft(ctx context.Context, in outbound.DraftInput) (o
 		name = &customerName
 	}
 	var customerID string
-	err = tx.QueryRow(ctx, `INSERT INTO customers(merchant_id,customer_number,customer_type,display_name,metadata) VALUES($1,'TG-'||$2::text,'GUEST',$3,'{"source":"TELEGRAM","label":"Online-Telegram-Customer"}'::jsonb) RETURNING id`, g.MerchantID, orderID, customerName).Scan(&customerID)
+	// One Telegram user ordering for the same name is one customer.
+	err = tx.QueryRow(ctx, `INSERT INTO customers AS cu(merchant_id,customer_number,customer_type,display_name,metadata) VALUES($1,'TG-'||left(md5($2::bigint::text||':'||lower($3::text)),16),'GUEST',$3,'{"source":"TELEGRAM","label":"Online-Telegram-Customer"}'::jsonb)
+		ON CONFLICT(merchant_id,customer_number) DO UPDATE SET updated_at=now() RETURNING id`, g.MerchantID, in.UserID, customerName).Scan(&customerID)
 	if err != nil {
 		return outbound.DraftResult{}, app.Internal(err)
 	}
@@ -158,10 +162,26 @@ func (r *Repository) CreateDraft(ctx context.Context, in outbound.DraftInput) (o
 		return outbound.DraftResult{}, app.Internal(err)
 	}
 	order := tdto.Order{ID: orderID, MerchantID: g.MerchantID, ShopID: g.ShopID, ConnectionID: g.ID, GroupTitle: g.GroupTitle, OrderNumber: orderNumber, Status: "DRAFT", PaymentStatus: "Pending", CurrencyCode: items[0].currency, CustomerName: name, Items: []tdto.OrderItem{}, TelegramUserID: in.UserID, TelegramChatID: in.ChatID, CreatedAt: time.Now().UTC(), ExpiresAt: in.ExpiresAt}
+	// Telegram orders follow the shop's tax setting, exactly like the POS.
+	var taxRate float64
+	if err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT CASE WHEN include_tax THEN tax_rate ELSE 0 END FROM payment_settings WHERE merchant_id=$1::uuid AND shop_id=$2::uuid),0)::float8`, g.MerchantID, g.ShopID).Scan(&taxRate); err != nil {
+		return outbound.DraftResult{}, app.Internal(err)
+	}
+	gross := make([]float64, len(items))
+	subtotal := 0.0
+	for index, item := range items {
+		price, parseErr := strconv.ParseFloat(item.price, 64)
+		if parseErr != nil {
+			return outbound.DraftResult{}, app.Internal(parseErr)
+		}
+		gross[index] = posdomain.Money(item.quantity * price)
+		subtotal = posdomain.Money(subtotal + gross[index])
+	}
+	taxes := posdomain.Apportion(posdomain.Money(subtotal*taxRate/100), gross)
 	for index, item := range items {
 		quantity := strconv.FormatFloat(item.quantity, 'f', 6, 64)
 		var lineTotal string
-		err = tx.QueryRow(ctx, `INSERT INTO order_lines(id,merchant_id,order_id,line_number,variant_id,unit_id,description,quantity,unit_price,line_total) VALUES($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9::numeric,round($8::numeric*$9::numeric,2)) RETURNING line_total::text`, item.lineID, g.MerchantID, orderID, index+1, item.variantID, item.unitID, item.name, quantity, item.price).Scan(&lineTotal)
+		err = tx.QueryRow(ctx, `INSERT INTO order_lines(id,merchant_id,order_id,line_number,variant_id,unit_id,description,quantity,unit_price,tax_amount,line_total) VALUES($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9::numeric,$10::numeric,$11::numeric+$10::numeric) RETURNING (line_total-tax_amount)::text`, item.lineID, g.MerchantID, orderID, index+1, item.variantID, item.unitID, item.name, quantity, item.price, taxes[index], gross[index]).Scan(&lineTotal)
 		if err != nil {
 			return outbound.DraftResult{}, app.Internal(err)
 		}
@@ -173,7 +193,7 @@ func (r *Repository) CreateDraft(ctx context.Context, in outbound.DraftInput) (o
 		}
 		order.Items = append(order.Items, tdto.OrderItem{LineNumber: index + 1, VariantID: item.variantID, SKU: item.sku, Description: item.name, Quantity: quantity, UnitPrice: item.price, LineTotal: lineTotal})
 	}
-	err = tx.QueryRow(ctx, `UPDATE orders SET subtotal=(SELECT sum(line_total) FROM order_lines WHERE merchant_id=$1::uuid AND order_id=$2::uuid),grand_total=(SELECT sum(line_total) FROM order_lines WHERE merchant_id=$1::uuid AND order_id=$2::uuid) WHERE merchant_id=$1::uuid AND id=$2::uuid RETURNING grand_total::text`, g.MerchantID, orderID).Scan(&order.GrandTotal)
+	err = tx.QueryRow(ctx, `UPDATE orders o SET subtotal=l.total-l.tax,tax_total=l.tax,grand_total=l.total FROM (SELECT sum(line_total) AS total,sum(tax_amount) AS tax FROM order_lines WHERE merchant_id=$1::uuid AND order_id=$2::uuid) l WHERE o.merchant_id=$1::uuid AND o.id=$2::uuid RETURNING o.grand_total::text`, g.MerchantID, orderID).Scan(&order.GrandTotal)
 	if err != nil {
 		return outbound.DraftResult{}, app.Internal(err)
 	}

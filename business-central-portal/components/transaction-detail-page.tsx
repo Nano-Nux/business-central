@@ -108,22 +108,26 @@ export function TransactionDetailPage({ id }: { id: string }) {
     }
   }
 
+  const hasRefund = refunds.some((refund) => !["FAILED", "CANCELLED"].includes(refund.status));
   const correctionDisabled =
+    hasRefund ||
     paymentBusy ||
     deleteBusy ||
     shopMismatch ||
     !!detail.delivery_payment_pending ||
     !can("tenant.write") ||
     !order?.updated_at;
-  const correctionReason = shopMismatch
-    ? "Select this transaction's shop to edit or delete it."
-    : detail.delivery_payment_pending
-      ? "Synchronize the pending delivery update before editing or deleting this transaction."
-      : !can("tenant.write")
-        ? "Editing and deleting transactions requires tenant.write permission."
-        : !order?.updated_at
-          ? "This transaction response is missing its update timestamp. Update or restart the backend, then refresh this transaction."
-          : "";
+  const correctionReason = hasRefund
+    ? "This sale has a refund, so it can no longer be edited or deleted."
+    : shopMismatch
+      ? "Select this transaction's shop to edit or delete it."
+      : detail.delivery_payment_pending
+        ? "Synchronize the pending delivery update before editing or deleting this transaction."
+        : !can("tenant.write")
+          ? "Editing and deleting transactions requires tenant.write permission."
+          : !order?.updated_at
+            ? "This transaction response is missing its update timestamp. Update or restart the backend, then refresh this transaction."
+            : "";
   async function corrected() {
     if (offline.scope)
       await invalidateTransactionResources(offline.scope, id).catch(() => undefined);

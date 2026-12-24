@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isMerchantOnlyPath,
   formatPosModeName,
   getFilteredNavigationGroups,
   getLandingPageOptions,
@@ -419,5 +420,13 @@ describe("navigation engine", () => {
         expect.objectContaining({ href: "/automations" }),
       ]),
     );
+  });
+
+  it("keeps owner pages closed when their address is typed by hand", () => {
+    for (const path of ["/reports", "/pricing", "/products", "/settings/staff", "/products/1/edit"])
+      expect(isMerchantOnlyPath(path, "SIMPLE"), path).toBe(true);
+    for (const path of ["/pos", "/invoices", "/settings", "/settings/profile"])
+      expect(isMerchantOnlyPath(path, "SIMPLE"), path).toBe(false);
+    expect(isMerchantOnlyPath("/catalog", "NANO")).toBe(false);
   });
 });

@@ -13,15 +13,17 @@ import { useAuth } from "./auth";
 import { usingFullyOfflineNativeDatabase } from "./native-database";
 import {
   discardOfflineOperation,
-  discardOfflineOperations,
   getMetadata,
   isIndexedDbAvailable,
   listOperations,
+  payloadHash,
   retryOfflineOperation,
   retryOfflineOperations,
+  updateOperation,
   type OfflineOperation,
   type OfflineScope,
 } from "./offline-db";
+import type { OfflineCheckoutReview } from "./offline-checkout";
 import { resolvePortalConflict, synchronizePortal, type SyncSummary } from "./portal-sync";
 import { inspectOfflineStorage, type OfflineStorageStatus } from "./offline-storage";
 import { removeProjectedRepair } from "./offline-repairs";
@@ -50,8 +52,7 @@ type OfflineValue = {
   retryOperation: (operation: OfflineOperation) => Promise<void>;
   discardOperation: (operation: OfflineOperation) => Promise<void>;
   retryAllUnsuccessful: () => Promise<void>;
-  discardAllUnsuccessful: () => Promise<void>;
-  discardFailingOperations: () => Promise<void>;
+  reviewCheckout: (operation: OfflineOperation, review: OfflineCheckoutReview) => Promise<void>;
   clearLastError: () => void;
   refresh: () => Promise<void>;
 };
@@ -217,48 +218,20 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     }
   }, [operations, refresh, status, syncNow]);
 
-  const discardAllUnsuccessful = useCallback(async () => {
-    if (!scope) return;
-    const unsuccessful = operations.filter((op) =>
-      ["FAILED", "REJECTED", "CONFLICT", "BLOCKED"].includes(op.status),
-    );
-    if (unsuccessful.length === 0) return;
-    await discardOfflineOperations(scope, unsuccessful);
-    for (const op of unsuccessful) {
-      if (op.entityType === "REPAIR_ORDER") {
-        await removeProjectedRepair(scope, op.entityId, op.shopId).catch(() => {});
-      }
-    }
-    setLastError("");
-    setConsecutiveSyncErrors(0);
-    await refresh();
-    window.dispatchEvent(new Event("bc-resource-refresh"));
-  }, [operations, refresh, scope]);
-
-  const discardFailingOperations = useCallback(async () => {
-    if (!scope) return;
-    const failing = operations.filter(
-      (op) =>
-        op.status === "FAILED" ||
-        (op.retryCount ?? 0) >= 5 ||
-        ["REJECTED", "CONFLICT", "BLOCKED"].includes(op.status),
-    );
-    if (failing.length === 0) {
-      setLastError("");
-      setConsecutiveSyncErrors(0);
-      return;
-    }
-    await discardOfflineOperations(scope, failing);
-    for (const op of failing) {
-      if (op.entityType === "REPAIR_ORDER") {
-        await removeProjectedRepair(scope, op.entityId, op.shopId).catch(() => {});
-      }
-    }
-    setLastError("");
-    setConsecutiveSyncErrors(0);
-    await refresh();
-    window.dispatchEvent(new Event("bc-resource-refresh"));
-  }, [operations, refresh, scope]);
+  const reviewCheckout = useCallback(
+    async (operation: OfflineOperation, review: OfflineCheckoutReview) => {
+      const previous = (operation.payload.review ?? {}) as OfflineCheckoutReview;
+      const payload = { ...operation.payload, review: { ...previous, ...review } };
+      await updateOperation(operation.operationId, {
+        payload,
+        payloadHash: await payloadHash(payload),
+      });
+      await retryOfflineOperation(operation);
+      await refresh();
+      if (navigator.onLine && status !== "offline") await syncNow();
+    },
+    [refresh, status, syncNow],
+  );
 
   const clearLastError = useCallback(() => {
     setLastError("");
@@ -394,8 +367,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       retryOperation,
       discardOperation,
       retryAllUnsuccessful,
-      discardAllUnsuccessful,
-      discardFailingOperations,
+      reviewCheckout,
       clearLastError,
       refresh,
     }),
@@ -415,8 +387,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       retryOperation,
       discardOperation,
       retryAllUnsuccessful,
-      discardAllUnsuccessful,
-      discardFailingOperations,
+      reviewCheckout,
       clearLastError,
       refresh,
     ],

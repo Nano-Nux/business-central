@@ -31,10 +31,19 @@ import { BarcodeScanner } from "./barcode-scanner";
 import { SerializedReceiptDialog } from "./serialized-receipt-dialog";
 
 export function StockAssetsPage() {
+  const { currentShop } = useShop();
+  if (!currentShop) return <Loading />;
+  // Remount per shop so another shop's stock is never shown while loading.
+  return <ShopStockAssetsPage key={currentShop.id} shop={currentShop} />;
+}
+
+function ShopStockAssetsPage({ shop }: { shop: Shop }) {
   const { t } = useTranslation();
   const { isMerchant } = useAuth();
   const [receiving, setReceiving] = useState(false);
-  const assets = useResource<StockAsset>("/inventory/assets?page_index=0&page_size=500");
+  const assets = useResource<StockAsset>(
+    `/inventory/assets?page_index=0&page_size=500&shop_id=${encodeURIComponent(shop.id)}`,
+  );
   const [query, setQuery] = useState("");
   const [assetFilter, setAssetFilter] = useState("ALL");
   const [assetSort, setAssetSort] = useState("PRODUCT_ASC");
@@ -110,7 +119,7 @@ export function StockAssetsPage() {
   return (
     <>
       <PageHeader
-        eyebrow={t("nav.inventory")}
+        eyebrow={`${t("nav.inventory")} · ${shop.name}`}
         title={t("inventory.stock_assets_title")}
         description={t("inventory.stock_assets_desc")}
         action={
@@ -278,11 +287,17 @@ export function StockAssetsPage() {
 }
 
 export function MovementsPage() {
+  const { currentShop } = useShop();
+  if (!currentShop) return <Loading />;
+  // Remount per shop so another shop's stock is never shown while loading.
+  return <ShopMovementsPage key={currentShop.id} shop={currentShop} />;
+}
+
+function ShopMovementsPage({ shop }: { shop: Shop }) {
   const { t } = useTranslation();
   const { merchant, isMerchant } = useAuth();
-  const { currentShop } = useShop();
   const { data, loading, error } = useResource<Movement>(
-    "/inventory/movements?page_index=0&page_size=200",
+    `/inventory/movements?page_index=0&page_size=200&shop_id=${encodeURIComponent(shop.id)}`,
   );
   const variants = useResource<Variant>("/pos/catalog?page_index=0&page_size=500");
   const locations = useResource<Location>("/inventory/locations?page_index=0&page_size=200");
@@ -323,7 +338,7 @@ export function MovementsPage() {
   return (
     <>
       <PageHeader
-        eyebrow={t("nav.inventory")}
+        eyebrow={`${t("nav.inventory")} · ${shop.name}`}
         title={t("inventory.stock_history_title")}
         description={t("inventory.stock_history_desc")}
         action={
@@ -393,7 +408,7 @@ export function MovementsPage() {
             <tbody>
               {pagination.pageItems.map((item) => (
                 <tr key={item.id}>
-                  <td>{formatShopDateTime(item.occurred_at, currentShop?.timezone)}</td>
+                  <td>{formatShopDateTime(item.occurred_at, shop.timezone)}</td>
                   <td>
                     <Badge
                       tone={
@@ -783,7 +798,8 @@ export function AccountsPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button type="button"
+                      <button
+                        type="button"
                         title={t("accounts.change_password")}
                         disabled={
                           offline.status === "offline" && !usingFullyOfflineNativeDatabase()
@@ -797,7 +813,8 @@ export function AccountsPage() {
                       >
                         <Icon name="lock" size={15} />
                       </button>
-                      <button type="button"
+                      <button
+                        type="button"
                         title={user.is_active ? "Deactivate" : "Activate"}
                         disabled={
                           offline.status === "offline" && !usingFullyOfflineNativeDatabase()
