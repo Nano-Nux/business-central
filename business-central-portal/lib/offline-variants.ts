@@ -6,8 +6,10 @@ import {
   putCachedResource,
   queueOperationWithEntity,
   requestBackgroundSync,
+  updateCachedLists,
   type OfflineScope,
 } from "./offline-db";
+import { isListOfShop } from "./shop-path";
 import type { Variant } from "./types";
 
 export type VariantMutation = Pick<
@@ -61,10 +63,29 @@ export async function queueVariantCreate(
     ...items.filter((item) => item.id !== id),
     projected,
   ]);
-  await updatePosCatalogVariants(scope, (items) => [
-    ...items.filter((item) => item.id !== id),
-    projected,
-  ]);
+  const resources = await listCachedResources<Array<{ id?: string; product_id?: string }>>(scope);
+  // A shop's POS list gets the option only when that shop lists the product.
+  const listsProduct = (path: string) => {
+    const shopId = new URL(path, "http://resource.local").searchParams.get("shop_id");
+    return (
+      !shopId ||
+      resources.some(
+        (resource) =>
+          Array.isArray(resource.data) &&
+          isListOfShop(resource.path, shopId) &&
+          resource.path.includes("shop_id=") &&
+          ((resource.path.startsWith("/catalog/products?") &&
+            resource.data.some((item) => item.id === productID)) ||
+            (resource.path.startsWith("/pos/catalog?") &&
+              resource.data.some((item) => item.product_id === productID))),
+      )
+    );
+  };
+  await updateCachedLists<Variant>(
+    scope,
+    (path) => path.startsWith("/pos/catalog?") && listsProduct(path),
+    (items) => [...items.filter((item) => item.id !== id), projected],
+  );
   requestBackgroundSync();
   return operation;
 }

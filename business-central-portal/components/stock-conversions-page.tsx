@@ -13,6 +13,7 @@ import { useResource } from "@/lib/use-resource";
 import { formatQuantity } from "@/lib/currency";
 import { shopStockLocation } from "@/lib/shop-stock-location";
 import { useShop } from "@/lib/shop";
+import { forShop } from "@/lib/shop-path";
 import type { Location, Product, Variant } from "@/lib/types";
 import { Button, EmptyState, Field, Form, Loading, PageHeader } from "./ui";
 
@@ -249,14 +250,16 @@ export function StockConversionsPage() {
   const canConvert = can("tenant.write");
   const { currentShop } = useShop();
   const offline = useOffline();
-  const rules = useResource<StockConversionRule>("/inventory/stock-conversion-rules");
+  const rules = useResource<StockConversionRule>(
+    forShop("/inventory/stock-conversion-rules", currentShop?.id),
+  );
   const history = useResource<StockConversion>(
     currentShop
       ? `/inventory/stock-conversions?shop_id=${encodeURIComponent(currentShop.id)}&page_index=0&page_size=100`
       : "",
   );
   const products = useResource<Product>(
-    canSetup ? "/catalog/products?page_index=0&page_size=100" : "",
+    canSetup ? forShop("/catalog/products?page_index=0&page_size=100", currentShop?.id) : "",
     undefined,
     true,
   );

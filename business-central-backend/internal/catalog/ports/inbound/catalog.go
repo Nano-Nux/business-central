@@ -10,7 +10,8 @@ import (
 type Catalog interface {
 	CreateBarcode(context.Context, *authdto.Claims, catalogdto.BarcodeRequest) (catalogdto.Barcode, error)
 	DeleteBarcode(context.Context, *authdto.Claims, string) error
-	ListProducts(context.Context, *authdto.Claims) ([]catalogdto.Product, error)
+	AuthorizeCatalogRecord(context.Context, *authdto.Claims, string, string) error
+	ListProducts(context.Context, *authdto.Claims, string) ([]catalogdto.Product, error)
 	GetProduct(context.Context, *authdto.Claims, string) (catalogdto.Product, error)
 	CreateProduct(context.Context, *authdto.Claims, catalogdto.ProductRequest) (catalogdto.Product, error)
 	UpdateProduct(context.Context, *authdto.Claims, string, catalogdto.ProductRequest) (catalogdto.Product, error)

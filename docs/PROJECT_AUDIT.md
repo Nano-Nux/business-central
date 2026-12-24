@@ -640,6 +640,8 @@ The portal always sends the minimum amount, so users do not see this. Other API 
 
 ## Before you build the "shared products" switch
 
+> **Done (24 December 2026).** The switch is built and handles every point below; see "Product list of a shop" in `API_CONTRACT.md`. Categories, brands, units and price-list names stay shared on purpose.
+
 You plan a switch for each shop: on means the shop uses the merchant's shared products, off means it has its own private products. These things make it harder. They are not mistakes today.
 
 - **SKU and barcode are unique for the whole merchant** ([schema.sql:296](../business-central-backend/schema.sql#L296), [:297](../business-central-backend/schema.sql#L297), [:1057](../business-central-backend/schema.sql#L1057)). Two shops could not both have a private product with barcode 885001.

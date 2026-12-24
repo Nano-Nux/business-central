@@ -1,12 +1,12 @@
 import {
-  getCachedResource,
   getEntityVersion,
   listOperations,
-  putCachedResource,
   queueOperationWithEntity,
   requestBackgroundSync,
+  updateCachedLists,
   type OfflineScope,
 } from "./offline-db";
+import { isListOfShop } from "./shop-path";
 import type { Product } from "./types";
 
 export type ProductMetadataUpdate = Pick<
@@ -20,9 +20,13 @@ export type ProductMetadataUpdate = Pick<
   | "category_ids"
 >;
 
-const productsPath = "/catalog/products?page_index=0&page_size=100";
+const isProductList = (path: string) => path.startsWith("/catalog/products?");
 
-export async function queueProductCreate(scope: OfflineScope, payload: ProductMetadataUpdate) {
+export async function queueProductCreate(
+  scope: OfflineScope,
+  request: ProductMetadataUpdate & { shop_id?: string },
+) {
+  const { shop_id: shopId, ...payload } = request;
   const id = crypto.randomUUID();
   const operation = await queueOperationWithEntity(
     scope,
@@ -30,15 +34,17 @@ export async function queueProductCreate(scope: OfflineScope, payload: ProductMe
       entityType: "CATALOG_PRODUCT",
       entityId: id,
       operationType: "CREATE",
-      payload,
+      payload: request,
       baseVersion: 0,
     },
     { id, ...payload, category_names: [] },
   );
-  await updateProductCollection(scope, (items) => [
-    ...items.filter((item) => item.id !== id),
-    { id, ...payload, category_names: [] },
-  ]);
+  // Other shops may keep their own products, so only this shop's list grows now.
+  await updateCachedLists<Product>(
+    scope,
+    (path) => isProductList(path) && isListOfShop(path, shopId),
+    (items) => [...items.filter((item) => item.id !== id), { id, ...payload, category_names: [] }],
+  );
   requestBackgroundSync();
   return operation;
 }
@@ -70,7 +76,7 @@ export async function queueProductMetadataUpdate(
     },
     { ...product, ...update },
   );
-  await updateProductCollection(scope, (items) =>
+  await updateCachedLists<Product>(scope, isProductList, (items) =>
     items.map((item) => (item.id === product.id ? { ...item, ...update } : item)),
   );
   requestBackgroundSync();
@@ -101,18 +107,9 @@ export async function queueProductDelete(scope: OfflineScope, product: Product) 
     },
     { ...product, is_deleted: true },
   );
-  await updateProductCollection(scope, (items) => items.filter((item) => item.id !== product.id));
+  await updateCachedLists<Product>(scope, isProductList, (items) =>
+    items.filter((item) => item.id !== product.id),
+  );
   requestBackgroundSync();
   return operation;
-}
-
-async function updateProductCollection(
-  scope: OfflineScope,
-  update: (items: Product[]) => Product[],
-) {
-  const cached = await getCachedResource<Product[]>(scope, productsPath).catch(() => null);
-  if (!cached) return;
-  await putCachedResource(scope, productsPath, update(cached.data), cached.meta).catch(
-    () => undefined,
-  );
 }

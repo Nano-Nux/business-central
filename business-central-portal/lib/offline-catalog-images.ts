@@ -1,7 +1,7 @@
 import {
-  getCachedResource,
   listCachedResources,
   putCachedResource,
+  updateCachedLists,
   type OfflineScope,
 } from "./offline-db";
 import { queueDeferredMutation } from "./offline-deferred";
@@ -29,18 +29,14 @@ async function updateCatalogProjection(
   image: CatalogImage | undefined,
 ) {
   if (owner === "product") {
-    const path = "/catalog/products?page_index=0&page_size=100";
-    const cached = await getCachedResource<Product[]>(scope, path).catch(() => null);
-    if (cached) {
-      await putCachedResource(
-        scope,
-        path,
-        cached.data.map((item) =>
+    await updateCachedLists<Product>(
+      scope,
+      (path) => path.startsWith("/catalog/products?"),
+      (items) =>
+        items.map((item) =>
           item.id === ownerID ? { ...item, images: image ? [image] : [] } : item,
         ),
-        cached.meta,
-      );
-    }
+    );
     return;
   }
   const resources = await listCachedResources<Variant[]>(scope);

@@ -19,7 +19,7 @@ type Operations interface {
 	CreatePriceList(context.Context, *authdto.Claims, operationsdto.PriceListRequest) (operationsdto.PriceList, error)
 	UpdatePriceList(context.Context, *authdto.Claims, string, operationsdto.PriceListRequest) (operationsdto.PriceList, error)
 	DeletePriceList(context.Context, *authdto.Claims, string) error
-	ListPrices(context.Context, *authdto.Claims, string) ([]operationsdto.ProductPrice, error)
+	ListPrices(context.Context, *authdto.Claims, string, string) ([]operationsdto.ProductPrice, error)
 	UpsertPrice(context.Context, *authdto.Claims, operationsdto.ProductPriceRequest) (operationsdto.ProductPrice, error)
 	DeletePrice(context.Context, *authdto.Claims, operationsdto.ProductPriceRequest) error
 	ListPromotions(context.Context, *authdto.Claims) ([]operationsdto.Promotion, error)
@@ -42,7 +42,7 @@ type Operations interface {
 	StockIn(context.Context, *authdto.Claims, operationsdto.StockInRequest) (operationsdto.Movement, error)
 	StockOut(context.Context, *authdto.Claims, operationsdto.StockOutRequest) (operationsdto.Movement, error)
 	ReduceStock(context.Context, *authdto.Claims, operationsdto.StockReductionRequest) (operationsdto.Movement, error)
-	ListStockConversionRules(context.Context, *authdto.Claims) ([]operationsdto.StockConversionRule, error)
+	ListStockConversionRules(context.Context, *authdto.Claims, string) ([]operationsdto.StockConversionRule, error)
 	SaveStockConversionRule(context.Context, *authdto.Claims, operationsdto.StockConversionRuleRequest) (operationsdto.StockConversionRule, error)
 	ApplyStockConversion(context.Context, *authdto.Claims, operationsdto.StockConversionRequest) (operationsdto.StockConversion, error)
 	PreviewStockConversion(context.Context, *authdto.Claims, operationsdto.StockConversionRequest) (operationsdto.StockConversionPreview, error)

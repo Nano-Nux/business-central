@@ -29,13 +29,13 @@ func scanStockConversionRule(row pgx.Row) (operationsdto.StockConversionRule, er
 	return rule, err
 }
 
-func (s *Service) ListStockConversionRules(ctx context.Context, claims *authdto.Claims) ([]operationsdto.StockConversionRule, error) {
-	rows, err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
+func (s *Service) ListStockConversionRules(ctx context.Context, claims *authdto.Claims, shopID string) ([]operationsdto.StockConversionRule, error) {
+	rows, err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)), shop AS MATERIALIZED (SELECT shop_product_list($1::uuid,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid)) AS list)
 		SELECT `+stockConversionRuleColumns+` FROM stock_conversion_rules r
 		JOIN product_variants source ON source.merchant_id=r.merchant_id AND source.id=r.source_variant_id
 		JOIN product_variants destination ON destination.merchant_id=r.merchant_id AND destination.id=r.destination_variant_id
 		JOIN products p ON p.merchant_id=source.merchant_id AND p.id=source.product_id
-		CROSS JOIN scope WHERE r.merchant_id=$1::uuid ORDER BY p.name,source.name,destination.name`, claims.MerchantID, claims.IdentityID)
+		CROSS JOIN scope CROSS JOIN shop WHERE r.merchant_id=$1::uuid AND product_in_list(p.owner_shop_id,shop.list) ORDER BY p.name,source.name,destination.name`, claims.MerchantID, claims.IdentityID, claims.MembershipID, shopID)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +55,11 @@ func (s *Service) SaveStockConversionRule(ctx context.Context, claims *authdto.C
 	return writeOperation(ctx, s.pool, claims, func(tx pgx.Tx) (operationsdto.StockConversionRule, error) {
 		var rule operationsdto.StockConversionRule
 		var sameProduct, tracked, active, restricted bool
+		if listErr := database.RequireListedProduct(ctx, tx, claims.MerchantID, claims.MembershipID, "variant", request.SourceVariantID); errors.Is(listErr, pgx.ErrNoRows) {
+			return rule, app.Validation("Choose two active, stock-tracked variants of the same product.", nil)
+		} else if listErr != nil {
+			return rule, listErr
+		}
 		err := tx.QueryRow(ctx, `SELECT source.product_id=destination.product_id,
 			source.is_stock_tracked AND destination.is_stock_tracked,
 			p.is_active,
@@ -264,7 +269,7 @@ func (s *Service) PreviewStockConversion(ctx context.Context, claims *authdto.Cl
 			AND (member.shop_id IS NULL OR member.shop_id=l.shop_id)
 		LEFT JOIN inventory_balances source_balance ON source_balance.merchant_id=r.merchant_id AND source_balance.location_id=l.id AND source_balance.variant_id=r.source_variant_id
 		LEFT JOIN inventory_balances destination_balance ON destination_balance.merchant_id=r.merchant_id AND destination_balance.location_id=l.id AND destination_balance.variant_id=r.destination_variant_id
-		CROSS JOIN scope WHERE r.merchant_id=$1::uuid AND r.id=$6::uuid AND r.is_active AND $5::bigint*r.destination_quantity<=1000000`, claims.MerchantID, claims.IdentityID, claims.MembershipID, request.LocationID, request.Quantity, request.RuleID).Scan(&preview.RuleID, &preview.LocationID, &preview.SourceQuantity, &preview.DestinationQuantity, &preview.SourceBefore, &preview.SourceAfter, &preview.DestinationBefore, &preview.DestinationAfter, &enough)
+		CROSS JOIN scope WHERE r.merchant_id=$1::uuid AND r.id=$6::uuid AND r.is_active AND $5::bigint*r.destination_quantity<=1000000 AND shop_lists_product(l.merchant_id,l.shop_id,source.owner_shop_id)`, claims.MerchantID, claims.IdentityID, claims.MembershipID, request.LocationID, request.Quantity, request.RuleID).Scan(&preview.RuleID, &preview.LocationID, &preview.SourceQuantity, &preview.DestinationQuantity, &preview.SourceBefore, &preview.SourceAfter, &preview.DestinationBefore, &preview.DestinationAfter, &enough)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return preview, app.Validation("Choose an active pack rule and location in your assigned shop.", nil)
 	}

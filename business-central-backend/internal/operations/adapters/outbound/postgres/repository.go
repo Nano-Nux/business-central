@@ -225,8 +225,8 @@ func (s *Service) DeletePriceList(ctx context.Context, c *authdto.Claims, id str
 	return tx.Commit(ctx)
 }
 
-func (s *Service) ListPrices(ctx context.Context, c *authdto.Claims, priceListID string) ([]ProductPrice, error) {
-	rows, e := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT p.merchant_id,p.price_list_id,p.variant_id,p.amount::text,p.valid_from,p.valid_until,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='PRODUCT_PRICE' AND entity_id=uuid_generate_v5(uuid_ns_url(),($1||':'||p.price_list_id::text||':'||p.variant_id::text||':'||to_char(p.valid_from AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))::uuid),0) FROM product_prices p CROSS JOIN x WHERE p.merchant_id=$1::uuid AND p.price_list_id=$3 ORDER BY p.variant_id,p.valid_from`, c.MerchantID, c.IdentityID, priceListID)
+func (s *Service) ListPrices(ctx context.Context, c *authdto.Claims, priceListID, shopID string) ([]ProductPrice, error) {
+	rows, e := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)), shop AS MATERIALIZED (SELECT shop_product_list($1::uuid,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($4,'')::uuid),NULLIF($5,'')::uuid)) AS list) SELECT p.merchant_id,p.price_list_id,p.variant_id,p.amount::text,p.valid_from,p.valid_until,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='PRODUCT_PRICE' AND entity_id=uuid_generate_v5(uuid_ns_url(),($1||':'||p.price_list_id::text||':'||p.variant_id::text||':'||to_char(p.valid_from AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))::uuid),0) FROM product_prices p JOIN product_variants v ON v.merchant_id=p.merchant_id AND v.id=p.variant_id CROSS JOIN x CROSS JOIN shop WHERE p.merchant_id=$1::uuid AND p.price_list_id=$3 AND product_in_list(v.owner_shop_id,shop.list) ORDER BY p.variant_id,p.valid_from`, c.MerchantID, c.IdentityID, priceListID, c.MembershipID, shopID)
 	if e != nil {
 		return nil, e
 	}
@@ -249,6 +249,9 @@ func (s *Service) UpsertPrice(ctx context.Context, c *authdto.Claims, r ProductP
 	}
 	defer tx.Rollback(ctx)
 	if e = set(ctx, tx, c); e != nil {
+		return ProductPrice{}, e
+	}
+	if e = database.RequireListedProduct(ctx, tx, c.MerchantID, c.MembershipID, "variant", r.VariantID); e != nil {
 		return ProductPrice{}, e
 	}
 	var v ProductPrice
@@ -278,6 +281,9 @@ func (s *Service) DeletePrice(ctx context.Context, c *authdto.Claims, r ProductP
 	}
 	defer tx.Rollback(ctx)
 	if e = set(ctx, tx, c); e != nil {
+		return e
+	}
+	if e = database.RequireListedProduct(ctx, tx, c.MerchantID, c.MembershipID, "variant", r.VariantID); e != nil {
 		return e
 	}
 	res, e := tx.Exec(ctx, `DELETE FROM product_prices WHERE merchant_id=$1::uuid AND price_list_id=$2 AND variant_id=$3 AND valid_from=$4`, c.MerchantID, r.PriceListID, r.VariantID, r.ValidFrom)
@@ -391,7 +397,7 @@ func (s *Service) ListStorage(ctx context.Context, c *authdto.Claims, shopID str
 		rows, err := tx.Query(ctx, `WITH RECURSIVE financial_access AS (
 		SELECT EXISTS (SELECT 1 FROM user_memberships um JOIN membership_roles mr ON mr.merchant_id=um.merchant_id AND mr.membership_id=um.id JOIN roles role ON role.merchant_id=mr.merchant_id AND role.id=mr.role_id WHERE um.merchant_id=$1::uuid AND um.id=NULLIF($3,'')::uuid AND um.identity_id=$2::uuid AND role.code IN ('merchant','owner') AND (mr.valid_until IS NULL OR mr.valid_until>=now()) AND um.is_active) AS allowed
 	), membership_scope AS (
-		SELECT COALESCE(um.shop_id,NULLIF($4,'')::uuid) AS shop_id FROM user_memberships um WHERE um.merchant_id=$1::uuid AND um.id=NULLIF($3,'')::uuid AND um.is_active LIMIT 1
+		SELECT COALESCE(um.shop_id,NULLIF($4,'')::uuid) AS shop_id,shop_product_list($1::uuid,COALESCE(um.shop_id,NULLIF($4,'')::uuid)) AS list FROM user_memberships um WHERE um.merchant_id=$1::uuid AND um.id=NULLIF($3,'')::uuid AND um.is_active LIMIT 1
 	), category_paths AS (
 		SELECT c.id,c.merchant_id,c.name::text AS path FROM catalog_categories c WHERE c.parent_category_id IS NULL
 		UNION ALL SELECT child.id,child.merchant_id,parent.path || ' → ' || child.name FROM catalog_categories child JOIN category_paths parent ON parent.merchant_id=child.merchant_id AND parent.id=child.parent_category_id
@@ -401,7 +407,8 @@ func (s *Service) ListStorage(ctx context.Context, c *authdto.Claims, shopID str
 	FROM product_variants v JOIN products p ON p.merchant_id=v.merchant_id AND p.id=v.product_id LEFT JOIN catalog_brands b ON b.merchant_id=p.merchant_id AND b.id=p.brand_id LEFT JOIN unit_definitions u ON u.merchant_id=v.merchant_id AND u.id=v.base_unit_id LEFT JOIN catalog ON catalog.product_id=p.id CROSS JOIN membership_scope
 	LEFT JOIN LATERAL (SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=v.merchant_id AND pp.variant_id=v.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pp.valid_from DESC LIMIT 1) price ON true
 	LEFT JOIN LATERAL (SELECT CASE WHEN sum(cl.quantity_remaining)>0 THEN sum(cl.quantity_remaining*cl.unit_cost)/sum(cl.quantity_remaining) END AS amount FROM inventory_cost_layers cl JOIN locations cost_location ON cost_location.merchant_id=cl.merchant_id AND cost_location.id=cl.location_id WHERE cl.merchant_id=v.merchant_id AND cl.variant_id=v.id AND cl.quantity_remaining>0 AND (membership_scope.shop_id IS NULL OR cost_location.shop_id=membership_scope.shop_id)) cost ON true
-	CROSS JOIN financial_access WHERE v.merchant_id=$1::uuid ORDER BY p.name,v.name`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
+	CROSS JOIN financial_access WHERE v.merchant_id=$1::uuid AND (product_in_list(v.owner_shop_id,membership_scope.list)
+		OR EXISTS (SELECT 1 FROM inventory_balances held JOIN locations held_at ON held_at.merchant_id=held.merchant_id AND held_at.id=held.location_id WHERE held.merchant_id=v.merchant_id AND held.variant_id=v.id AND held_at.shop_id=membership_scope.shop_id AND held.quantity_on_hand<>0)) ORDER BY p.name,v.name`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
 		if err != nil {
 			return nil, err
 		}
@@ -1155,13 +1162,16 @@ func (s *Service) DeletePromotionCode(ctx context.Context, c *authdto.Claims, id
 }
 func (s *Service) AssignPromotionProduct(ctx context.Context, c *authdto.Claims, r PromotionProductRequest) error {
 	_, err := writeIdempotent(ctx, s.pool, c, "operations.promotion_product", app.IdempotencyKey(ctx), r, func(tx pgx.Tx) (struct{}, error) {
+		if e := database.RequireListedProduct(ctx, tx, c.MerchantID, c.MembershipID, "product", r.ProductID); e != nil {
+			return struct{}{}, e
+		}
 		_, e := tx.Exec(ctx, `INSERT INTO promotion_products(merchant_id,promotion_id,product_id,variant_id) VALUES($1::uuid,$2,$3,NULLIF($4,'')::uuid)`, c.MerchantID, r.PromotionID, r.ProductID, r.VariantID)
 		return struct{}{}, e
 	})
 	return err
 }
 func (s *Service) ListPromotionProducts(ctx context.Context, c *authdto.Claims, promotionID string) ([]PromotionProduct, error) {
-	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT pp.id,pp.promotion_id,pp.product_id,pp.variant_id,p.name,pv.name FROM promotion_products pp JOIN products p ON p.merchant_id=pp.merchant_id AND p.id=pp.product_id LEFT JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id CROSS JOIN x WHERE pp.merchant_id=$1::uuid AND pp.promotion_id=$2 ORDER BY p.name,pv.name`, c.MerchantID, promotionID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT pp.id,pp.promotion_id,pp.product_id,pp.variant_id,p.name,pv.name FROM promotion_products pp JOIN products p ON p.merchant_id=pp.merchant_id AND p.id=pp.product_id LEFT JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id CROSS JOIN x WHERE pp.merchant_id=$1::uuid AND pp.promotion_id=$2 AND shop_lists_product(pp.merchant_id,(SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($4,'')::uuid),p.owner_shop_id) ORDER BY p.name,pv.name`, c.MerchantID, promotionID, c.IdentityID, c.MembershipID)
 	if err != nil {
 		return nil, err
 	}
