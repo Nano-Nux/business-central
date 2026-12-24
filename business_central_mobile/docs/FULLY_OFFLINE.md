@@ -99,8 +99,8 @@ point. Existing ONLINE behavior remains available by selecting ONLINE in `.env`.
 
 ONLINE opens the same packaged portal on Android (hosted on iOS) and can replace it through
 [in-app updates](IN_APP_UPDATES.md); FULLY_OFFLINE never does. Cloud backup is not wired.
-The cloud prototype does not represent hosted portal state and is not a safe
-recovery path. See [backup and recovery](BACKUP_RECOVERY.md).
+The cloud class does not represent hosted portal state. Recovery uses the exported
+file. See [backup and recovery](BACKUP_RECOVERY.md).
 
 Local encrypted backup exports retain the existing schema version. An optional,
 merchant-scoped `runtime_metadata` collection now preserves replay receipts,
@@ -109,9 +109,9 @@ collection remain readable. Credentials, sessions and foreign-merchant markers
 are excluded. Owners can export a password-protected snapshot through Settings →
 Device backup and save/share the encrypted file using the device sheet. Passwords
 must contain at least 12 characters and are never stored. Device file-sheet
-acceptance is still pending. Restore UI and recovery onto a newly provisioned
-device remain open: the existing low-level merge restore must not be used as a
-point-in-time rollback because newer stock/FIFO records could remain.
+acceptance is still pending. "Restore from a backup" on the first-run screen
+restores the file on an empty installation. The older low-level merge must not be
+used as a point-in-time rollback because newer stock/FIFO records could remain.
 
 ```powershell
 flutter analyze

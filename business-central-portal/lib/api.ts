@@ -32,13 +32,27 @@ function signalConnectivity(available: boolean) {
   }
 }
 
+/** A connection that never answers must not leave a cashier waiting for ever. */
+const REPLY_LIMIT = 60_000;
+
+function withTimeLimit(init: RequestInit = {}) {
+  // Uploads and the assistant can take long on a slow connection.
+  if (init.signal || init.body instanceof FormData || typeof AbortSignal.timeout !== "function")
+    return init;
+  return { ...init, signal: AbortSignal.timeout(REPLY_LIMIT) };
+}
+
 async function networkFetch(input: RequestInfo | URL, init?: RequestInit) {
   try {
-    const response = await fetch(input, init);
+    const longRunning = String(input).includes("/ai/");
+    const response = await fetch(input, longRunning ? init : withTimeLimit(init));
     signalConnectivity(true);
     return response;
   } catch (error) {
     signalConnectivity(false);
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new NetworkUnavailableError("The server took too long to answer.");
+    }
     throw new NetworkUnavailableError(
       error instanceof Error && error.message
         ? `The Business Central backend is unavailable: ${error.message}`
@@ -60,36 +74,61 @@ function token() {
 let refreshRequest: Promise<string> | null = null;
 const inFlightMutations = new Map<string, Promise<ApiEnvelope<unknown>>>();
 
-async function refreshAccessToken(): Promise<string> {
-  if (refreshRequest) return refreshRequest;
-  refreshRequest = (async () => {
-    const saved = JSON.parse(localStorage.getItem("bc.session") ?? "null") as Session | null;
-    if (!saved?.refresh_token) throw new Error("Your session has expired. Please sign in again.");
-    const response = await networkFetch(`${API_URL}/auth/refresh`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ refresh_token: saved.refresh_token }),
-      cache: "no-store",
-    });
-    if (!response.ok) {
-      // An expired or revoked session must lock network access, but unresolved
-      // operations remain durable until the same scoped user reauthenticates
-      // or explicitly confirms disposal during sign-out.
-      localStorage.removeItem("bc.session");
-      window.dispatchEvent(new CustomEvent("bc-session", { detail: null }));
-      throw new Error("Your session has expired. Please sign in again.");
+function savedSession() {
+  try {
+    return JSON.parse(localStorage.getItem("bc.session") ?? "null") as Session | null;
+  } catch {
+    return null;
+  }
+}
+
+/** Another tab may have renewed the session, and a renewal token works only once. */
+async function renewSession(rejectedToken: string): Promise<string> {
+  const saved = savedSession();
+  if (!saved?.refresh_token) throw new Error("Your session has expired. Please sign in again.");
+  if (saved.access_token && saved.access_token !== rejectedToken) return saved.access_token;
+  const response = await networkFetch(`${API_URL}/auth/refresh`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ refresh_token: saved.refresh_token }),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const current = savedSession();
+    if (current?.access_token && current.refresh_token !== saved.refresh_token) {
+      return current.access_token;
     }
-    const body = (await response.json()) as ApiEnvelope<Session>;
-    localStorage.setItem("bc.session", JSON.stringify(body.data));
-    window.dispatchEvent(new CustomEvent("bc-session", { detail: body.data }));
-    return body.data.access_token;
-  })().finally(() => {
+    if (response.status === 429 || response.status >= 500) {
+      throw new NetworkUnavailableError("The server could not renew your session. Try again soon.");
+    }
+    // An expired or revoked session must lock network access, but unresolved
+    // operations remain durable until the same scoped user reauthenticates
+    // or explicitly confirms disposal during sign-out.
+    localStorage.removeItem("bc.session");
+    window.dispatchEvent(new CustomEvent("bc-session", { detail: null }));
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+  const body = (await response.json()) as ApiEnvelope<Session>;
+  localStorage.setItem("bc.session", JSON.stringify(body.data));
+  window.dispatchEvent(new CustomEvent("bc-session", { detail: body.data }));
+  return body.data.access_token;
+}
+
+async function refreshAccessToken(rejectedToken: string): Promise<string> {
+  if (refreshRequest) return refreshRequest;
+  const renew = () => renewSession(rejectedToken);
+  const locked = async () =>
+    typeof navigator !== "undefined" && navigator.locks
+      ? await navigator.locks.request("business-central-session", renew)
+      : await renew();
+  const pending = locked().finally(() => {
     refreshRequest = null;
   });
-  return refreshRequest;
+  refreshRequest = pending;
+  return pending;
 }
 
 async function request<T>(
@@ -126,7 +165,7 @@ async function request<T>(
     cache: "no-store",
   });
   if (response.status === 401 && !retried && path !== "/auth/login" && path !== "/auth/refresh") {
-    const refreshed = await refreshAccessToken();
+    const refreshed = await refreshAccessToken(accessToken);
     const retryHeaders = new Headers(init.headers);
     retryHeaders.set("Authorization", `Bearer ${refreshed}`);
     return request<T>(path, { ...init, headers: retryHeaders }, true);
@@ -136,7 +175,12 @@ async function request<T>(
     throw new ApiError(
       response.status,
       body.error?.code ?? "REQUEST_FAILED",
-      body.error?.message ?? "Something went wrong. Please try again.",
+      body.error?.message ??
+        (response.status >= 500 && method !== "GET"
+          ? "The server did not confirm this change, so it may already be saved. Press the button again: it will not be saved twice."
+          : response.status >= 500
+            ? "The server is not answering right now. Please try again in a moment."
+            : "Something went wrong. Please try again."),
       body.error?.fields,
     );
   }

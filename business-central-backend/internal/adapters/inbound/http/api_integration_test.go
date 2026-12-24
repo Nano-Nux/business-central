@@ -460,8 +460,9 @@ func TestConfiguredDatabasePlatformAdminCreatesMerchant(t *testing.T) {
 	}
 	// This fixture exercises explicit variants, independently of the SIMPLE
 	// merchant provisioning default.
-	if _, err = pool.Exec(ctx, `UPDATE merchants SET pos_complexity_level='COMPLEX' WHERE id=$1::uuid`, account.Data.Merchant.ID); err != nil {
-		t.Fatal(err)
+	complexUpdate := requestJSON(t, app, http.MethodPatch, "/api/v1/admin/merchants/"+account.Data.Merchant.ID, map[string]any{"pos_complexity_level": "COMPLEX"}, loginBody.Data.AccessToken)
+	if complexUpdate.StatusCode != http.StatusOK {
+		t.Fatalf("merchant complexity update status = %d, body = %s", complexUpdate.StatusCode, responseBody(complexUpdate))
 	}
 	productCreate := requestJSON(t, app, http.MethodPost, "/api/v1/catalog/products", map[string]any{
 		"name": "Integration Product", "product_type": "PHYSICAL",

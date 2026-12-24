@@ -107,6 +107,19 @@ extension TransactionCorrections on NativeDatabaseBridge {
           'Transaction changed. Refresh before editing or deleting it.',
         );
       }
+      final refunded =
+          await (_db.select(_db.localRefunds)..where(
+                (t) =>
+                    t.merchantId.equals(merchant) &
+                    t.orderId.equals(id) &
+                    t.status.isNotIn(const ['FAILED', 'CANCELLED']),
+              ))
+              .get();
+      if (refunded.isNotEmpty) {
+        throw StateError(
+          'This sale has a refund, so it can no longer be edited or deleted.',
+        );
+      }
       await _saveSetting({
         'key': 'deleted-checkout:$merchant:${order.idempotencyKey}',
         'value': id,
@@ -292,7 +305,10 @@ extension TransactionCorrections on NativeDatabaseBridge {
                         p.id.equals(variant.productId),
                   ))
                   .getSingleOrNull();
-          if (product == null || !product.isActive) {
+          // A product withdrawn since the sale can stay in it, but not be added.
+          if (product == null ||
+              (!product.isActive &&
+                  !oldLines.any((old) => old.variantId == variantId))) {
             throw StateError('Item is not active for this merchant.');
           }
           if (payload['local_runtime'] == true) {
@@ -337,7 +353,10 @@ extension TransactionCorrections on NativeDatabaseBridge {
           throw StateError('Invalid delivery fee.');
         }
         final grand = subtotal - discount + tax + fee;
-        if (grand <= 0) throw StateError('Order total must be positive.');
+        // A full discount makes a free sale, as at the counter.
+        if (subtotal <= 0 || grand < 0) {
+          throw StateError('Add at least one priced item to this sale.');
+        }
         await _checkout({
           'correction': true,
           'order': {
@@ -352,7 +371,10 @@ extension TransactionCorrections on NativeDatabaseBridge {
             'grand_total': grand.toStringAsFixed(2),
             'delivery_fee': fee.toStringAsFixed(2),
             'delivery_payment_status': payload['delivery_payment_status'],
-            'payment_method': payload['payment_method'],
+            'payment_method':
+                payload['payment_method']?.toString().trim().isNotEmpty == true
+                ? payload['payment_method']
+                : order.paymentMethod,
             'customer_name': payload['customer_name'],
             'customer_phone': payload['customer_phone'],
             'note': payload['note'],
@@ -363,6 +385,24 @@ extension TransactionCorrections on NativeDatabaseBridge {
         await (_db.update(_db.localOrders)
               ..where((t) => t.merchantId.equals(merchant) & t.id.equals(id)))
             .write(LocalOrdersCompanion(createdAt: Value(order.createdAt)));
+        // Money and stock moved on the day of the sale, not of its correction.
+        await (_db.update(_db.localPayments)..where(
+              (t) => t.merchantId.equals(merchant) & t.orderId.equals(id),
+            ))
+            .write(LocalPaymentsCompanion(createdAt: Value(order.createdAt)));
+        await (_db.update(_db.localInventoryMovements)..where(
+              (t) =>
+                  t.merchantId.equals(merchant) &
+                  t.orderLineId.isIn([
+                    for (final line in prepared) line['id'] as String,
+                  ]),
+            ))
+            .write(
+              LocalInventoryMovementsCompanion(
+                occurredAt: Value(order.createdAt),
+                createdAt: Value(order.createdAt),
+              ),
+            );
         if (payload['local_runtime'] == true) {
           final newLines = await _sql(
             'SELECT * FROM local_order_lines WHERE merchant_id=? AND order_id=?',
@@ -421,6 +461,33 @@ extension TransactionCorrections on NativeDatabaseBridge {
           }),
         });
       } else {
+        // A deleted sale gives its promotion back.
+        for (final used in await _recordsWith(
+          merchant,
+          'ORDER_PROMOTION',
+          'order_id',
+          id,
+        )) {
+          final promotion = await _record(
+            merchant,
+            'PROMOTION',
+            used['promotion_id'].toString(),
+          );
+          if (promotion != null) {
+            await _putRecord(merchant, 'PROMOTION', {
+              ...promotion,
+              'redemption_count': max(
+                0,
+                (promotion['redemption_count'] as num? ?? 0) - 1,
+              ),
+            });
+          }
+          await _removeRecord(
+            merchant,
+            'ORDER_PROMOTION',
+            used['id'] as String,
+          );
+        }
         await (_db.delete(_db.appMetadata)..where(
               (t) => t.key.isIn([
                 'order-version:$merchant:$id',

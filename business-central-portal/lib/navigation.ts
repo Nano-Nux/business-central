@@ -172,6 +172,33 @@ export type NavigationFilterOptions = {
   aiAssistantEnabled?: boolean;
 };
 
+/** Pages only the owner may open, also when the address is typed by hand. */
+export function isMerchantOnlyPath(path: string, posComplexityLevel?: string): boolean {
+  const pages = [
+    ...NAVIGATION_GROUPS.flatMap((group) => group.items)
+      .filter((item) => item.merchantOnly)
+      .map((item) => item.href),
+    "/products",
+    "/pricing",
+    "/categories",
+    "/brands",
+    "/units",
+    "/unit-conversions",
+    "/stock-in",
+    "/settings/payment-types",
+    "/settings/merchant",
+    "/settings/application",
+    "/settings/tax-notes",
+    "/settings/repair-specs",
+    "/settings/staff",
+  ];
+  return pages.some((page) => {
+    // Nano shows its products and stock to staff on the catalog page itself.
+    if (posComplexityLevel === "NANO" && page === "/catalog") return false;
+    return path === page || path.startsWith(`${page}/`);
+  });
+}
+
 export function isAiWorkspacePath(path: string): boolean {
   return NAVIGATION_GROUPS.filter((group) => group.label === "AI").some((group) =>
     group.items.some((item) => path === item.href || path.startsWith(`${item.href}/`)),

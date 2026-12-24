@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"business-central-backend/internal/database"
+
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	"business-central-backend/internal/services/application/dto"
@@ -153,7 +155,7 @@ func (r *Repository) UpdateCustomFieldDefinition(ctx context.Context, c *authdto
 }
 
 func (r *Repository) DeleteCustomFieldDefinition(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+`UPDATE custom_field_definitions SET is_active=FALSE,form_version=form_version+1,updated_at=now() WHERE merchant_id=$2::uuid AND id=$3::uuid`, c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`UPDATE custom_field_definitions SET is_active=FALSE,form_version=form_version+1,updated_at=now() WHERE merchant_id=$2::uuid AND id=$3::uuid`, c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -178,7 +180,7 @@ func (r *Repository) customFieldMap(ctx context.Context, c *authdto.Claims, enti
 	version := 1
 	for _, value := range values {
 		var definition struct{ FieldCode string }
-		if err := r.pool.QueryRow(ctx, contextPrefix()+`SELECT field_code FROM custom_field_definitions WHERE merchant_id=$2::uuid AND id=$3::uuid`, c.IdentityID, c.MerchantID, value.DefinitionID).Scan(&definition.FieldCode); err != nil {
+		if err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, contextPrefix()+`SELECT field_code FROM custom_field_definitions WHERE merchant_id=$2::uuid AND id=$3::uuid`, c.IdentityID, c.MerchantID, value.DefinitionID).Scan(&definition.FieldCode); err != nil {
 			return nil, 0, err
 		}
 		fields[definition.FieldCode] = value.Value
@@ -222,7 +224,7 @@ func (r *Repository) UpsertCustomFieldValue(ctx context.Context, c *authdto.Clai
 }
 
 func (r *Repository) DeleteCustomFieldValue(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+`DELETE FROM custom_field_values x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid`, c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`DELETE FROM custom_field_values x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid`, c.IdentityID, c.MerchantID, id)
 	return err
 }
 

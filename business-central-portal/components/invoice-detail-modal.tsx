@@ -12,7 +12,8 @@ import {
   storedPrinterFontSizePx,
   storedPrinterPaperWidthMm,
 } from "@/lib/thermal-printer";
-import { useResource } from "@/lib/use-resource";
+import { useAuth } from "@/lib/auth";
+import { cachedApi } from "@/lib/offline-resource";
 import type { Invoice, Shop } from "@/lib/types";
 import { InvoiceReceipt } from "./invoice-receipt";
 import { useShop } from "@/lib/shop";
@@ -36,6 +37,7 @@ type ApiInvoice = {
   kind: "pos" | "service" | "repair";
   ticket_status?: string;
   payment_status?: string;
+  amount_due?: string;
   waiting_start_date?: string;
   waiting_end_date?: string;
   waiting_days?: number;
@@ -91,7 +93,9 @@ function mapInvoice(item: ApiInvoice): Invoice {
       ? item.payment_status === "PAID"
         ? Number(item.grand_total)
         : workItemPaid
-      : undefined;
+      : Number(item.amount_due ?? 0) > 0
+        ? Math.max(0, Number(item.grand_total) - Number(item.amount_due))
+        : undefined;
   return {
     id: item.id,
     number: item.number,
@@ -168,6 +172,38 @@ function ThermalProof({ invoice, shop }: { invoice: Invoice; shop: Shop | null }
   ) : null;
 }
 
+function useSingleInvoice(id: string) {
+  const { user } = useAuth();
+  const path = `/invoices/${encodeURIComponent(id)}`;
+  const [state, setState] = useState<{ path: string; data: ApiInvoice[]; error: string }>({
+    path: "",
+    data: [],
+    error: "",
+  });
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const scope = { merchantId: user.merchant_id, membershipId: user.membership_id };
+    cachedApi<ApiInvoice>(scope, path, path)
+      .then(({ data }) => {
+        if (active) setState({ path, data: [data], error: "" });
+      })
+      .catch((reason) => {
+        if (active)
+          setState({
+            path,
+            data: [],
+            error: reason instanceof Error ? reason.message : "The invoice could not be loaded.",
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [path, user]);
+  const loaded = state.path === path;
+  return { data: state.data, error: loaded ? state.error : "", loading: !loaded };
+}
+
 export function InvoiceDetailModal({
   invoiceId,
   onClose,
@@ -177,7 +213,7 @@ export function InvoiceDetailModal({
 }) {
   const { t } = useTranslation();
   const { currentShop } = useShop();
-  const resource = useResource<ApiInvoice>("/invoices?page_index=0&page_size=200", undefined, true);
+  const resource = useSingleInvoice(invoiceId);
   const [message, setMessage] = useState("");
   const invoices = useMemo(
     () =>

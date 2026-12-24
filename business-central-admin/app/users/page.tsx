@@ -16,14 +16,16 @@ import {
   listCurrencies,
   listMerchants,
   listRoles,
+  listShops,
   listUsers,
   Merchant,
   Role,
+  Shop,
   updateUser,
-  updateMerchant,
   User,
 } from "../../lib/api";
 import { useAdminSession } from "../../lib/use-admin-session";
+import { confirmDialog } from "@/components/app-dialogs";
 
 type UserForm = {
   display_name: string;
@@ -32,6 +34,7 @@ type UserForm = {
   phone: string;
   roleIDs: string[];
   accountRole: string;
+  shop_id: string;
   is_active: boolean;
   merchant_name: string;
   merchant_slug: string;
@@ -47,6 +50,7 @@ const emptyForm: UserForm = {
   phone: "",
   roleIDs: [],
   accountRole: "merchant",
+  shop_id: "",
   is_active: true,
   merchant_name: "",
   merchant_slug: "",
@@ -61,6 +65,7 @@ export default function UsersPage() {
   const [merchants, setMerchants] = useState<Merchant[]>([]);
   const [merchantID, setMerchantID] = useState("");
   const [roles, setRoles] = useState<Role[]>([]);
+  const [shops, setShops] = useState<Shop[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [error, setError] = useState("");
@@ -91,11 +96,13 @@ export default function UsersPage() {
     void Promise.all([
       withAuth((token) => listUsers(token, merchantID)),
       withAuth((token) => listRoles(token, merchantID)),
+      withAuth((token) => listShops(token, merchantID)),
     ])
-      .then(([userResult, roleResult]) => {
+      .then(([userResult, roleResult, shopResult]) => {
         if (!active) return;
         setUsers(userResult.data);
         setRoles(roleResult.data);
+        setShops(shopResult.data);
       })
       .catch((cause: Error) => { if (active) setError(cause.message); });
     return () => { active = false; };
@@ -115,6 +122,10 @@ export default function UsersPage() {
       setError("Please create a merchant first.");
       return;
     }
+    if (staffSelected() && !form.shop_id) {
+      setError("Choose the shop this staff member works in.");
+      return;
+    }
     setBusy(true);
     setError("");
     let saved = false;
@@ -127,6 +138,18 @@ export default function UsersPage() {
           is_active: form.is_active,
           role_ids: form.roleIDs,
         };
+        // Only staff work in one shop. null opens every shop for other roles.
+        data.shop_id = form.shop_id || null;
+        const merchantSettings = isMerchantRoleSelected()
+          ? {
+              pos_complexity_level: form.pos_complexity_level,
+              business_central_pricing_model:
+                form.business_central_pricing_model,
+              default_currency_code: form.default_currency_code,
+            }
+          : null;
+        // Sent together, so the account and the merchant are saved or neither is.
+        if (merchantSettings) data.merchant = merchantSettings;
         if (form.password) data.password = form.password;
         const result = await withAuth((token) =>
           updateUser(token, merchantID, editing.membership_id, data),
@@ -136,18 +159,10 @@ export default function UsersPage() {
             item.membership_id === editing.membership_id ? result.data : item,
           ),
         );
-        if (isMerchantRoleSelected()) {
-          const merchantResult = await withAuth((token) =>
-            updateMerchant(token, merchantID, {
-              pos_complexity_level: form.pos_complexity_level,
-              business_central_pricing_model:
-                form.business_central_pricing_model,
-              default_currency_code: form.default_currency_code,
-            }),
-          );
+        if (merchantSettings) {
           setMerchants((items) =>
             items.map((item) =>
-              item.id === merchantID ? merchantResult.data : item,
+              item.id === merchantID ? { ...item, ...merchantSettings } : item,
             ),
           );
         }
@@ -177,9 +192,11 @@ export default function UsersPage() {
           }),
         );
         setMerchants((items) => [...items, result.data.merchant]);
+        // Selecting the new merchant loads its users, roles and shops.
+        setUsers([]);
+        setRoles([]);
+        setShops([]);
         setMerchantID(result.data.merchant.id);
-        setUsers((items) => [result.data.user, ...items]);
-        setRoles([result.data.role]);
       } else {
         if (!merchantID) {
           setError("Please create a merchant first.");
@@ -198,6 +215,7 @@ export default function UsersPage() {
             display_name: form.display_name,
             phone: form.phone || undefined,
             role_ids: [form.accountRole],
+            shop_id: form.shop_id || undefined,
           }),
         );
         setUsers((items) => [result.data, ...items]);
@@ -214,6 +232,11 @@ export default function UsersPage() {
   }
 
   async function deactivate(user: User) {
+    const confirmed = await confirmDialog(
+      `Deactivate ${user.display_name}? They will be signed out and cannot sign in until you activate the account again.`,
+      { title: "Deactivate user", confirmLabel: "Deactivate", danger: true },
+    );
+    if (!confirmed) return;
     setBusy(true);
     setError("");
     try {
@@ -260,6 +283,7 @@ export default function UsersPage() {
   }
 
   function openEdit(user: User) {
+    setError("");
     const currentMerchant = merchants.find(
       (merchant) => merchant.id === merchantID,
     );
@@ -271,6 +295,7 @@ export default function UsersPage() {
       phone: user.phone || "",
       roleIDs: user.roles.map((role) => role.id),
       accountRole: user.roles[0]?.id || "",
+      shop_id: user.shop_id || "",
       pos_complexity_level: currentMerchant?.pos_complexity_level || "NANO",
       business_central_pricing_model:
         currentMerchant?.business_central_pricing_model || "starter",
@@ -281,6 +306,7 @@ export default function UsersPage() {
   }
 
   function closeForm() {
+    setError("");
     setEditing(null);
     setForm(emptyForm);
     setShowForm(false);
@@ -309,6 +335,17 @@ export default function UsersPage() {
         name === "OWNER"
       );
     });
+  }
+
+  function staffSelected() {
+    const selected = editing ? form.roleIDs : [form.accountRole];
+    return selected.some(
+      (roleID) =>
+        (
+          roles.find((role) => role.id === roleID) ??
+          editing?.roles.find((role) => role.id === roleID)
+        )?.code.toLowerCase() === "staff",
+    );
   }
 
   const selectedRoleNames = roles
@@ -342,7 +379,7 @@ export default function UsersPage() {
           + Add user
         </button>
       </header>
-      {error && <p className="error banner">{error}</p>}
+      {error && !showForm && <p className="error banner">{error}</p>}
       <section className="panel route-panel">
         <div className="panel-heading">
           <div>
@@ -358,6 +395,7 @@ export default function UsersPage() {
                 setMerchantID(event.target.value);
                 setUsers([]);
                 setRoles([]);
+                setShops([]);
               }}
             >
               <option value="">Select merchant</option>
@@ -469,6 +507,35 @@ export default function UsersPage() {
                   <Link href="/roles">Create a role</Link> first.
                 </p>
               )}
+            {(staffSelected() || (editing && shops.length > 0)) && (
+              <label>
+                Shop
+                <select
+                  required={staffSelected()}
+                  value={form.shop_id}
+                  onChange={(event) =>
+                    setForm({ ...form, shop_id: event.target.value })
+                  }
+                >
+                  <option value="">
+                    {staffSelected() ? "Select shop" : "All shops"}
+                  </option>
+                  {shops
+                    .filter((shop) => shop.is_active || shop.id === form.shop_id)
+                    .map((shop) => (
+                      <option key={shop.id} value={shop.id}>
+                        {shop.name}
+                      </option>
+                    ))}
+                </select>
+                {shops.length === 0 && (
+                  <small>
+                    This merchant has no shop yet.{" "}
+                    <Link href="/shops">Create a shop</Link> first.
+                  </small>
+                )}
+              </label>
+            )}
             <label>
               Display name
               <input
@@ -816,6 +883,11 @@ export default function UsersPage() {
                   <option value="inactive">Inactive</option>
                 </select>
               </label>
+            )}
+            {error && (
+              <p role="alert" className="error banner">
+                {error}
+              </p>
             )}
             <button type="submit" disabled={busy}>
               {busy

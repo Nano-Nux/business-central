@@ -38,8 +38,10 @@ tenant/shop scope is enforced by repository methods and tests.
 | remaining canonical tables | pending migrations | Not yet exercised by a mobile workflow | Must be added before feature completion |
 
 Schema changes must add a migration, preserve existing rows and pending queue
-entries, update this mapping, and include a migration test. Schema version 24
-includes category ordering, local measurement units and conversions, local POS
+entries, update this mapping, and include a migration test. Version 29 adds the
+indexes behind history, reports, stock, and refunds (`_createIndexes` in
+`app_database.dart`). Schema version 24
+included category ordering, local measurement units and conversions, local POS
 order/payment/refund tables (including refund idempotency keys), the local inventory ledger and FIFO cost
 layer/allocation tables, local service records, local repair records, local
 pricing, shop timezone, and append-only local audit events. The current owner setup

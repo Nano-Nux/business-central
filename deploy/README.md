@@ -217,3 +217,23 @@ curl -i http://127.0.0.1:5000/media/<stored-relative-path>
 ```
 
 The 10 GB HDD is a single-node storage device, not a backup. Schedule PostgreSQL dumps and copy them off this VPS before treating the service as production data storage. Deployment releases do not delete `/data`.
+
+## Database user without administrator rights
+
+`setup-vps.sh` creates a normal database user, so a new server needs nothing here.
+The datastore server ([`datastore/README.md`](../datastore/README.md), section 13)
+uses an administrator, for which PostgreSQL ignores the separation between merchants.
+The backend writes a warning at startup in that case. Section 13 has the steps.
+
+## Before you run the scripts
+
+The scripts in this folder may have Windows line endings, which `sh` cannot read.
+Convert the uploaded copies on the server first:
+
+```sh
+sed -i 's/\r$//' *.sh init.d/*
+```
+
+`BACKUPS_DIR` must be a folder that survives a new release. On a hosting service that
+clears its disk at every release, such as Render, attach a persistent disk and point
+`BACKUPS_DIR` to it.

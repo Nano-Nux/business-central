@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"business-central-backend/internal/database"
+
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	"business-central-backend/internal/services/application/dto"
@@ -382,7 +384,7 @@ func (r *Repository) UpdateServiceCategory(ctx context.Context, c *authdto.Claim
 	})
 }
 func (r *Repository) DeleteServiceCategory(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM service_categories x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_categories x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -482,12 +484,13 @@ func (r *Repository) UpsertServicePrice(ctx context.Context, c *authdto.Claims, 
 	})
 }
 func (r *Repository) DeleteServicePrice(ctx context.Context, c *authdto.Claims, serviceID, validFrom string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM service_prices x USING ctx WHERE x.merchant_id=$2 AND x.service_id=$3 AND x.valid_from=$4", c.IdentityID, c.MerchantID, serviceID, validFrom)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_prices x USING ctx WHERE x.merchant_id=$2::uuid AND x.service_id=$3 AND x.valid_from=$4", c.IdentityID, c.MerchantID, serviceID, validFrom)
 	return err
 }
 
 func (r *Repository) ListServiceOrders(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]dto.ServiceOrder, int, error) {
 	w, a := scoped(c, q, "x", "x.order_number")
+	w, a = addFilter(w, a, `((SELECT shop_id FROM user_memberships WHERE merchant_id=x.merchant_id AND id=NULLIF($%[1]d,'')::uuid) IS NULL OR x.shop_id=(SELECT shop_id FROM user_memberships WHERE merchant_id=x.merchant_id AND id=NULLIF($%[1]d,'')::uuid))`, c.MembershipID)
 	for _, key := range []string{"status", "service_type", "priority", "shop_id", "customer_id"} {
 		if v := q.Filter(key); v != "" {
 			w, a = addFilter(w, a, "x."+key+"=$%d", v)
@@ -501,7 +504,7 @@ func (r *Repository) ListServiceOrders(ctx context.Context, c *authdto.Claims, q
 }
 func (r *Repository) GetServiceOrder(ctx context.Context, c *authdto.Claims, id string) (dto.ServiceOrder, error) {
 	var v dto.ServiceOrder
-	err := r.pool.QueryRow(ctx, contextPrefix()+"SELECT x.id,x.merchant_id,x.customer_id,x.patient_id,x.shop_id,x.order_id,x.order_number,x.service_type,x.status,x.priority,x.opened_at,x.completed_at FROM service_orders x CROSS JOIN ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id).Scan(&v.ID, &v.MerchantID, &v.CustomerID, &v.PatientID, &v.ShopID, &v.OrderID, &v.OrderNumber, &v.ServiceType, &v.Status, &v.Priority, &v.OpenedAt, &v.CompletedAt)
+	err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, contextPrefix()+"SELECT x.id,x.merchant_id,x.customer_id,x.patient_id,x.shop_id,x.order_id,x.order_number,x.service_type,x.status,x.priority,x.opened_at,x.completed_at FROM service_orders x CROSS JOIN ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id).Scan(&v.ID, &v.MerchantID, &v.CustomerID, &v.PatientID, &v.ShopID, &v.OrderID, &v.OrderNumber, &v.ServiceType, &v.Status, &v.Priority, &v.OpenedAt, &v.CompletedAt)
 	return v, err
 }
 func (r *Repository) CreateServiceOrder(ctx context.Context, c *authdto.Claims, x dto.ServiceOrderRequest) (dto.ServiceOrder, error) {
@@ -521,16 +524,11 @@ func (r *Repository) CreateServiceOrder(ctx context.Context, c *authdto.Claims, 
 		priority = "NORMAL"
 	}
 	return write(ctx, r.pool, c, func(tx pgx.Tx) (dto.ServiceOrder, error) {
+		var err error
+		if x.ShopID, err = forceAssignedShop(ctx, tx, c, x.ShopID); err != nil {
+			return dto.ServiceOrder{}, err
+		}
 		if typ == "REPAIR" && x.OrderID == nil {
-			var assignedShopID *string
-			if c.MembershipID != "" {
-				if err := tx.QueryRow(ctx, `SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, c.MembershipID).Scan(&assignedShopID); err != nil {
-					return dto.ServiceOrder{}, err
-				}
-			}
-			if assignedShopID != nil {
-				x.ShopID = assignedShopID
-			}
 			if x.ShopID == nil {
 				return dto.ServiceOrder{}, app.Validation("A receiving shop is required for a repair order.", map[string]any{"shop_id": "required"})
 			}
@@ -547,19 +545,23 @@ func (r *Repository) CreateServiceOrder(ctx context.Context, c *authdto.Claims, 
 			x.OrderID = &orderID
 		}
 		var v dto.ServiceOrder
-		err := tx.QueryRow(ctx, "INSERT INTO service_orders(merchant_id,customer_id,patient_id,shop_id,order_id,order_number,service_type,status,priority) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,merchant_id,customer_id,patient_id,shop_id,order_id,order_number,service_type,status,priority,opened_at,completed_at", c.MerchantID, x.CustomerID, x.PatientID, x.ShopID, x.OrderID, x.OrderNumber, typ, status, priority).Scan(&v.ID, &v.MerchantID, &v.CustomerID, &v.PatientID, &v.ShopID, &v.OrderID, &v.OrderNumber, &v.ServiceType, &v.Status, &v.Priority, &v.OpenedAt, &v.CompletedAt)
+		err = tx.QueryRow(ctx, "INSERT INTO service_orders(merchant_id,customer_id,patient_id,shop_id,order_id,order_number,service_type,status,priority) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,merchant_id,customer_id,patient_id,shop_id,order_id,order_number,service_type,status,priority,opened_at,completed_at", c.MerchantID, x.CustomerID, x.PatientID, x.ShopID, x.OrderID, x.OrderNumber, typ, status, priority).Scan(&v.ID, &v.MerchantID, &v.CustomerID, &v.PatientID, &v.ShopID, &v.OrderID, &v.OrderNumber, &v.ServiceType, &v.Status, &v.Priority, &v.OpenedAt, &v.CompletedAt)
 		return v, err
 	})
 }
 func (r *Repository) UpdateServiceOrder(ctx context.Context, c *authdto.Claims, id string, x dto.ServiceOrderRequest) (dto.ServiceOrder, error) {
 	return write(ctx, r.pool, c, func(tx pgx.Tx) (dto.ServiceOrder, error) {
 		var v dto.ServiceOrder
-		err := tx.QueryRow(ctx, "UPDATE service_orders SET customer_id=$3,patient_id=$4,shop_id=$5,order_number=$6,service_type=$7,status=$8,priority=$9,completed_at=CASE WHEN $8='COMPLETED' THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE merchant_id=$1::uuid AND id=$2 RETURNING id,merchant_id,customer_id,patient_id,shop_id,order_id,order_number,service_type,status,priority,opened_at,completed_at", c.MerchantID, id, x.CustomerID, x.PatientID, x.ShopID, x.OrderNumber, x.ServiceType, x.Status, x.Priority).Scan(&v.ID, &v.MerchantID, &v.CustomerID, &v.PatientID, &v.ShopID, &v.OrderID, &v.OrderNumber, &v.ServiceType, &v.Status, &v.Priority, &v.OpenedAt, &v.CompletedAt)
+		var err error
+		if x.ShopID, err = forceAssignedShop(ctx, tx, c, x.ShopID); err != nil {
+			return v, err
+		}
+		err = tx.QueryRow(ctx, "UPDATE service_orders SET customer_id=$3,patient_id=$4,shop_id=$5,order_number=$6,service_type=$7,status=$8,priority=$9,completed_at=CASE WHEN $8='COMPLETED' THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE merchant_id=$1::uuid AND id=$2 RETURNING id,merchant_id,customer_id,patient_id,shop_id,order_id,order_number,service_type,status,priority,opened_at,completed_at", c.MerchantID, id, x.CustomerID, x.PatientID, x.ShopID, x.OrderNumber, x.ServiceType, x.Status, x.Priority).Scan(&v.ID, &v.MerchantID, &v.CustomerID, &v.PatientID, &v.ShopID, &v.OrderID, &v.OrderNumber, &v.ServiceType, &v.Status, &v.Priority, &v.OpenedAt, &v.CompletedAt)
 		return v, err
 	})
 }
 func (r *Repository) DeleteServiceOrder(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM service_orders x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_orders x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -604,7 +606,7 @@ func (r *Repository) UpdateServiceOrderItem(ctx context.Context, c *authdto.Clai
 	})
 }
 func (r *Repository) DeleteServiceOrderItem(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM service_order_items x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_items x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -640,7 +642,7 @@ func (r *Repository) UpdateAppointment(ctx context.Context, c *authdto.Claims, i
 	})
 }
 func (r *Repository) DeleteAppointment(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM service_appointments x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_appointments x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -667,7 +669,7 @@ func (r *Repository) CreateNote(ctx context.Context, c *authdto.Claims, x dto.Se
 	})
 }
 func (r *Repository) DeleteNote(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM service_order_notes x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_notes x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -744,17 +746,20 @@ func (r *Repository) CreateBilling(ctx context.Context, c *authdto.Claims, x dto
 			if _, err = tx.Exec(ctx, `INSERT INTO order_lines(merchant_id,order_id,line_number,description,quantity,unit_price,discount_amount,tax_amount,line_total) VALUES($1,$2,$3,'Service billing',1,$4,$5,0,$6)`, c.MerchantID, orderID, lineNumber, gross, discount, net); err != nil {
 				return dto.ServiceBilling{}, err
 			}
-			orderStatus := "PENDING_PAYMENT"
-			if x.Status == "PAID" {
-				orderStatus = "FULFILLED"
-			} else if x.Status == "VOID" {
-				orderStatus = "CANCELLED"
-			}
-			if _, err = tx.Exec(ctx, `UPDATE orders SET customer_id=COALESCE(NULLIF($3,'')::uuid,customer_id),status=$4,subtotal=$5,discount_total=$6,grand_total=$7,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID, customerID, orderStatus, totalGross, totalDiscount, totalNet); err != nil {
+			if _, err = tx.Exec(ctx, `UPDATE orders SET customer_id=COALESCE(NULLIF($3,'')::uuid,customer_id),status=CASE WHEN $4='VOID' THEN 'CANCELLED' ELSE status END,subtotal=$5,discount_total=$6,grand_total=$7,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID, customerID, x.Status, totalGross, totalDiscount, totalNet); err != nil {
 				return dto.ServiceBilling{}, err
 			}
 			if err = recordServicePromotion(ctx, tx, c.MerchantID, orderID, stringValue(x.PromotionID), discount); err != nil {
 				return dto.ServiceBilling{}, err
+			}
+			if x.Status != "VOID" {
+				target := "PENDING_PAYMENT"
+				if x.Status == "PAID" {
+					target = "FULFILLED"
+				}
+				if err = advanceCanonicalOrderStatus(ctx, tx, c.MerchantID, orderID, target); err != nil {
+					return dto.ServiceBilling{}, err
+				}
 			}
 		}
 		err = tx.QueryRow(ctx, "INSERT INTO service_order_billings(merchant_id,service_order_id,ar_document_id,amount,status) VALUES($1,$2,$3,$4,$5) RETURNING id,merchant_id,service_order_id,ar_document_id,amount,status", c.MerchantID, x.ServiceOrderID, x.ARDocumentID, amount, x.Status).Scan(&v.ID, &v.MerchantID, &v.ServiceOrderID, &v.ARDocumentID, &v.Amount, &v.Status)
@@ -769,12 +774,17 @@ func (r *Repository) UpdateBilling(ctx context.Context, c *authdto.Claims, id st
 	})
 }
 func (r *Repository) DeleteBilling(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM service_order_billings x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_billings x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
 func (r *Repository) ListRepairDevices(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]dto.RepairDevice, int, error) {
 	w, a := scoped(c, q, "x", "x.device_type")
+	// Staff see the devices handled by their shop, and devices not yet on a ticket.
+	w, a = addFilter(w, a, `EXISTS(SELECT 1 FROM (SELECT (SELECT shop_id FROM user_memberships WHERE merchant_id=$2::uuid AND id=NULLIF($%d,'')::uuid) AS shop_id) mine WHERE mine.shop_id IS NULL
+		OR EXISTS(SELECT 1 FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id WHERE ro.merchant_id=x.merchant_id AND ro.device_id=x.id AND so.shop_id=mine.shop_id)
+		OR EXISTS(SELECT 1 FROM repair_work_item_devices wd JOIN service_order_work_items wi ON wi.merchant_id=wd.merchant_id AND wi.id=wd.work_item_id JOIN service_orders so ON so.merchant_id=wi.merchant_id AND so.id=wi.service_order_id WHERE wd.merchant_id=x.merchant_id AND wd.repair_device_id=x.id AND so.shop_id=mine.shop_id)
+		OR NOT EXISTS(SELECT 1 FROM repair_orders ro WHERE ro.merchant_id=x.merchant_id AND ro.device_id=x.id UNION ALL SELECT 1 FROM repair_work_item_devices wd WHERE wd.merchant_id=x.merchant_id AND wd.repair_device_id=x.id))`, c.MembershipID)
 	if v := q.Filter("customer_id"); v != "" {
 		w, a = addFilter(w, a, "x.customer_id=$%d", v)
 	}
@@ -810,7 +820,7 @@ func (r *Repository) UpdateRepairDevice(ctx context.Context, c *authdto.Claims, 
 	})
 }
 func (r *Repository) DeleteRepairDevice(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM repair_devices x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_devices x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -855,7 +865,7 @@ func (r *Repository) ListRepairOrders(ctx context.Context, c *authdto.Claims, q 
 }
 func (r *Repository) GetRepairOrder(ctx context.Context, c *authdto.Claims, id string) (dto.RepairOrder, error) {
 	var v dto.RepairOrder
-	err := r.pool.QueryRow(ctx, contextPrefix()+`SELECT x.id,x.merchant_id,x.service_order_id,so.shop_id,x.device_id,x.order_number,x.status,x.issue_description,x.received_at,x.completed_at,x.customer_id,x.customer_name,x.customer_phone,COALESCE(o.subtotal,0)::text,COALESCE(o.discount_total,0)::text,x.deposit_paid::text,x.payment_status,x.service_id,x.promotion_id,x.labor_fee::text,x.additional_fee::text,x.tax_amount::text,x.total_cost::text,x.note,x.form_version
+	err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, contextPrefix()+`SELECT x.id,x.merchant_id,x.service_order_id,so.shop_id,x.device_id,x.order_number,x.status,x.issue_description,x.received_at,x.completed_at,x.customer_id,x.customer_name,x.customer_phone,COALESCE(o.subtotal,0)::text,COALESCE(o.discount_total,0)::text,x.deposit_paid::text,x.payment_status,x.service_id,x.promotion_id,x.labor_fee::text,x.additional_fee::text,x.tax_amount::text,x.total_cost::text,x.note,x.form_version
 		FROM repair_orders x JOIN service_orders so ON so.merchant_id=x.merchant_id AND so.id=x.service_order_id LEFT JOIN orders o ON o.merchant_id=so.merchant_id AND o.id=so.order_id CROSS JOIN ctx
 		WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid AND ((SELECT shop_id FROM user_memberships WHERE merchant_id=$2::uuid AND id=NULLIF($4,'')::uuid) IS NULL OR so.shop_id=(SELECT shop_id FROM user_memberships WHERE merchant_id=$2::uuid AND id=NULLIF($4,'')::uuid))`, c.IdentityID, c.MerchantID, id, c.MembershipID).Scan(&v.ID, &v.MerchantID, &v.ServiceOrderID, &v.ShopID, &v.DeviceID, &v.OrderNumber, &v.Status, &v.IssueDescription, &v.ReceivedAt, &v.CompletedAt, &v.CustomerID, &v.CustomerName, &v.CustomerPhone, &v.Subtotal, &v.DiscountTotal, &v.DepositPaid, &v.PaymentStatus, &v.ServiceID, &v.PromotionID, &v.LaborFee, &v.AdditionalFee, &v.TaxAmount, &v.TotalCost, &v.Note, &v.FormVersion)
 	if err != nil {
@@ -927,8 +937,8 @@ func (r *Repository) CreateRepairOrder(ctx context.Context, c *authdto.Claims, x
 	return write(ctx, r.pool, c, func(tx pgx.Tx) (dto.RepairOrder, error) {
 		customerID := x.CustomerID
 		if customerID == nil && strings.TrimSpace(stringValue(x.CustomerName)) != "" {
-			var created string
-			if err := tx.QueryRow(ctx, `INSERT INTO customers(merchant_id,customer_number,display_name,phone) VALUES($1,'REP-'||substring(uuid_generate_v4()::text,1,8),$2,$3) RETURNING id`, c.MerchantID, strings.TrimSpace(stringValue(x.CustomerName)), nullableString(x.CustomerPhone)).Scan(&created); err != nil {
+			created, err := database.FindOrCreateCustomer(ctx, tx, c.MerchantID, "REP-", stringValue(x.CustomerName), stringValue(x.CustomerPhone))
+			if err != nil {
 				return dto.RepairOrder{}, err
 			}
 			customerID = &created
@@ -1685,6 +1695,13 @@ func (r *Repository) UpdateRepairOrder(ctx context.Context, c *authdto.Claims, i
 		Request dto.RepairOrderRequest `json:"request"`
 	}{ID: id, Request: x}, func(tx pgx.Tx) (dto.RepairOrder, error) {
 		var v dto.RepairOrder
+		var current string
+		if err := tx.QueryRow(ctx, `SELECT status FROM repair_orders WHERE merchant_id=$1::uuid AND id=$2::uuid FOR UPDATE`, c.MerchantID, id).Scan(&current); err != nil {
+			return v, err
+		}
+		if current == "REFUNDED" {
+			return v, app.NewError("REPAIR_REFUNDED", "This repair was refunded and is closed. Create a new ticket to continue the work.", 409)
+		}
 		err := tx.QueryRow(ctx, "UPDATE repair_orders SET service_order_id=$3,device_id=$4,order_number=$5,status=$6,issue_description=$7,received_at=COALESCE($8,received_at),completed_at=$9,customer_id=COALESCE($10,customer_id),customer_name=COALESCE($11,customer_name),customer_phone=COALESCE($12,customer_phone) WHERE merchant_id=$1::uuid AND id=$2 RETURNING id,merchant_id,service_order_id,device_id,order_number,status,issue_description,received_at,completed_at,customer_id,customer_name,customer_phone,deposit_paid::text,payment_status,form_version", c.MerchantID, id, x.ServiceOrderID, x.DeviceID, x.OrderNumber, x.Status, x.IssueDescription, timePtrUTC(x.ReceivedAt), timePtrUTC(x.CompletedAt), x.CustomerID, x.CustomerName, x.CustomerPhone).Scan(&v.ID, &v.MerchantID, &v.ServiceOrderID, &v.DeviceID, &v.OrderNumber, &v.Status, &v.IssueDescription, &v.ReceivedAt, &v.CompletedAt, &v.CustomerID, &v.CustomerName, &v.CustomerPhone, &v.DepositPaid, &v.PaymentStatus, &v.FormVersion)
 		if err == nil {
 			err = tx.QueryRow(ctx, `SELECT COALESCE(o.subtotal,0)::text,COALESCE(o.discount_total,0)::text FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id LEFT JOIN orders o ON o.merchant_id=so.merchant_id AND o.id=so.order_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2`, c.MerchantID, v.ID).Scan(&v.Subtotal, &v.DiscountTotal)
@@ -1697,8 +1714,14 @@ func (r *Repository) UpdateRepairOrder(ctx context.Context, c *authdto.Claims, i
 			if err == nil {
 				// Completion is a repair lifecycle event, not proof of payment. A
 				// draft canonical order must first enter PENDING_PAYMENT; the
-				// existing payment command can then transition it to FULFILLED.
+				// final payment, or this completion when it was paid earlier,
+				// then transitions it to FULFILLED.
 				_, err = tx.Exec(ctx, `UPDATE orders o SET status=CASE WHEN o.status='DRAFT' THEN 'PENDING_PAYMENT' ELSE o.status END,placed_at=COALESCE(o.placed_at,now()),updated_at=now() FROM service_orders so WHERE so.merchant_id=$1::uuid AND so.id=$2 AND o.merchant_id=so.merchant_id AND o.id=so.order_id`, c.MerchantID, x.ServiceOrderID)
+			}
+			if err == nil {
+				var settled RepairSettlement
+				settled, err = SettleRepairPayment(ctx, tx, c.MerchantID, id)
+				v.PaymentStatus, v.DepositPaid = settled.PaymentStatus, settled.Paid
 			}
 		}
 		return v, err
@@ -1846,7 +1869,8 @@ func (r *Repository) UpdateRepairTicketBilling(ctx context.Context, c *authdto.C
 			}
 			feeUpdates[item.ID] = fmt.Sprintf("%.2f", serviceMoney(fee))
 		}
-		if len(feeUpdates) == 0 {
+		// Items the request does not mention keep their price and count in the total.
+		if len(feeUpdates) < len(workItemIDs) {
 			feeRows, feeErr := tx.Query(ctx, `SELECT wi.id::text,wid.additional_fee::text FROM service_order_work_items wi JOIN repair_work_item_devices wid ON wid.merchant_id=wi.merchant_id AND wid.work_item_id=wi.id WHERE wi.merchant_id=$1::uuid AND wi.service_order_id=$2::uuid`, c.MerchantID, serviceOrderID)
 			if feeErr != nil {
 				return dto.RepairOrder{}, feeErr
@@ -1857,7 +1881,9 @@ func (r *Repository) UpdateRepairTicketBilling(ctx context.Context, c *authdto.C
 					feeRows.Close()
 					return dto.RepairOrder{}, feeErr
 				}
-				feeUpdates[workItemID] = fee
+				if _, changed := feeUpdates[workItemID]; !changed {
+					feeUpdates[workItemID] = fee
+				}
 			}
 			feeErr = feeRows.Err()
 			feeRows.Close()
@@ -2026,13 +2052,6 @@ func (r *Repository) UpdateRepairTicketBilling(ctx context.Context, c *authdto.C
 		if _, err := tx.Exec(ctx, `UPDATE orders SET subtotal=$3,discount_total=$4,tax_total=$5,grand_total=$6,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, canonicalOrderID, subtotal, discountTotal, taxTotal, total); err != nil {
 			return dto.RepairOrder{}, err
 		}
-		canonicalTarget := "PENDING_PAYMENT"
-		if paid >= total && total > 0 {
-			canonicalTarget = "FULFILLED"
-		}
-		if err := advanceCanonicalOrderStatus(ctx, tx, c.MerchantID, canonicalOrderID, canonicalTarget); err != nil {
-			return dto.RepairOrder{}, err
-		}
 		paymentStatus := "UNPAID"
 		if paid > 0 {
 			paymentStatus = "DEPOSIT_PAID"
@@ -2045,6 +2064,9 @@ func (r *Repository) UpdateRepairTicketBilling(ctx context.Context, c *authdto.C
 			promotionValue = &promotionID
 		}
 		if _, err := tx.Exec(ctx, `UPDATE repair_orders SET service_id=$3::uuid,promotion_id=$4::uuid,labor_fee=$5,additional_fee=$6,tax_amount=$7,total_cost=$8,deposit_paid=$9,payment_status=$10 WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, id, serviceIDValue, promotionValue, serviceGross, feeTotal, taxTotal, total, paid, paymentStatus); err != nil {
+			return dto.RepairOrder{}, err
+		}
+		if _, err := SettleRepairPayment(ctx, tx, c.MerchantID, id); err != nil {
 			return dto.RepairOrder{}, err
 		}
 
@@ -2109,7 +2131,7 @@ func normalizeRepairTicketDetails(x dto.RepairTicketDetailsRequest) (string, []d
 	return issue, items, nil
 }
 func (r *Repository) DeleteRepairOrder(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM repair_orders x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_orders x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -2140,8 +2162,8 @@ func (r *Repository) CreateRepairPayment(ctx context.Context, c *authdto.Claims,
 			return dto.RepairPayment{}, paymentTypeErr
 		}
 		var totalCost, paid string
-		var serviceOrderID, orderIDCanonical string
-		if err := tx.QueryRow(ctx, `SELECT ro.total_cost::text,COALESCE((SELECT SUM(p.amount-COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.merchant_id=p.merchant_id AND rf.payment_id=p.id AND rf.status='SUCCEEDED'),0)) FROM repair_payment_allocations a JOIN payments p ON p.merchant_id=a.merchant_id AND p.id=a.payment_id WHERE a.merchant_id=ro.merchant_id AND a.repair_order_id=ro.id AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')),0)::text,ro.service_order_id,so.order_id FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2 FOR UPDATE`, c.MerchantID, orderID).Scan(&totalCost, &paid, &serviceOrderID, &orderIDCanonical); err != nil {
+		var orderIDCanonical string
+		if err := tx.QueryRow(ctx, `SELECT ro.total_cost::text,COALESCE((SELECT SUM(p.amount-COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.merchant_id=p.merchant_id AND rf.payment_id=p.id AND rf.status='SUCCEEDED'),0)) FROM repair_payment_allocations a JOIN payments p ON p.merchant_id=a.merchant_id AND p.id=a.payment_id WHERE a.merchant_id=ro.merchant_id AND a.repair_order_id=ro.id AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')),0)::text,so.order_id FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2 FOR UPDATE`, c.MerchantID, orderID).Scan(&totalCost, &paid, &orderIDCanonical); err != nil {
 			return dto.RepairPayment{}, err
 		}
 		if x.Kind == "FINAL" {
@@ -2173,48 +2195,14 @@ func (r *Repository) CreateRepairPayment(ctx context.Context, c *authdto.Claims,
 		v.PaymentTypeID = paymentTypeID
 		v.CategoryCode = categoryCode
 		v.Allocations = paymentAllocations
-		var newPaid string
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(p.amount-COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.merchant_id=p.merchant_id AND rf.payment_id=p.id AND rf.status='SUCCEEDED'),0)),0)::text FROM repair_payment_allocations a JOIN payments p ON p.merchant_id=a.merchant_id AND p.id=a.payment_id WHERE a.merchant_id=$1 AND a.repair_order_id=$2 AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')`, c.MerchantID, orderID).Scan(&newPaid); err != nil {
-			return dto.RepairPayment{}, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE repair_orders SET deposit_paid=$3,payment_status=CASE WHEN $3::numeric >= total_cost AND total_cost > 0 THEN 'PAID' WHEN $3::numeric > 0 THEN 'DEPOSIT_PAID' ELSE 'UNPAID' END,status=CASE WHEN $3::numeric >= total_cost AND total_cost > 0 THEN 'COMPLETED' ELSE status END,completed_at=CASE WHEN $3::numeric >= total_cost AND total_cost > 0 THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID, newPaid); err != nil {
-			return dto.RepairPayment{}, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE service_orders SET status=CASE WHEN $1::numeric >= $2::numeric AND $2::numeric > 0 THEN 'COMPLETED' ELSE status END,completed_at=CASE WHEN $1::numeric >= $2::numeric AND $2::numeric > 0 THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE merchant_id=$3::uuid AND id=$4`, newPaid, totalCost, c.MerchantID, serviceOrderID); err != nil {
-			return dto.RepairPayment{}, err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE service_order_work_items SET status=CASE WHEN $1::numeric >= $2::numeric AND $2::numeric > 0 THEN 'COMPLETED' ELSE status END,updated_at=CASE WHEN $1::numeric >= $2::numeric AND $2::numeric > 0 THEN now() ELSE updated_at END WHERE merchant_id=$3::uuid AND service_order_id=$4::uuid`, newPaid, totalCost, c.MerchantID, serviceOrderID); err != nil {
-			return dto.RepairPayment{}, err
-		}
-		paidValue, _ := strconv.ParseFloat(newPaid, 64)
-		totalValue, _ := strconv.ParseFloat(totalCost, 64)
-		canonicalTarget := "PENDING_PAYMENT"
-		if paidValue >= totalValue && totalValue > 0 {
-			canonicalTarget = "FULFILLED"
-		}
-		if err := advanceCanonicalOrderStatus(ctx, tx, c.MerchantID, orderIDCanonical, canonicalTarget); err != nil {
-			return dto.RepairPayment{}, err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,entered_quantity,order_line_id,event_key)
-			SELECT ol.merchant_id,ol.variant_id,'SALE',o.fulfillment_location_id,
-			       convert_unit_quantity(ol.merchant_id,ol.quantity,ol.unit_id,pv.base_unit_id),
-			       ol.unit_id,ol.quantity,ol.id,'repair-order-line:'||ol.id
-			  FROM order_lines ol
-			  JOIN orders o ON o.merchant_id=ol.merchant_id AND o.id=ol.order_id
-			  JOIN product_variants pv ON pv.merchant_id=ol.merchant_id AND pv.id=ol.variant_id
-			 WHERE ol.merchant_id=$1 AND ol.order_id=$2 AND pv.is_stock_tracked
-			   AND o.status='FULFILLED'
-			   AND NOT EXISTS (SELECT 1 FROM inventory_movements im WHERE im.merchant_id=ol.merchant_id AND im.order_line_id=ol.id AND im.movement_type='SALE')`, c.MerchantID, orderIDCanonical); err != nil {
-			return dto.RepairPayment{}, err
-		}
-		var parentStatus, paymentStatus, depositPaid string
-		if err := tx.QueryRow(ctx, `SELECT status,payment_status,deposit_paid::text FROM repair_orders WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, orderID).Scan(&parentStatus, &paymentStatus, &depositPaid); err != nil {
+		settlement, err := SettleRepairPayment(ctx, tx, c.MerchantID, orderID)
+		if err != nil {
 			return dto.RepairPayment{}, err
 		}
 		if err := publishRepairChildChange(ctx, tx, c, "REPAIR_PAYMENT", v.ID, orderID, map[string]any{
 			"id": v.ID, "repair_order_id": v.RepairOrderID, "kind": v.Kind, "method": v.Method,
 			"status": v.Status, "amount": v.Amount, "created_at": v.CreatedAt,
-			"payment_status": paymentStatus, "deposit_paid": depositPaid, "parent_status": parentStatus,
+			"payment_status": settlement.PaymentStatus, "deposit_paid": settlement.Paid, "parent_status": settlement.Status,
 		}); err != nil {
 			return dto.RepairPayment{}, err
 		}
@@ -2300,7 +2288,7 @@ func (r *Repository) CreateRepairRefund(ctx context.Context, c *authdto.Claims, 
 		if _, err = tx.Exec(ctx, `UPDATE repair_orders SET deposit_paid=$3,payment_status=CASE WHEN $3::numeric >= total_cost AND total_cost > 0 THEN 'PAID' WHEN $3::numeric > 0 THEN 'DEPOSIT_PAID' ELSE 'UNPAID' END,status=CASE WHEN $3::numeric <= 0 THEN 'REFUNDED' ELSE $4 END,completed_at=CASE WHEN $3::numeric <= 0 THEN COALESCE(completed_at,now()) ELSE completed_at END WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, repairOrderID, refundedAmount, currentRepairStatus); err != nil {
 			return dto.RepairRefund{}, err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE orders SET status=CASE WHEN status IN ('FULFILLED','CANCELLED') AND (SELECT COALESCE(sum(rf.amount),0) FROM refunds rf WHERE rf.merchant_id=orders.merchant_id AND rf.order_id=orders.id AND rf.status='SUCCEEDED') >= orders.grand_total THEN 'REFUNDED' ELSE status END,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, canonicalOrderID); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE orders SET status=CASE WHEN $3::numeric <= 0 THEN 'REFUNDED' ELSE status END,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, canonicalOrderID, refundedAmount); err != nil {
 			return dto.RepairRefund{}, err
 		}
 		responseBody, err := json.Marshal(result)
@@ -2396,7 +2384,7 @@ func publishRepairChildChange(ctx context.Context, tx pgx.Tx, c *authdto.Claims,
 }
 
 func (r *Repository) DeleteRepairImage(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+`DELETE FROM repair_order_images x USING ctx WHERE x.merchant_id=$2 AND x.id=$3`, c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`DELETE FROM repair_order_images x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3`, c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -2453,7 +2441,7 @@ func (r *Repository) UpdateDiagnostic(ctx context.Context, c *authdto.Claims, id
 	})
 }
 func (r *Repository) DeleteDiagnostic(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM repair_diagnostics x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_diagnostics x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -2570,9 +2558,11 @@ func (r *Repository) CreateRepairPart(ctx context.Context, c *authdto.Claims, x 
 			if _, err = tx.Exec(ctx, `UPDATE repair_orders ro SET total_cost=o.grand_total,tax_amount=o.tax_total FROM service_orders so JOIN orders o ON o.merchant_id=so.merchant_id AND o.id=so.order_id WHERE ro.merchant_id=$1::uuid AND ro.id=$2 AND so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id`, c.MerchantID, x.RepairOrderID); err != nil {
 				return dto.RepairPart{}, err
 			}
-			if err = tx.QueryRow(ctx, `SELECT total_cost::text FROM repair_orders WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, x.RepairOrderID).Scan(&v.RepairTotal); err != nil {
+			settlement, err := SettleRepairPayment(ctx, tx, c.MerchantID, x.RepairOrderID)
+			if err != nil {
 				return dto.RepairPart{}, err
 			}
+			v.RepairTotal = settlement.Total
 			if x.PromotionID != nil && strings.TrimSpace(*x.PromotionID) != "" {
 				if _, err = tx.Exec(ctx, `INSERT INTO order_promotions(merchant_id,order_id,promotion_id,discount_amount) VALUES($1,$2,$3,$4)`, c.MerchantID, orderID, *x.PromotionID, discount); err != nil {
 					return dto.RepairPart{}, app.Validation("This promotion is already applied to the repair.", nil)
@@ -2636,7 +2626,7 @@ func (r *Repository) UpdateRepairPart(ctx context.Context, c *authdto.Claims, id
 	})
 }
 func (r *Repository) DeleteRepairPart(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM repair_order_parts x USING ctx WHERE x.merchant_id=$2 AND x.id=$3 AND x.status<>'USED'", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_order_parts x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3 AND x.status<>'USED'", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -2683,7 +2673,7 @@ func (r *Repository) UpdateApproval(ctx context.Context, c *authdto.Claims, id s
 	})
 }
 func (r *Repository) DeleteApproval(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM repair_approvals x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_approvals x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }
 
@@ -2726,6 +2716,6 @@ func (r *Repository) UpdateWarranty(ctx context.Context, c *authdto.Claims, id s
 	})
 }
 func (r *Repository) DeleteWarranty(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM repair_warranties x USING ctx WHERE x.merchant_id=$2 AND x.id=$3", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_warranties x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
 	return err
 }

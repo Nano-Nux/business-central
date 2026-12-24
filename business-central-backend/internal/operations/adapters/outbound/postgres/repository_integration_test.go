@@ -32,7 +32,7 @@ func TestConfiguredDatabaseStorageProjectionQuery(t *testing.T) {
 		MerchantID:   uuid.NewString(),
 		MembershipID: uuid.NewString(),
 	}
-	items, err := NewService(pool).ListStorage(ctx, claims)
+	items, err := NewService(pool).ListStorage(ctx, claims, "")
 	if err != nil {
 		t.Fatalf("storage projection query failed: %v", err)
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"business-central-backend/internal/database"
+
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	"business-central-backend/internal/services/application/dto"
@@ -28,6 +30,7 @@ func normalizeRepairPreset(x dto.RepairPresetRequest) (dto.RepairPresetRequest, 
 
 func (r *Repository) ListRepairPresets(ctx context.Context, c *authdto.Claims, shopID, presetType string, q app.ListQuery) ([]dto.RepairPreset, int, error) {
 	where, args := scoped(c, q, "x", "x.value")
+	where, args = addFilter(where, args, `((SELECT shop_id FROM user_memberships WHERE merchant_id=x.merchant_id AND id=NULLIF($%[1]d,'')::uuid) IS NULL OR x.shop_id=(SELECT shop_id FROM user_memberships WHERE merchant_id=x.merchant_id AND id=NULLIF($%[1]d,'')::uuid))`, c.MembershipID)
 	if strings.TrimSpace(shopID) != "" {
 		where, args = addFilter(where, args, "x.shop_id=$%d::uuid", strings.TrimSpace(shopID))
 	}
@@ -74,7 +77,7 @@ func (r *Repository) UpdateRepairPreset(ctx context.Context, c *authdto.Claims, 
 }
 
 func (r *Repository) DeleteRepairPreset(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := r.pool.Exec(ctx, contextPrefix()+"DELETE FROM repair_presets x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid", c.IdentityID, c.MerchantID, id)
+	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_presets x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid", c.IdentityID, c.MerchantID, id)
 	return err
 }
 

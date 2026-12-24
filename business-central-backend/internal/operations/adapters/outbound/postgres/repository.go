@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"business-central-backend/internal/database"
+
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	operationsdto "business-central-backend/internal/operations/application/dto"
@@ -114,7 +116,7 @@ func writeIdempotent[T any](ctx context.Context, pool *pgxpool.Pool, c *authdto.
 }
 
 func (s *Service) ListPriceLists(ctx context.Context, c *authdto.Claims) ([]PriceList, error) {
-	rows, e := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.code,p.currency_code,p.is_default,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='PRICE_LIST' AND entity_id=p.id),0) FROM price_lists p CROSS JOIN x WHERE p.merchant_id=$1::uuid ORDER BY p.code`, c.MerchantID, c.IdentityID)
+	rows, e := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.code,p.currency_code,p.is_default,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='PRICE_LIST' AND entity_id=p.id),0) FROM price_lists p CROSS JOIN x WHERE p.merchant_id=$1::uuid ORDER BY p.code`, c.MerchantID, c.IdentityID)
 	if e != nil {
 		return nil, e
 	}
@@ -224,7 +226,7 @@ func (s *Service) DeletePriceList(ctx context.Context, c *authdto.Claims, id str
 }
 
 func (s *Service) ListPrices(ctx context.Context, c *authdto.Claims, priceListID string) ([]ProductPrice, error) {
-	rows, e := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT p.merchant_id,p.price_list_id,p.variant_id,p.amount::text,p.valid_from,p.valid_until,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='PRODUCT_PRICE' AND entity_id=uuid_generate_v5(uuid_ns_url(),($1||':'||p.price_list_id::text||':'||p.variant_id::text||':'||to_char(p.valid_from AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))::uuid),0) FROM product_prices p CROSS JOIN x WHERE p.merchant_id=$1::uuid AND p.price_list_id=$3 ORDER BY p.variant_id,p.valid_from`, c.MerchantID, c.IdentityID, priceListID)
+	rows, e := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT p.merchant_id,p.price_list_id,p.variant_id,p.amount::text,p.valid_from,p.valid_until,COALESCE((SELECT version FROM sync_entity_versions WHERE merchant_id=p.merchant_id AND entity_type='PRODUCT_PRICE' AND entity_id=uuid_generate_v5(uuid_ns_url(),($1||':'||p.price_list_id::text||':'||p.variant_id::text||':'||to_char(p.valid_from AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))::uuid),0) FROM product_prices p CROSS JOIN x WHERE p.merchant_id=$1::uuid AND p.price_list_id=$3 ORDER BY p.variant_id,p.valid_from`, c.MerchantID, c.IdentityID, priceListID)
 	if e != nil {
 		return nil, e
 	}
@@ -327,25 +329,30 @@ func publishPriceListPayload(ctx context.Context, tx pgx.Tx, merchantID, entityI
 	return err
 }
 
-func (s *Service) ListMovements(ctx context.Context, c *authdto.Claims) ([]Movement, error) {
-	rows, e := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT m.id,m.merchant_id,m.variant_id,m.movement_type,m.source_location_id,m.destination_location_id,m.unit_id,m.receipt_line_id,m.order_line_id,m.reverses_movement_id,m.quantity::text,m.entered_quantity::text,m.unit_cost::text,m.event_key,m.occurred_at,m.created_at FROM inventory_movements m CROSS JOIN x WHERE m.merchant_id=$1::uuid AND (NULLIF($3,'')::uuid IS NULL OR EXISTS(SELECT 1 FROM user_memberships um JOIN locations l ON l.merchant_id=um.merchant_id AND (l.id=m.source_location_id OR l.id=m.destination_location_id) WHERE um.merchant_id=m.merchant_id AND um.id=NULLIF($3,'')::uuid AND (um.shop_id IS NULL OR l.shop_id=um.shop_id))) ORDER BY m.occurred_at DESC`, c.MerchantID, c.IdentityID, c.MembershipID)
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	o := []Movement{}
-	for rows.Next() {
-		var v Movement
-		if e = rows.Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.MovementType, &v.SourceLocationID, &v.DestinationLocationID, &v.UnitID, &v.ReceiptLineID, &v.OrderLineID, &v.ReversesMovementID, &v.Quantity, &v.EnteredQuantity, &v.UnitCost, &v.EventKey, &v.OccurredAt, &v.CreatedAt); e != nil {
+// Stock reads use the membership's assigned shop when there is one, otherwise the
+// requested shop. An empty shopID keeps the merchant-wide view for unassigned users.
+func (s *Service) ListMovements(ctx context.Context, c *authdto.Claims, shopID string) ([]Movement, error) {
+	return writeOperation(ctx, s.pool, c, func(tx pgx.Tx) ([]Movement, error) {
+		rows, e := tx.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT m.id,m.merchant_id,m.variant_id,m.movement_type,m.source_location_id,m.destination_location_id,m.unit_id,m.receipt_line_id,m.order_line_id,m.reverses_movement_id,m.quantity::text,m.entered_quantity::text,m.unit_cost::text,m.event_key,m.occurred_at,m.created_at FROM inventory_movements m CROSS JOIN x WHERE m.merchant_id=$1::uuid AND (NULLIF($3,'')::uuid IS NULL OR EXISTS(SELECT 1 FROM user_memberships um JOIN locations l ON l.merchant_id=um.merchant_id AND (l.id=m.source_location_id OR l.id=m.destination_location_id) WHERE um.merchant_id=m.merchant_id AND um.id=NULLIF($3,'')::uuid AND (um.shop_id IS NULL OR l.shop_id=um.shop_id))) AND (COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid) IS NULL OR EXISTS(SELECT 1 FROM locations sl WHERE sl.merchant_id=m.merchant_id AND sl.id IN (m.source_location_id,m.destination_location_id) AND sl.shop_id=COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid))) ORDER BY m.occurred_at DESC`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
+		if e != nil {
 			return nil, e
 		}
-		o = append(o, v)
-	}
-	return o, rows.Err()
+		defer rows.Close()
+		o := []Movement{}
+		for rows.Next() {
+			var v Movement
+			if e = rows.Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.MovementType, &v.SourceLocationID, &v.DestinationLocationID, &v.UnitID, &v.ReceiptLineID, &v.OrderLineID, &v.ReversesMovementID, &v.Quantity, &v.EnteredQuantity, &v.UnitCost, &v.EventKey, &v.OccurredAt, &v.CreatedAt); e != nil {
+				return nil, e
+			}
+			o = append(o, v)
+		}
+		return o, rows.Err()
+	})
 }
 
-func (s *Service) ListStockAssets(ctx context.Context, c *authdto.Claims) ([]StockAsset, error) {
-	rows, err := s.pool.Query(ctx, `WITH x AS (
+func (s *Service) ListStockAssets(ctx context.Context, c *authdto.Claims, shopID string) ([]StockAsset, error) {
+	return writeOperation(ctx, s.pool, c, func(tx pgx.Tx) ([]StockAsset, error) {
+		rows, err := tx.Query(ctx, `WITH x AS (
 		SELECT set_config('app.user_id',$2::text,true),set_config('app.merchant_id',$1::text,true)
 	) SELECT a.id,a.merchant_id,a.variant_id,p.name,pv.name,pv.sku,a.location_id,l.name,a.asset_tag,a.status,
 		br.id,br.code
@@ -360,30 +367,31 @@ func (s *Service) ListStockAssets(ctx context.Context, c *authdto.Claims) ([]Sto
 		) br ON true
 		CROSS JOIN x
 		WHERE a.merchant_id=$1::uuid
-		AND ((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid) IS NULL
-			 OR l.shop_id=(SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid))
-		ORDER BY p.name,pv.name,a.asset_tag`, c.MerchantID, c.IdentityID, c.MembershipID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []StockAsset{}
-	for rows.Next() {
-		var item StockAsset
-		if err := rows.Scan(&item.ID, &item.MerchantID, &item.VariantID, &item.ProductName, &item.VariantName, &item.SKU, &item.LocationID, &item.LocationName, &item.AssetTag, &item.Status, &item.BarcodeID, &item.Barcode); err != nil {
+		AND (COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid) IS NULL
+			 OR l.shop_id=COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid))
+		ORDER BY p.name,pv.name,a.asset_tag`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
+		if err != nil {
 			return nil, err
 		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+		defer rows.Close()
+		items := []StockAsset{}
+		for rows.Next() {
+			var item StockAsset
+			if err := rows.Scan(&item.ID, &item.MerchantID, &item.VariantID, &item.ProductName, &item.VariantName, &item.SKU, &item.LocationID, &item.LocationName, &item.AssetTag, &item.Status, &item.BarcodeID, &item.Barcode); err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		return items, rows.Err()
+	})
 }
 
-func (s *Service) ListStorage(ctx context.Context, c *authdto.Claims) ([]StorageItem, error) {
+func (s *Service) ListStorage(ctx context.Context, c *authdto.Claims, shopID string) ([]StorageItem, error) {
 	return writeOperation(ctx, s.pool, c, func(tx pgx.Tx) ([]StorageItem, error) {
 		rows, err := tx.Query(ctx, `WITH RECURSIVE financial_access AS (
 		SELECT EXISTS (SELECT 1 FROM user_memberships um JOIN membership_roles mr ON mr.merchant_id=um.merchant_id AND mr.membership_id=um.id JOIN roles role ON role.merchant_id=mr.merchant_id AND role.id=mr.role_id WHERE um.merchant_id=$1::uuid AND um.id=NULLIF($3,'')::uuid AND um.identity_id=$2::uuid AND role.code IN ('merchant','owner') AND (mr.valid_until IS NULL OR mr.valid_until>=now()) AND um.is_active) AS allowed
 	), membership_scope AS (
-		SELECT um.shop_id FROM user_memberships um WHERE um.merchant_id=$1::uuid AND um.id=NULLIF($3,'')::uuid AND um.is_active LIMIT 1
+		SELECT COALESCE(um.shop_id,NULLIF($4,'')::uuid) AS shop_id FROM user_memberships um WHERE um.merchant_id=$1::uuid AND um.id=NULLIF($3,'')::uuid AND um.is_active LIMIT 1
 	), category_paths AS (
 		SELECT c.id,c.merchant_id,c.name::text AS path FROM catalog_categories c WHERE c.parent_category_id IS NULL
 		UNION ALL SELECT child.id,child.merchant_id,parent.path || ' → ' || child.name FROM catalog_categories child JOIN category_paths parent ON parent.merchant_id=child.merchant_id AND parent.id=child.parent_category_id
@@ -391,9 +399,9 @@ func (s *Service) ListStorage(ctx context.Context, c *authdto.Claims) ([]Storage
 	SELECT v.id,COALESCE(catalog.path,''),p.name,v.name,COALESCE(b.name,''),COALESCE(u.symbol,u.name,v.unit_of_measure),COALESCE((SELECT sum(ib.quantity_on_hand) FROM inventory_balances ib JOIN locations stock_location ON stock_location.merchant_id=ib.merchant_id AND stock_location.id=ib.location_id WHERE ib.merchant_id=v.merchant_id AND ib.variant_id=v.id AND (membership_scope.shop_id IS NULL OR stock_location.shop_id=membership_scope.shop_id)),0)::text,
 		COALESCE(price.amount::text,''),CASE WHEN financial_access.allowed THEN COALESCE(cost.amount::text,v.original_price::text,'') ELSE '' END,CASE WHEN financial_access.allowed AND price.amount IS NOT NULL AND COALESCE(cost.amount,v.original_price) IS NOT NULL THEN (price.amount-COALESCE(cost.amount,v.original_price))::text ELSE '' END,p.expired_date,p.manufacture_date,v.base_unit_id::text,COALESCE(u.allows_decimal,true),v.is_stock_tracked
 	FROM product_variants v JOIN products p ON p.merchant_id=v.merchant_id AND p.id=v.product_id LEFT JOIN catalog_brands b ON b.merchant_id=p.merchant_id AND b.id=p.brand_id LEFT JOIN unit_definitions u ON u.merchant_id=v.merchant_id AND u.id=v.base_unit_id LEFT JOIN catalog ON catalog.product_id=p.id CROSS JOIN membership_scope
-	LEFT JOIN LATERAL (SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=v.merchant_id AND pp.variant_id=v.id AND pl.code='RETAIL' AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pp.valid_from DESC LIMIT 1) price ON true
+	LEFT JOIN LATERAL (SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=v.merchant_id AND pp.variant_id=v.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>=now()) ORDER BY pp.valid_from DESC LIMIT 1) price ON true
 	LEFT JOIN LATERAL (SELECT CASE WHEN sum(cl.quantity_remaining)>0 THEN sum(cl.quantity_remaining*cl.unit_cost)/sum(cl.quantity_remaining) END AS amount FROM inventory_cost_layers cl JOIN locations cost_location ON cost_location.merchant_id=cl.merchant_id AND cost_location.id=cl.location_id WHERE cl.merchant_id=v.merchant_id AND cl.variant_id=v.id AND cl.quantity_remaining>0 AND (membership_scope.shop_id IS NULL OR cost_location.shop_id=membership_scope.shop_id)) cost ON true
-	CROSS JOIN financial_access WHERE v.merchant_id=$1::uuid ORDER BY p.name,v.name`, c.MerchantID, c.IdentityID, c.MembershipID)
+	CROSS JOIN financial_access WHERE v.merchant_id=$1::uuid ORDER BY p.name,v.name`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
 		if err != nil {
 			return nil, err
 		}
@@ -536,120 +544,94 @@ func (s *Service) GetMovementDetail(ctx context.Context, c *authdto.Claims, id s
 	return detail, nil
 }
 
-const transactionHistoryBase = `WITH ctx AS(
-        SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)
-    ), history AS (
-        SELECT 'TRANSACTION' AS event_type,
-               o.id::text AS id,
-               o.order_number AS reference,
-               COALESCE(o.placed_at,o.created_at) AS occurred_at,
-               o.status AS status,
-               o.channel AS channel,
-               COALESCE(o.billing_address->>'name',cu.display_name) AS customer_name,
-               COALESCE(o.billing_address->>'phone',cu.phone) AS customer_phone,
-               COALESCE((SELECT string_agg(DISTINCT py.method, ', ' ORDER BY py.method)
-                           FROM payments py
-                          WHERE py.merchant_id=o.merchant_id AND py.order_id=o.id
-                            AND py.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')),'') AS payment_method,
-               o.grand_total::text AS amount,
-               o.currency_code::text AS currency_code,
-               COALESCE(COALESCE(service_scope.shop_id,l.shop_id)::text,'') AS shop_id,
-               COALESCE(sh.name,'') AS shop_name,
-               COALESCE((SELECT SUM(ol.quantity) FROM order_lines ol
-                          WHERE ol.merchant_id=o.merchant_id AND ol.order_id=o.id),0)::text AS quantity,
-               COALESCE((SELECT string_agg(COALESCE(NULLIF(p.name,''),ol.description), ', ' ORDER BY ol.line_number)
-                           FROM order_lines ol
-                           LEFT JOIN product_variants v ON v.merchant_id=ol.merchant_id AND v.id=ol.variant_id
-                           LEFT JOIN products p ON p.merchant_id=v.merchant_id AND p.id=v.product_id
-                          WHERE ol.merchant_id=o.merchant_id AND ol.order_id=o.id),'') AS product_name,
-               ''::text AS variant_name,
-               ''::text AS sku,
-               'Canonical '||o.channel||' order: '||COALESCE((SELECT string_agg(ol.description, ', ' ORDER BY ol.line_number)
-                           FROM order_lines ol
-                          WHERE ol.merchant_id=o.merchant_id AND ol.order_id=o.id),'') AS details
+// Transaction history lists sales, refunds and repair payments together. Finding
+// a page only needs the time, shop and status of each entry; everything that is
+// expensive to compute is loaded for the entries of that page alone.
+const historyKeys = `WITH keys AS MATERIALIZED (
+        SELECT 'TRANSACTION'::text AS event_type,o.id,o.id AS order_id,COALESCE(o.placed_at,o.created_at) AS occurred_at,
+               o.status::text AS status,COALESCE(so.shop_id,l.shop_id) AS shop_id
           FROM orders o
-          LEFT JOIN customers cu ON cu.merchant_id=o.merchant_id AND cu.id=o.customer_id
           LEFT JOIN locations l ON l.merchant_id=o.merchant_id AND l.id=o.fulfillment_location_id
-          LEFT JOIN service_orders service_scope ON service_scope.merchant_id=o.merchant_id AND service_scope.order_id=o.id
-          LEFT JOIN shops sh ON sh.merchant_id=o.merchant_id AND sh.id=COALESCE(service_scope.shop_id,l.shop_id)
-          CROSS JOIN ctx
-         WHERE o.merchant_id=$1::uuid
-           AND o.status NOT IN ('DRAFT','CANCELLED')
-           AND ($3='' OR EXISTS(
-               SELECT 1 FROM user_memberships um
-              WHERE um.merchant_id=o.merchant_id AND um.id=NULLIF($3,'')::uuid
-                AND (um.shop_id IS NULL OR COALESCE(service_scope.shop_id,l.shop_id)=um.shop_id)
-           ))
+          LEFT JOIN service_orders so ON so.merchant_id=o.merchant_id AND so.order_id=o.id
+         WHERE o.merchant_id=$1::uuid AND o.status NOT IN ('DRAFT','CANCELLED') AND ($2::uuid IS NULL OR o.id=$2::uuid)%[1]s
         UNION ALL
-        SELECT 'REFUND',
-               rf.id::text,
-               o.order_number||' · refund',
-               rf.created_at,
-               rf.status,
-               o.channel,
-               cu.display_name,
-               cu.phone,
-               py.method,
-               rf.amount::text,
-               o.currency_code::text,
-               COALESCE(COALESCE(service_scope.shop_id,l.shop_id)::text,''),
-               COALESCE(sh.name,''),
-               ''::text,
-               ''::text,
-               ''::text,
-               ''::text,
-               COALESCE(rf.reason,'Refund')||' against order '||o.order_number
+        SELECT 'REFUND',rf.id,rf.order_id,rf.created_at,rf.status::text,COALESCE(so.shop_id,l.shop_id)
           FROM refunds rf
-          JOIN payments py ON py.merchant_id=rf.merchant_id AND py.id=rf.payment_id
           JOIN orders o ON o.merchant_id=rf.merchant_id AND o.id=rf.order_id
-          LEFT JOIN customers cu ON cu.merchant_id=o.merchant_id AND cu.id=o.customer_id
           LEFT JOIN locations l ON l.merchant_id=o.merchant_id AND l.id=o.fulfillment_location_id
-          LEFT JOIN service_orders service_scope ON service_scope.merchant_id=o.merchant_id AND service_scope.order_id=o.id
-          LEFT JOIN shops sh ON sh.merchant_id=o.merchant_id AND sh.id=COALESCE(service_scope.shop_id,l.shop_id)
-          CROSS JOIN ctx
-         WHERE rf.merchant_id=$1::uuid
-           AND rf.status='SUCCEEDED'
-           AND ($3='' OR EXISTS(
-              SELECT 1 FROM user_memberships um
-              WHERE um.merchant_id=o.merchant_id AND um.id=NULLIF($3,'')::uuid
-                AND (um.shop_id IS NULL OR COALESCE(service_scope.shop_id,l.shop_id)=um.shop_id)
-           ))
+          LEFT JOIN service_orders so ON so.merchant_id=o.merchant_id AND so.order_id=o.id
+         WHERE rf.merchant_id=$1::uuid AND rf.status='SUCCEEDED' AND ($2::uuid IS NULL OR rf.id=$2::uuid)%[2]s
         UNION ALL
-        SELECT 'REPAIR_CHECKOUT',
-               py.id::text,
-               ro.order_number,
-               py.created_at,
-               py.status,
-               'SERVICE',
-               COALESCE(ro.customer_name,cu.display_name),
-               COALESCE(ro.customer_phone,cu.phone),
-               py.method,
-               py.amount::text,
-               o.currency_code::text,
-               COALESCE(so.shop_id::text,''),
-               COALESCE(sh.name,''),
-               ''::text,
-               ''::text,
-               ''::text,
-               ''::text,
-               'Repair '||rpa.payment_kind||' payment for '||ro.order_number
+        SELECT 'REPAIR_CHECKOUT',py.id,so.order_id,py.created_at,py.status::text,so.shop_id
           FROM repair_payment_allocations rpa
           JOIN payments py ON py.merchant_id=rpa.merchant_id AND py.id=rpa.payment_id
           JOIN repair_orders ro ON ro.merchant_id=rpa.merchant_id AND ro.id=rpa.repair_order_id
           JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id
-          JOIN orders o ON o.merchant_id=so.merchant_id AND o.id=so.order_id
-          LEFT JOIN customers cu ON cu.merchant_id=ro.merchant_id AND cu.id=ro.customer_id
-          LEFT JOIN shops sh ON sh.merchant_id=so.merchant_id AND sh.id=so.shop_id
-          CROSS JOIN ctx
-         WHERE rpa.merchant_id=$1::uuid
-           AND py.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')
-           AND rpa.payment_kind IN ('DEPOSIT','FINAL')
-           AND ($3='' OR EXISTS(
-               SELECT 1 FROM user_memberships um
-              WHERE um.merchant_id=so.merchant_id AND um.id=NULLIF($3,'')::uuid
-                AND (um.shop_id IS NULL OR so.shop_id=um.shop_id)
-           ))
-    )`
+         WHERE rpa.merchant_id=$1::uuid AND py.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')
+           AND rpa.payment_kind IN ('DEPOSIT','FINAL') AND ($2::uuid IS NULL OR py.id=$2::uuid)%[3]s
+    ), matches AS MATERIALIZED (SELECT * FROM keys WHERE %[4]s)`
+
+// The search looks at the same text the entries show. The item, payment and
+// customer lookups run once for the search instead of once for every order.
+const (
+	historyMatchingCustomers = `(SELECT sc.id FROM customers sc WHERE sc.merchant_id=$1::uuid AND concat_ws(' ',sc.display_name,sc.phone) ILIKE '%%'||$%[1]d||'%%')`
+	historyOrderSearch       = ` AND (concat_ws(' ','TRANSACTION',o.order_number,o.status,o.channel,'Canonical',o.channel,'order:',o.billing_address->>'name',o.billing_address->>'phone') ILIKE '%%'||$%[1]d||'%%'
+           OR o.customer_id IN ` + historyMatchingCustomers + `
+           OR o.id IN (SELECT sl.order_id FROM order_lines sl LEFT JOIN product_variants sv ON sv.merchant_id=sl.merchant_id AND sv.id=sl.variant_id LEFT JOIN products sp ON sp.merchant_id=sv.merchant_id AND sp.id=sv.product_id
+                        WHERE sl.merchant_id=$1::uuid AND concat_ws(' ',sl.description,sp.name,sv.name,sv.sku) ILIKE '%%'||$%[1]d||'%%')
+           OR o.id IN (SELECT spy.order_id FROM payments spy WHERE spy.merchant_id=$1::uuid AND spy.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED') AND spy.method ILIKE '%%'||$%[1]d||'%%'))`
+	historyRefundSearch = ` AND (concat_ws(' ','REFUND',o.order_number,'· refund',rf.status,o.channel,COALESCE(rf.reason,'Refund'),'against order',o.order_number) ILIKE '%%'||$%[1]d||'%%'
+           OR o.customer_id IN ` + historyMatchingCustomers + `
+           OR rf.payment_id IN (SELECT spy.id FROM payments spy WHERE spy.merchant_id=$1::uuid AND spy.method ILIKE '%%'||$%[1]d||'%%'))`
+	historyRepairSearch = ` AND (concat_ws(' ','REPAIR_CHECKOUT',ro.order_number,py.status,'SERVICE',py.method,'Repair',rpa.payment_kind,'payment for',ro.order_number,ro.customer_name,ro.customer_phone) ILIKE '%%'||$%[1]d||'%%'
+           OR ro.customer_id IN ` + historyMatchingCustomers + `)`
+)
+
+const historyPage = `, page AS MATERIALIZED (SELECT * FROM matches ORDER BY occurred_at DESC,id DESC LIMIT $%d OFFSET $%d)
+        SELECT (SELECT count(*) FROM matches),page.event_type,page.id::text,
+               CASE page.event_type WHEN 'TRANSACTION' THEN o.order_number WHEN 'REFUND' THEN o.order_number||' · refund' ELSE ro.order_number END,
+               page.occurred_at,page.status,CASE WHEN page.event_type='REPAIR_CHECKOUT' THEN 'SERVICE' ELSE o.channel END,
+               CASE page.event_type WHEN 'TRANSACTION' THEN COALESCE(o.billing_address->>'name',cu.display_name) WHEN 'REFUND' THEN cu.display_name ELSE COALESCE(ro.customer_name,rcu.display_name) END,
+               CASE page.event_type WHEN 'TRANSACTION' THEN COALESCE(o.billing_address->>'phone',cu.phone) WHEN 'REFUND' THEN cu.phone ELSE COALESCE(ro.customer_phone,rcu.phone) END,
+               CASE WHEN page.event_type='TRANSACTION' THEN COALESCE(money.methods,'') ELSE COALESCE(py.method,'') END,
+               CASE page.event_type WHEN 'TRANSACTION' THEN o.grand_total WHEN 'REFUND' THEN rf.amount ELSE py.amount END::text,
+               o.currency_code::text,COALESCE(page.shop_id::text,''),COALESCE(sh.name,''),
+               CASE WHEN page.event_type='TRANSACTION' THEN COALESCE(items.quantity,0)::text ELSE '' END,COALESCE(items.names,''),''::text,''::text,
+               CASE page.event_type WHEN 'TRANSACTION' THEN 'Canonical '||o.channel||' order: '||COALESCE(items.descriptions,'')
+                    WHEN 'REFUND' THEN COALESCE(rf.reason,'Refund')||' against order '||o.order_number
+                    ELSE 'Repair '||rpa.payment_kind||' payment for '||ro.order_number END,
+               CASE WHEN sale.applies THEN o.delivery_payment_status ELSE '' END,CASE WHEN sale.applies THEN o.shipping_total::text ELSE '' END,
+               CASE WHEN sale.applies THEN (money.paid-money.refunded)::text ELSE '' END,
+               CASE WHEN NOT sale.applies THEN '' WHEN o.status='REFUNDED' THEN '0.00'
+                    WHEN o.channel='POS' THEN (GREATEST(o.grand_total-o.shipping_total-money.order_paid,0)+CASE WHEN o.delivery_payment_status='COMPLETE' THEN 0 ELSE o.shipping_total END)::text
+                    ELSE GREATEST(o.grand_total-money.paid,0)::text END,
+               CASE WHEN NOT sale.applies THEN '' WHEN o.status='REFUNDED' THEN 'REFUNDED' WHEN money.order_paid>=o.grand_total-o.shipping_total THEN 'COMPLETE' ELSE 'UN_PAID' END
+          FROM page
+          JOIN orders o ON o.merchant_id=$1::uuid AND o.id=page.order_id
+          LEFT JOIN customers cu ON cu.merchant_id=o.merchant_id AND cu.id=o.customer_id
+          LEFT JOIN shops sh ON sh.merchant_id=o.merchant_id AND sh.id=page.shop_id
+          LEFT JOIN refunds rf ON page.event_type='REFUND' AND rf.merchant_id=o.merchant_id AND rf.id=page.id
+          LEFT JOIN payments py ON page.event_type<>'TRANSACTION' AND py.merchant_id=o.merchant_id AND py.id=COALESCE(rf.payment_id,page.id)
+          LEFT JOIN repair_payment_allocations rpa ON page.event_type='REPAIR_CHECKOUT' AND rpa.merchant_id=o.merchant_id AND rpa.payment_id=page.id
+          LEFT JOIN repair_orders ro ON ro.merchant_id=rpa.merchant_id AND ro.id=rpa.repair_order_id
+          LEFT JOIN customers rcu ON rcu.merchant_id=ro.merchant_id AND rcu.id=ro.customer_id
+          CROSS JOIN LATERAL (SELECT page.event_type='TRANSACTION' AND o.channel IN ('POS','TELEGRAM') AS applies) sale
+          LEFT JOIN LATERAL (
+            SELECT SUM(ol.quantity) AS quantity,string_agg(COALESCE(NULLIF(p.name,''),ol.description), ', ' ORDER BY ol.line_number) AS names,
+                   string_agg(ol.description, ', ' ORDER BY ol.line_number) AS descriptions
+              FROM order_lines ol
+              LEFT JOIN product_variants v ON v.merchant_id=ol.merchant_id AND v.id=ol.variant_id
+              LEFT JOIN products p ON p.merchant_id=v.merchant_id AND p.id=v.product_id
+             WHERE page.event_type='TRANSACTION' AND ol.merchant_id=o.merchant_id AND ol.order_id=o.id
+          ) items ON TRUE
+          LEFT JOIN LATERAL (
+            SELECT string_agg(DISTINCT p.method, ', ' ORDER BY p.method) AS methods,COALESCE(sum(p.amount),0) AS paid,
+                   COALESCE(sum(p.amount) FILTER (WHERE p.purpose='ORDER'),0) AS order_paid,
+                   COALESCE((SELECT sum(r.amount) FROM refunds r WHERE r.merchant_id=o.merchant_id AND r.order_id=o.id AND r.status='SUCCEEDED'),0) AS refunded
+              FROM payments p
+             WHERE page.event_type='TRANSACTION' AND p.merchant_id=o.merchant_id AND p.order_id=o.id AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')
+          ) money ON TRUE
+         ORDER BY page.occurred_at DESC,page.id DESC`
 
 func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]TransactionHistoryEntry, int, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -662,11 +644,29 @@ func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims,
 	if err = set(ctx, tx, c); err != nil {
 		return nil, 0, err
 	}
-	where := []string{`($4='' OR concat_ws(' ',event_type,reference,status,channel,payment_method,product_name,variant_name,sku,details,customer_name,customer_phone) ILIKE '%'||$4||'%')`}
-	args := []any{c.MerchantID, c.IdentityID, c.MembershipID, q.Search}
+	var id *string
+	if value := q.Filter("id"); value != "" {
+		if _, parseErr := uuid.Parse(value); parseErr != nil {
+			return []TransactionHistoryEntry{}, 0, nil
+		}
+		id = &value
+	}
+	args := []any{c.MerchantID, id}
+	where := []string{"TRUE"}
 	add := func(expression string, value any) {
 		args = append(args, value)
 		where = append(where, fmt.Sprintf(expression, len(args)))
+	}
+	if c.MembershipID != "" {
+		var assigned *string
+		if err = tx.QueryRow(ctx, `SELECT shop_id::text FROM user_memberships WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, c.MembershipID).Scan(&assigned); errors.Is(err, pgx.ErrNoRows) {
+			return []TransactionHistoryEntry{}, 0, nil
+		} else if err != nil {
+			return nil, 0, err
+		}
+		if assigned != nil {
+			add("shop_id=$%d::uuid", *assigned)
+		}
 	}
 	if value := q.Filter("event_type"); value != "" {
 		add("event_type=$%d", value)
@@ -675,10 +675,7 @@ func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims,
 		add("status=$%d", value)
 	}
 	if value := q.Filter("shop_id"); value != "" {
-		add("shop_id=$%d", value)
-	}
-	if value := q.Filter("id"); value != "" {
-		add("id=$%d", value)
+		add("shop_id::text=$%d", value)
 	}
 	if value := q.Filter("from"); value != "" {
 		if parsed, err := time.Parse(time.RFC3339, value); err == nil {
@@ -690,41 +687,25 @@ func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims,
 			add("occurred_at < $%d", parsed)
 		}
 	}
-
-	filter := strings.Join(where, " AND ")
-	countArgs := append([]any(nil), args...)
-	var total int
-	if err := tx.QueryRow(ctx, transactionHistoryBase+" SELECT COUNT(*) FROM history WHERE "+filter, countArgs...).Scan(&total); err != nil {
-		return nil, 0, err
+	var orderSearch, refundSearch, repairSearch string
+	if q.Search != "" {
+		args = append(args, q.Search)
+		orderSearch = fmt.Sprintf(historyOrderSearch, len(args))
+		refundSearch = fmt.Sprintf(historyRefundSearch, len(args))
+		repairSearch = fmt.Sprintf(historyRepairSearch, len(args))
 	}
-	limitPosition := len(args) + 1
-	offsetPosition := len(args) + 2
-	args = append(args, q.PageSize, q.PageIndex*q.PageSize)
-	statement := transactionHistoryBase + fmt.Sprintf(` SELECT event_type,id,reference,occurred_at,status,channel,customer_name,customer_phone,payment_method,amount,currency_code,shop_id,shop_name,quantity,product_name,variant_name,sku,details,
-          COALESCE(fin.delivery_payment_status,''),COALESCE(fin.shipping_total::text,''),COALESCE(fin.paid::text,''),COALESCE(fin.outstanding::text,''),
-          CASE WHEN fin.order_exists IS NULL THEN '' WHEN fin.merchandise_paid >= fin.grand_total-fin.shipping_total THEN 'COMPLETE' ELSE 'UN_PAID' END
-          FROM history LEFT JOIN LATERAL (
-            SELECT o.id AS order_exists,o.delivery_payment_status,o.shipping_total,o.grand_total,
-              COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.merchant_id=o.merchant_id AND p.order_id=o.id AND p.purpose='ORDER' AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')),0)
-              -COALESCE((SELECT sum(r.amount) FROM refunds r JOIN payments p ON p.merchant_id=r.merchant_id AND p.id=r.payment_id WHERE r.merchant_id=o.merchant_id AND r.order_id=o.id AND r.status='SUCCEEDED' AND p.purpose='ORDER'),0) AS merchandise_paid,
-              COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.merchant_id=o.merchant_id AND p.order_id=o.id AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')),0)
-              -COALESCE((SELECT sum(r.amount) FROM refunds r WHERE r.merchant_id=o.merchant_id AND r.order_id=o.id AND r.status='SUCCEEDED'),0) AS paid,
-              o.grand_total-COALESCE((SELECT sum(p.amount) FROM payments p WHERE p.merchant_id=o.merchant_id AND p.order_id=o.id AND p.status IN ('CAPTURED','PARTIALLY_REFUNDED','REFUNDED')),0)
-              +COALESCE((SELECT sum(r.amount) FROM refunds r WHERE r.merchant_id=o.merchant_id AND r.order_id=o.id AND r.status='SUCCEEDED'),0) AS outstanding
-            FROM orders o WHERE o.merchant_id=$1::uuid AND o.id::text=history.id AND history.event_type='TRANSACTION' AND o.channel IN ('POS','TELEGRAM')
-          ) fin ON TRUE
-         WHERE %s
-         ORDER BY occurred_at DESC,id DESC
-         LIMIT $%d OFFSET $%d`, filter, limitPosition, offsetPosition)
-	rows, err := tx.Query(ctx, statement, args...)
+	keys := fmt.Sprintf(historyKeys, orderSearch, refundSearch, repairSearch, strings.Join(where, " AND "))
+	statement := keys + fmt.Sprintf(historyPage, len(args)+1, len(args)+2)
+	rows, err := tx.Query(ctx, statement, append(append([]any(nil), args...), q.PageSize, q.PageIndex*q.PageSize)...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	items := []TransactionHistoryEntry{}
+	total := 0
 	for rows.Next() {
 		var item TransactionHistoryEntry
-		if err := rows.Scan(&item.EventType, &item.ID, &item.Reference, &item.OccurredAt, &item.Status, &item.Channel, &item.CustomerName, &item.CustomerPhone, &item.PaymentMethod, &item.Amount, &item.CurrencyCode, &item.ShopID, &item.ShopName, &item.Quantity, &item.ProductName, &item.VariantName, &item.SKU, &item.Details, &item.DeliveryPaymentStatus, &item.DeliveryFee, &item.PaidTotal, &item.OutstandingTotal, &item.PaymentStatus); err != nil {
+		if err := rows.Scan(&total, &item.EventType, &item.ID, &item.Reference, &item.OccurredAt, &item.Status, &item.Channel, &item.CustomerName, &item.CustomerPhone, &item.PaymentMethod, &item.Amount, &item.CurrencyCode, &item.ShopID, &item.ShopName, &item.Quantity, &item.ProductName, &item.VariantName, &item.SKU, &item.Details, &item.DeliveryPaymentStatus, &item.DeliveryFee, &item.PaidTotal, &item.OutstandingTotal, &item.PaymentStatus); err != nil {
 			return nil, 0, err
 		}
 		items = append(items, item)
@@ -733,6 +714,12 @@ func (s *Service) ListTransactionHistory(ctx context.Context, c *authdto.Claims,
 		return nil, 0, err
 	}
 	rows.Close()
+	if len(items) == 0 && q.PageIndex > 0 {
+		// A page past the end still reports how many entries there are.
+		if err = tx.QueryRow(ctx, keys+` SELECT count(*) FROM matches`, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, 0, err
 	}
@@ -819,7 +806,7 @@ func (s *Service) GetTransactionHistoryDetail(ctx context.Context, c *authdto.Cl
 			SELECT m.order_line_id,COALESCE(SUM(a.total_cost),0) AS total_cost
 			  FROM inventory_movements m
 			  JOIN inventory_cost_allocations a ON a.merchant_id=m.merchant_id AND a.consumption_movement_id=m.id
-			 WHERE m.merchant_id=$1::uuid AND m.order_line_id IS NOT NULL
+			 WHERE m.merchant_id=$1::uuid AND m.order_line_id IN (SELECT id FROM order_lines WHERE merchant_id=$1::uuid AND order_id=$2::uuid)
 			 GROUP BY m.order_line_id
 		)
 		SELECT ol.id::text,COALESCE(ol.variant_id::text,''),COALESCE(ol.asset_id::text,''),ol.description,COALESCE(p.name,''),COALESCE(v.name,''),COALESCE(v.sku,''),
@@ -911,8 +898,8 @@ func (s *Service) GetTransactionHistoryDetail(ctx context.Context, c *authdto.Cl
 	return detail, nil
 }
 
-func (s *Service) ListReceivableLines(ctx context.Context, c *authdto.Claims) ([]ReceivableLine, error) {
-	rows, e := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
+func (s *Service) ListReceivableLines(ctx context.Context, c *authdto.Claims, shopID string) ([]ReceivableLine, error) {
+	rows, e := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
 		SELECT po.id,pol.id,po.order_number,s.name,pol.variant_id,p.name||' · '||pv.name,pv.sku,po.destination_location_id,l.name,pol.unit_id,(pol.quantity_ordered-pol.quantity_received)::text,pol.unit_cost::text
 		FROM purchase_order_lines pol
 		JOIN purchase_orders po ON po.merchant_id=pol.merchant_id AND po.id=pol.purchase_order_id
@@ -922,8 +909,8 @@ func (s *Service) ListReceivableLines(ctx context.Context, c *authdto.Claims) ([
 		JOIN locations l ON l.merchant_id=po.merchant_id AND l.id=po.destination_location_id
 		CROSS JOIN x
 		WHERE po.merchant_id=$1::uuid AND po.status IN ('ISSUED','PARTIALLY_RECEIVED') AND pol.quantity_received<pol.quantity_ordered
-		AND ((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid) IS NULL OR l.shop_id=(SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid))
-		ORDER BY po.ordered_at NULLS LAST,po.order_number,pol.id`, c.MerchantID, c.IdentityID, c.MembershipID)
+		AND (COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid) IS NULL OR l.shop_id=COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid))
+		ORDER BY po.ordered_at NULLS LAST,po.order_number,pol.id`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
 	if e != nil {
 		return nil, e
 	}
@@ -1045,7 +1032,7 @@ func (s *Service) StockIn(ctx context.Context, c *authdto.Claims, r StockInReque
 		return Movement{}, e
 	}
 	var v Movement
-	e = tx.QueryRow(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,destination_location_id,quantity,unit_id,unit_cost,receipt_line_id,event_key) VALUES($1,$2,'RECEIPT',$3,$4,$5,$6,$7,$8) RETURNING id,merchant_id,variant_id,movement_type,destination_location_id,quantity::text,unit_id,unit_cost::text,receipt_line_id,event_key,occurred_at,created_at`, c.MerchantID, r.VariantID, r.DestinationLocationID, r.Quantity, r.UnitID, r.UnitCost, lineID, r.EventKey).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.MovementType, &v.DestinationLocationID, &v.Quantity, &v.UnitID, &v.UnitCost, &v.ReceiptLineID, &v.EventKey, &v.OccurredAt, &v.CreatedAt)
+	e = tx.QueryRow(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,destination_location_id,quantity,unit_id,unit_cost,receipt_line_id,event_key) VALUES($1,$2,'RECEIPT',$3,$4,NULLIF($5,'')::uuid,$6,$7,$8) RETURNING id,merchant_id,variant_id,movement_type,destination_location_id,quantity::text,unit_id,unit_cost::text,receipt_line_id,event_key,occurred_at,created_at`, c.MerchantID, r.VariantID, r.DestinationLocationID, r.Quantity, r.UnitID, r.UnitCost, lineID, r.EventKey).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.MovementType, &v.DestinationLocationID, &v.Quantity, &v.UnitID, &v.UnitCost, &v.ReceiptLineID, &v.EventKey, &v.OccurredAt, &v.CreatedAt)
 	if e != nil {
 		return Movement{}, e
 	}
@@ -1073,7 +1060,7 @@ func (s *Service) StockOut(ctx context.Context, c *authdto.Claims, r StockOutReq
 		}
 	}
 	var v Movement
-	e = tx.QueryRow(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,order_line_id,event_key) VALUES($1,$2,'SALE',$3,$4,$5,$6,$7) RETURNING id,merchant_id,variant_id,movement_type,source_location_id,quantity::text,unit_id,order_line_id,event_key,occurred_at,created_at`, c.MerchantID, r.VariantID, r.SourceLocationID, r.Quantity, r.UnitID, r.OrderLineID, r.EventKey).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.MovementType, &v.SourceLocationID, &v.Quantity, &v.UnitID, &v.OrderLineID, &v.EventKey, &v.OccurredAt, &v.CreatedAt)
+	e = tx.QueryRow(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,order_line_id,event_key) VALUES($1,$2,'SALE',$3,$4,NULLIF($5,'')::uuid,$6,$7) RETURNING id,merchant_id,variant_id,movement_type,source_location_id,quantity::text,unit_id,order_line_id,event_key,occurred_at,created_at`, c.MerchantID, r.VariantID, r.SourceLocationID, r.Quantity, r.UnitID, r.OrderLineID, r.EventKey).Scan(&v.ID, &v.MerchantID, &v.VariantID, &v.MovementType, &v.SourceLocationID, &v.Quantity, &v.UnitID, &v.OrderLineID, &v.EventKey, &v.OccurredAt, &v.CreatedAt)
 	if e != nil {
 		return Movement{}, e
 	}
@@ -1084,7 +1071,7 @@ func (s *Service) StockOut(ctx context.Context, c *authdto.Claims, r StockOutReq
 }
 
 func (s *Service) ListPromotions(ctx context.Context, c *authdto.Claims) ([]Promotion, error) {
-	rows, e := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.name,p.promotion_type,p.value::text,p.minimum_subtotal::text,p.usage_limit,p.redemption_count,p.starts_at,p.ends_at,p.is_active,p.created_at,p.updated_at FROM promotions p CROSS JOIN x WHERE p.merchant_id=$1::uuid ORDER BY p.created_at DESC`, c.MerchantID, c.IdentityID)
+	rows, e := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true)) SELECT p.id,p.merchant_id,p.name,p.promotion_type,p.value::text,p.minimum_subtotal::text,p.usage_limit,p.redemption_count,p.starts_at,p.ends_at,p.is_active,p.created_at,p.updated_at,(SELECT COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('product_id',pp.product_id,'variant_id',pp.variant_id)) ORDER BY pp.id),'[]'::jsonb) FROM promotion_products pp WHERE pp.merchant_id=p.merchant_id AND pp.promotion_id=p.id) FROM promotions p CROSS JOIN x WHERE p.merchant_id=$1::uuid ORDER BY p.created_at DESC`, c.MerchantID, c.IdentityID)
 	if e != nil {
 		return nil, e
 	}
@@ -1092,7 +1079,7 @@ func (s *Service) ListPromotions(ctx context.Context, c *authdto.Claims) ([]Prom
 	o := []Promotion{}
 	for rows.Next() {
 		var v Promotion
-		if e = rows.Scan(&v.ID, &v.MerchantID, &v.Name, &v.PromotionType, &v.Value, &v.MinimumSubtotal, &v.UsageLimit, &v.RedemptionCount, &v.StartsAt, &v.EndsAt, &v.IsActive, &v.CreatedAt, &v.UpdatedAt); e != nil {
+		if e = rows.Scan(&v.ID, &v.MerchantID, &v.Name, &v.PromotionType, &v.Value, &v.MinimumSubtotal, &v.UsageLimit, &v.RedemptionCount, &v.StartsAt, &v.EndsAt, &v.IsActive, &v.CreatedAt, &v.UpdatedAt, &v.Products); e != nil {
 			return nil, e
 		}
 		o = append(o, v)
@@ -1105,7 +1092,7 @@ func (s *Service) CreatePromotion(ctx context.Context, c *authdto.Claims, r Prom
 	}
 	return writeIdempotent(ctx, s.pool, c, "operations.promotion", app.IdempotencyKey(ctx), r, func(tx pgx.Tx) (Promotion, error) {
 		var v Promotion
-		e := tx.QueryRow(ctx, `INSERT INTO promotions(merchant_id,name,promotion_type,value,minimum_subtotal,usage_limit,starts_at,ends_at,is_active) VALUES($1::uuid,$2,$3,$4,COALESCE($5,0),$6,$7,$8,COALESCE($9,true)) RETURNING id,merchant_id,name,promotion_type,value::text,minimum_subtotal::text,usage_limit,redemption_count,starts_at,ends_at,is_active,created_at,updated_at`, c.MerchantID, r.Name, r.PromotionType, r.Value, r.MinimumSubtotal, r.UsageLimit, r.StartsAt, r.EndsAt, r.IsActive).Scan(&v.ID, &v.MerchantID, &v.Name, &v.PromotionType, &v.Value, &v.MinimumSubtotal, &v.UsageLimit, &v.RedemptionCount, &v.StartsAt, &v.EndsAt, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+		e := tx.QueryRow(ctx, `INSERT INTO promotions(merchant_id,name,promotion_type,value,minimum_subtotal,usage_limit,starts_at,ends_at,is_active) VALUES($1::uuid,$2,$3,$4,COALESCE(NULLIF($5::text,'')::numeric,0),$6,$7,$8,COALESCE($9,true)) RETURNING id,merchant_id,name,promotion_type,value::text,minimum_subtotal::text,usage_limit,redemption_count,starts_at,ends_at,is_active,created_at,updated_at`, c.MerchantID, r.Name, r.PromotionType, r.Value, r.MinimumSubtotal, r.UsageLimit, r.StartsAt, r.EndsAt, r.IsActive).Scan(&v.ID, &v.MerchantID, &v.Name, &v.PromotionType, &v.Value, &v.MinimumSubtotal, &v.UsageLimit, &v.RedemptionCount, &v.StartsAt, &v.EndsAt, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 		return v, e
 	})
 }
@@ -1115,7 +1102,7 @@ func (s *Service) UpdatePromotion(ctx context.Context, c *authdto.Claims, id str
 		Request PromotionRequest `json:"request"`
 	}{ID: id, Request: r}, func(tx pgx.Tx) (Promotion, error) {
 		var v Promotion
-		e := tx.QueryRow(ctx, `UPDATE promotions SET name=$3,promotion_type=$4,value=$5,minimum_subtotal=COALESCE($6,minimum_subtotal),usage_limit=$7,starts_at=$8,ends_at=$9,is_active=COALESCE($10,is_active),updated_at=now() WHERE merchant_id=$1::uuid AND id=$2 RETURNING id,merchant_id,name,promotion_type,value::text,minimum_subtotal::text,usage_limit,redemption_count,starts_at,ends_at,is_active,created_at,updated_at`, c.MerchantID, id, r.Name, r.PromotionType, r.Value, r.MinimumSubtotal, r.UsageLimit, r.StartsAt, r.EndsAt, r.IsActive).Scan(&v.ID, &v.MerchantID, &v.Name, &v.PromotionType, &v.Value, &v.MinimumSubtotal, &v.UsageLimit, &v.RedemptionCount, &v.StartsAt, &v.EndsAt, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+		e := tx.QueryRow(ctx, `UPDATE promotions SET name=$3,promotion_type=$4,value=$5,minimum_subtotal=COALESCE(NULLIF($6::text,'')::numeric,minimum_subtotal),usage_limit=$7,starts_at=$8,ends_at=$9,is_active=COALESCE($10,is_active),updated_at=now() WHERE merchant_id=$1::uuid AND id=$2 RETURNING id,merchant_id,name,promotion_type,value::text,minimum_subtotal::text,usage_limit,redemption_count,starts_at,ends_at,is_active,created_at,updated_at`, c.MerchantID, id, r.Name, r.PromotionType, r.Value, r.MinimumSubtotal, r.UsageLimit, r.StartsAt, r.EndsAt, r.IsActive).Scan(&v.ID, &v.MerchantID, &v.Name, &v.PromotionType, &v.Value, &v.MinimumSubtotal, &v.UsageLimit, &v.RedemptionCount, &v.StartsAt, &v.EndsAt, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 		return v, e
 	})
 }
@@ -1139,7 +1126,7 @@ func (s *Service) CreatePromotionCode(ctx context.Context, c *authdto.Claims, r 
 	})
 }
 func (s *Service) ListPromotionCodes(ctx context.Context, c *authdto.Claims, promotionID string) ([]PromotionCode, error) {
-	rows, err := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT pc.id,pc.merchant_id,pc.promotion_id,pc.code,pc.is_active,pc.usage_limit,pc.redemption_count FROM promotion_codes pc CROSS JOIN x WHERE pc.merchant_id=$1::uuid AND pc.promotion_id=$2 ORDER BY pc.code`, c.MerchantID, promotionID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT pc.id,pc.merchant_id,pc.promotion_id,pc.code,pc.is_active,pc.usage_limit,pc.redemption_count FROM promotion_codes pc CROSS JOIN x WHERE pc.merchant_id=$1::uuid AND pc.promotion_id=$2 ORDER BY pc.code`, c.MerchantID, promotionID, c.IdentityID)
 	if err != nil {
 		return nil, err
 	}
@@ -1168,13 +1155,13 @@ func (s *Service) DeletePromotionCode(ctx context.Context, c *authdto.Claims, id
 }
 func (s *Service) AssignPromotionProduct(ctx context.Context, c *authdto.Claims, r PromotionProductRequest) error {
 	_, err := writeIdempotent(ctx, s.pool, c, "operations.promotion_product", app.IdempotencyKey(ctx), r, func(tx pgx.Tx) (struct{}, error) {
-		_, e := tx.Exec(ctx, `INSERT INTO promotion_products(merchant_id,promotion_id,product_id,variant_id) VALUES($1::uuid,$2,$3,$4)`, c.MerchantID, r.PromotionID, r.ProductID, r.VariantID)
+		_, e := tx.Exec(ctx, `INSERT INTO promotion_products(merchant_id,promotion_id,product_id,variant_id) VALUES($1::uuid,$2,$3,NULLIF($4,'')::uuid)`, c.MerchantID, r.PromotionID, r.ProductID, r.VariantID)
 		return struct{}{}, e
 	})
 	return err
 }
 func (s *Service) ListPromotionProducts(ctx context.Context, c *authdto.Claims, promotionID string) ([]PromotionProduct, error) {
-	rows, err := s.pool.Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT pp.id,pp.promotion_id,pp.product_id,pp.variant_id,p.name,pv.name FROM promotion_products pp JOIN products p ON p.merchant_id=pp.merchant_id AND p.id=pp.product_id LEFT JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id CROSS JOIN x WHERE pp.merchant_id=$1::uuid AND pp.promotion_id=$2 ORDER BY p.name,pv.name`, c.MerchantID, promotionID, c.IdentityID)
+	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT pp.id,pp.promotion_id,pp.product_id,pp.variant_id,p.name,pv.name FROM promotion_products pp JOIN products p ON p.merchant_id=pp.merchant_id AND p.id=pp.product_id LEFT JOIN product_variants pv ON pv.merchant_id=pp.merchant_id AND pv.id=pp.variant_id CROSS JOIN x WHERE pp.merchant_id=$1::uuid AND pp.promotion_id=$2 ORDER BY p.name,pv.name`, c.MerchantID, promotionID, c.IdentityID)
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,8 @@
 # In-app updates
 
+For step-by-step release instructions, see the
+[app update guide](../../docs/APP_UPDATE_GUIDE.md). This page covers how it works.
+
 The Android ONLINE app can replace its packaged portal screens without a new APK
 or a store visit. Updates are optional: a popup offers each new version once, and
 **Settings > App update** installs it at any time.

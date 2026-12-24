@@ -31,7 +31,7 @@ reports.read
 ai.chat
 ```
 
-The current portal uses the implemented baseline codes `tenant.read`, `tenant.write`, `membership.manage`, `rbac.manage`, and `ai.chat`. More granular domain codes remain a future compatibility-preserving extension.
+The implemented codes are `tenant.read`, `tenant.write`, `membership.manage`, `rbac.manage`, `ai.chat`, `orders.refund`, and `reports.read`. More granular domain codes remain a future compatibility-preserving extension.
 
 ## Baseline matrix
 
@@ -44,7 +44,8 @@ The current portal uses the implemented baseline codes `tenant.read`, `tenant.wr
 | Access Nanonux AI Assistant (`ai.chat`) | No | Yes | Configurable through `ai.chat` | Configurable through `ai.chat` (default off) |
 | AI Chat: View profit & original purchase price | No | Yes | Yes (if owner/merchant role) | Strictly Forbidden (deterministic SQL block & prompt scrub) |
 | Manage merchant users | Authorized platform operation | Yes | Configurable | No |
-| Manage products | No | Yes | Configurable | Configurable |
+| Manage products, units, prices, and promotions | No | Yes | Yes with `tenant.write` | No |
+| Delete delivery options | No | Yes | No | No |
 | Operate POS | No | Yes | Yes | Configurable |
 | Manage inventory | No | Yes | Configurable | Configurable |
 | Receive or reduce stock in Storage (including queued receipts) | No | Yes | No | No |
@@ -55,9 +56,20 @@ The current portal uses the implemented baseline codes `tenant.read`, `tenant.wr
 | Manage merchant payment types | No | Yes | Configurable through `membership.manage` | No |
 | Edit customer, delivery, repair intake, and repair billing records | No | Yes | No | No |
 | Approve repair estimates | No | Yes | Configurable | Configurable |
-| Refund payments | No | Yes | Configurable | Usually no |
+| Refund payments | No | Yes | Configurable through `orders.refund` (default off) | Configurable through `orders.refund` (default off) |
+| View sales reports, purchase cost, and profit | No | Yes | Configurable through `reports.read` (default off) | Configurable through `reports.read` (default off) |
+| Change merchant, shop, tax, and receipt settings | No | Yes | Configurable through `membership.manage` | Configurable through `membership.manage` (default off) |
+| Change the merchant's plan or currency label | Yes | No | No | No |
+| List or download merchant backups | Yes | Yes | No | No |
 
 ## Enforcement rules
+
+- `merchant`, `owner`, and `admin` system roles hold every tenant permission without a separate grant. Only an owner may assign an owner role, and nobody may assign a role with permissions they do not hold themselves.
+- Responses to users without `reports.read` never contain purchase cost, total cost, or profit. The backend removes these values from every route, including synchronization and the AI assistant.
+- The backend refuses product, unit, price, and promotion changes from staff, also when they arrive through synchronization (`FORBIDDEN`).
+- A user with a shop limit can only sell, quote, and manage deliveries in that shop. Other shops answer `403 SHOP_FORBIDDEN` or `404`. Staff always have a shop limit; the owner or a platform administrator can remove it from a manager by sending `shop_id: null`.
+- Managers sign in to the portal for daily work in every shop of the merchant. Owner-only screens stay hidden and the backend refuses their requests.
+- Settings changed through synchronization need the same `membership.manage` permission as the direct route.
 
 - Storage modification and direct stock receiving require an active system `merchant` or `owner` role. `tenant.write` or legacy `stock_in` alone never grants these actions. Receipt synchronization applies the same role and location/shop checks; nonmerchant Storage responses omit original price and profit. The portal has no staff stock-in permission switch.
 

@@ -97,11 +97,11 @@ func TestConfiguredDatabaseStockConversion(t *testing.T) {
 	if sourceStock != "9.000000" || destinationStock != "30.000000" || totalValue != "10.00000000" {
 		t.Fatalf("stock/value mismatch: %s %s %s", sourceStock, destinationStock, totalValue)
 	}
-	items, err := service.ListStockConversions(ctx, staffClaims)
+	items, err := service.ListStockConversions(ctx, staffClaims, "")
 	if err != nil || len(items) != 1 || items[0].TotalCost != "" {
 		t.Fatalf("staff history leaked cost: %+v, %v", items, err)
 	}
-	merchantItems, err := service.ListStockConversions(ctx, merchantClaims)
+	merchantItems, err := service.ListStockConversions(ctx, merchantClaims, "")
 	if err != nil || len(merchantItems) != 1 || merchantItems[0].TotalCost != "10.00" {
 		t.Fatalf("merchant history lost converted value: %+v, %v", merchantItems, err)
 	}

@@ -235,3 +235,56 @@ test("Storage stock writes are disabled when only another shop has stock configu
   await expect(dialog.getByRole("button", { name: "Add to stock", exact: true })).toBeDisabled();
   expect(calls).toHaveLength(0);
 });
+
+test("stock pages follow the shop selected after login", async ({ page }) => {
+  await setup(page);
+  const shops = [
+    { id: shopID, name: "Shop A", code: "A", is_active: true, module_codes: [] },
+    { id: "other-shop", name: "Shop B", code: "B", is_active: true, module_codes: [] },
+  ];
+  const requested: string[] = [];
+  await page.route("**/api/v1/shops?*", (route) =>
+    route.fulfill({ json: { data: shops, meta: { total: 2, total_pages: 1 } } }),
+  );
+  await page.route(/\/api\/v1\/inventory\/(storage|movements|assets)\?/, (route) => {
+    const url = new URL(route.request().url());
+    const shop = url.searchParams.get("shop_id");
+    const resource = url.pathname.split("/").pop();
+    requested.push(`${resource}:${shop}`);
+    const data =
+      resource === "storage"
+        ? [
+            {
+              id: variantID,
+              product_name: "Charger",
+              variant_name: "Box",
+              unit: "PCS",
+              stock_count: shop === shopID ? "10" : shop === "other-shop" ? "5" : "15",
+              is_stock_tracked: true,
+            },
+          ]
+        : [];
+    return route.fulfill({ json: { data, meta: { total: data.length, total_pages: 1 } } });
+  });
+
+  await page.goto("/storage");
+  await expect(page.locator(".storage-cell-stock_count")).toHaveText("10");
+  await page.goto("/select-shop");
+  await page.locator(".shop-selection-card", { hasText: "Shop B" }).click();
+  await expect(page).not.toHaveURL(/select-shop/);
+  await page
+    .evaluate(() => localStorage.getItem("bc.current-shop"))
+    .then((value) => {
+      expect(value).toBe("other-shop");
+    });
+  // setup() re-seeds Shop A on every full load, so make Shop B the stored choice.
+  await page.addInitScript(() => localStorage.setItem("bc.current-shop", "other-shop"));
+  await page.goto("/storage");
+  await expect(page.locator(".storage-cell-stock_count")).toHaveText("5");
+  await expect(page.getByText("Shop B", { exact: false }).first()).toBeVisible();
+  await page.goto("/stock-history");
+  await expect.poll(() => requested).toContain("movements:other-shop");
+  await page.goto("/stock-barcodes");
+  await expect.poll(() => requested).toContain("assets:other-shop");
+  expect(requested.every((entry) => !entry.endsWith(":null"))).toBe(true);
+});

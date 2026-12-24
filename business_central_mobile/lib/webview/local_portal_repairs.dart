@@ -52,11 +52,9 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
     String merchant,
     String type,
     String id,
-  ) async => (await _records(
-    merchant,
-    type,
-  )).where((r) => r['repair_order_id'] == id).toList();
+  ) => _recordsWith(merchant, type, 'repair_order_id', id);
 
+  /// Lines of one order: retail lines and the service lines of repairs.
   Future<List<Map<String, dynamic>>> _canonicalOrderLines(
     String merchant,
     String order,
@@ -66,10 +64,7 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
         'SELECT * FROM local_order_lines WHERE merchant_id=? AND order_id=?',
         [merchant, order],
       ),
-      ...(await _records(
-        merchant,
-        'ORDER_LINE',
-      )).where((r) => r['order_id'] == order),
+      ...await _recordsWith(merchant, 'ORDER_LINE', 'order_id', order),
     ];
     for (final row in rows) {
       final asset = await _record(
@@ -80,6 +75,30 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
       if (asset != null) row['asset_id'] = asset['asset_id'];
     }
     return rows;
+  }
+
+  /// Lines of every order of a shop, optionally only of orders in a period.
+  Future<Map<String, List<Map<String, dynamic>>>> _linesByOrder(
+    String merchant,
+    String shop, {
+    String? from,
+    String? to,
+  }) async {
+    final rows = <Map<String, dynamic>>[
+      ...await _sql(
+        'SELECT l.* FROM local_orders o JOIN local_order_lines l ON l.merchant_id=o.merchant_id AND l.order_id=o.id '
+        'WHERE o.merchant_id=? AND o.shop_id=?'
+        '${from == null ? '' : ' AND o.created_at>=?'}${to == null ? '' : ' AND o.created_at<?'}',
+        [merchant, shop, ?from, ?to],
+      ),
+      ...await _records(merchant, 'ORDER_LINE'),
+    ];
+    final assets = await _recordsById(merchant, 'ORDER_LINE_ASSET');
+    for (final row in rows) {
+      final asset = assets[row['id']];
+      if (asset != null) row['asset_id'] = asset['asset_id'];
+    }
+    return _groupBy(rows, 'order_id');
   }
 
   Future<Map<String, dynamic>> _repairView(
@@ -324,7 +343,10 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
       'tax_amount': _moneyText(tax),
       'total_cost': _moneyText(total),
       'deposit_paid': _moneyText(paid),
-      'payment_status': paid >= total && total > BigInt.zero
+      // Work that was free of charge is settled once it is completed.
+      'payment_status':
+          paid >= total &&
+              (total > BigInt.zero || repair['status'] == 'COMPLETED')
           ? 'PAID'
           : paid > BigInt.zero
           ? 'DEPOSIT_PAID'
@@ -923,7 +945,6 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
     };
     await _putRecord(merchant, 'REPAIR_PAYMENT', payment);
     await _priceRepair(merchant, repair, reprice: false);
-    final completed = repair['payment_status'] == 'PAID';
     await (_db.update(_db.localOrders)..where(
           (r) =>
               r.merchantId.equals(merchant) &
@@ -931,36 +952,61 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
         ))
         .write(
           LocalOrdersCompanion(
-            status: Value(completed ? 'FULFILLED' : 'PENDING_PAYMENT'),
             paymentMethod: Value(paymentType['name'].toString()),
           ),
         );
-    if (completed) {
+    if (repair['payment_status'] == 'PAID' &&
+        repair['status'] == 'READY_FOR_PICKUP') {
       repair['status'] = 'COMPLETED';
       repair['completed_at'] = now;
-      for (final work in await _repairChildren(
-        merchant,
-        'REPAIR_WORK_ITEM',
-        repair['id'] as String,
-      )) {
-        await _putRecord(merchant, 'REPAIR_WORK_ITEM', {
-          ...work,
-          'status': 'COMPLETED',
-        });
-      }
-      final service = (await _record(
-        merchant,
-        'SERVICE_ORDER',
-        repair['service_order_id'] as String,
-      ))!;
+      await _putRecord(merchant, 'REPAIR_ORDER', repair);
+    }
+    await _settleRepair(merchant, repair);
+    return payment;
+  }
+
+  /// Payment and work are separate, as on the server: paying in advance never
+  /// finishes a repair. Only a paid and completed repair fulfills its order.
+  Future<void> _settleRepair(
+    String merchant,
+    Map<String, dynamic> repair,
+  ) async {
+    final done =
+        repair['payment_status'] == 'PAID' && repair['status'] == 'COMPLETED';
+    if (!done && repair['payment_status'] == 'UNPAID') return;
+    await (_db.update(_db.localOrders)..where(
+          (r) =>
+              r.merchantId.equals(merchant) &
+              r.id.equals(repair['order_id'] as String),
+        ))
+        .write(
+          LocalOrdersCompanion(
+            status: Value(done ? 'FULFILLED' : 'PENDING_PAYMENT'),
+          ),
+        );
+    if (!done) return;
+    for (final work in await _repairChildren(
+      merchant,
+      'REPAIR_WORK_ITEM',
+      repair['id'] as String,
+    )) {
+      await _putRecord(merchant, 'REPAIR_WORK_ITEM', {
+        ...work,
+        'status': 'COMPLETED',
+      });
+    }
+    final service = await _record(
+      merchant,
+      'SERVICE_ORDER',
+      repair['service_order_id'].toString(),
+    );
+    if (service != null) {
       await _putRecord(merchant, 'SERVICE_ORDER', {
         ...service,
         'status': 'COMPLETED',
-        'completed_at': now,
+        'completed_at': service['completed_at'] ?? repair['completed_at'],
       });
-      await _putRecord(merchant, 'REPAIR_ORDER', repair);
     }
-    return payment;
   }
 
   Future<Map<String, dynamic>?> _repairRequest(
@@ -1007,23 +1053,16 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
         final order = NativeDatabaseBridge._uuid.v4();
         final serviceId = NativeDatabaseBridge._uuid.v4();
         final customerId =
-            body['customer_id']?.toString() ?? NativeDatabaseBridge._uuid.v4();
+            body['customer_id']?.toString() ??
+            await _findOrCreateCustomer(
+              merchant,
+              body['customer_name'],
+              body['customer_phone'],
+              repair: true,
+            );
         if (body['customer_id'] != null &&
-            await _record(merchant, 'CUSTOMER', customerId) == null) {
+            await _record(merchant, 'CUSTOMER', customerId!) == null) {
           throw StateError('Customer not found.');
-        }
-        if (body['customer_id'] == null) {
-          await _putRecord(merchant, 'CUSTOMER', {
-            'id': customerId,
-            'merchant_id': merchant,
-            'display_name': body['customer_name'] ?? '',
-            'phone': body['customer_phone'],
-            'customer_type': 'GUEST',
-            'is_active': true,
-            'order_count': 0,
-            'repair_count': 1,
-            'created_at': now,
-          });
         }
         final profile = (await _record(merchant, 'MERCHANT', merchant))!;
         await _db
@@ -1250,9 +1289,17 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
                 a['received_at'].toString(),
               ),
             );
-      return _page([
-        for (final row in rows) await _repairView(merchant, row),
-      ], uri);
+      if ((uri.queryParameters['query'] ?? '').isNotEmpty) {
+        return _page([
+          for (final row in rows) await _repairView(merchant, row),
+        ], uri);
+      }
+      final page = _page(rows, uri);
+      page['data'] = [
+        for (final row in page['data'] as List<Map<String, dynamic>>)
+          await _repairView(merchant, row),
+      ];
+      return page;
     }
     final workRoute = RegExp(r'^/repairs/work-items/([^/]+)$').firstMatch(path);
     if (workRoute != null && method == 'PATCH') {
@@ -1620,8 +1667,17 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
             throw StateError('Repair identity cannot be reassigned.');
           }
         }
+        if (repair['status'] == 'REFUNDED') {
+          throw StateError(
+            'This repair was refunded and is closed. Create a new ticket to continue the work.',
+          );
+        }
         repair['status'] = status;
         if (status != 'COMPLETED') repair['completed_at'] = null;
+        if (_moneyMinor(repair['total_cost']?.toString() ?? '0') ==
+            BigInt.zero) {
+          repair['payment_status'] = status == 'COMPLETED' ? 'PAID' : 'UNPAID';
+        }
         final service = await _record(
           merchant,
           'SERVICE_ORDER',
@@ -1665,6 +1721,9 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
                 .write(
                   const LocalOrdersCompanion(status: Value('PENDING_PAYMENT')),
                 );
+          }
+          if (order['status'] != 'REFUNDED') {
+            await _settleRepair(merchant, repair);
           }
         }
         await _putRecord(merchant, 'REPAIR_ORDER', repair);
@@ -1783,11 +1842,7 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
             status: Value(allRefunded ? 'REFUNDED' : 'PARTIALLY_REFUNDED'),
           ),
         );
-    final totalRefunded = (await _sql(
-      'SELECT amount FROM local_refunds WHERE merchant_id=? AND order_id=? AND status=?',
-      [merchant, repair['order_id'], 'SUCCEEDED'],
-    )).fold<BigInt>(BigInt.zero, (s, r) => s + _moneyMinor(r['amount'].toString()));
-    if (totalRefunded >= _moneyMinor(repair['total_cost'].toString())) {
+    if (_moneyMinor(repair['deposit_paid'].toString()) == BigInt.zero) {
       await (_db.update(_db.localOrders)..where(
             (r) =>
                 r.merchantId.equals(merchant) &

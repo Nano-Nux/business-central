@@ -138,8 +138,10 @@ type CatalogItem struct {
 	CurrencyCode   string  `json:"currency_code"`
 	QuantityOnHand string  `json:"quantity_on_hand"`
 	IsStockTracked bool    `json:"is_stock_tracked"`
-	StockAssetID   *string `json:"stock_asset_id,omitempty"`
-	BarcodeMatch   string  `json:"barcode_match,omitempty"`
+	// HasPrice is false when the default price list has no price for the item.
+	HasPrice     bool    `json:"has_price"`
+	StockAssetID *string `json:"stock_asset_id,omitempty"`
+	BarcodeMatch string  `json:"barcode_match,omitempty"`
 }
 
 type SaleLineRequest struct {
@@ -152,9 +154,15 @@ type SaleLineRequest struct {
 }
 
 type CreateSaleRequest struct {
+	// OccurredAt is set by synchronization from the device clock, never by clients.
+	// Accepted holds the amounts charged offline that a manager chose to keep.
+	Accepted              *AcceptedSale     `json:"-"`
+	OccurredAt            *time.Time        `json:"-"`
 	CorrectionCurrency    string            `json:"-"`
 	CorrectionID          string            `json:"-"`
 	CorrectionNumber      string            `json:"-"`
+	CorrectionSoldAt      *time.Time        `json:"-"`
+	CorrectionDeliveredAt *time.Time        `json:"-"`
 	DeliveryPaymentStatus string            `json:"delivery_payment_status,omitempty"`
 	ShopID                string            `json:"shop_id,omitempty"`
 	LocationID            string            `json:"location_id,omitempty"`
@@ -182,24 +190,31 @@ type DeliveryPaymentResult struct {
 }
 
 type CreateRefundRequest struct {
-	PaymentID      string `json:"payment_id"`
-	Amount         string `json:"amount"`
-	Reason         string `json:"reason,omitempty"`
-	RefundID       string `json:"refund_id,omitempty"`
-	IdempotencyKey string `json:"idempotency_key"`
+	PaymentID string `json:"payment_id"`
+	Amount    string `json:"amount"`
+	Reason    string `json:"reason,omitempty"`
+	RefundID  string `json:"refund_id,omitempty"`
+	// ReturnToStock answers "were the goods returned?". ReturnLineIDs limits it to
+	// chosen order lines; each line is returned in full.
+	ReturnToStock  bool     `json:"return_to_stock,omitempty"`
+	ReturnLineIDs  []string `json:"return_line_ids,omitempty"`
+	IdempotencyKey string   `json:"idempotency_key"`
 }
 
 type Refund struct {
-	ID        string    `json:"id"`
-	PaymentID string    `json:"payment_id"`
-	OrderID   string    `json:"order_id"`
-	Status    string    `json:"status"`
-	Amount    string    `json:"amount"`
-	Reason    *string   `json:"reason,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	ReturnedToStock bool      `json:"returned_to_stock"`
+	ID              string    `json:"id"`
+	PaymentID       string    `json:"payment_id"`
+	OrderID         string    `json:"order_id"`
+	Status          string    `json:"status"`
+	Amount          string    `json:"amount"`
+	Reason          *string   `json:"reason,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type SaleOrder struct {
+	// Replayed marks the stored answer to a request that was sent before.
+	Replayed              bool      `json:"-"`
 	DeliveryPaymentStatus string    `json:"delivery_payment_status,omitempty"`
 	ID                    string    `json:"id"`
 	OrderNumber           string    `json:"order_number"`
@@ -279,6 +294,7 @@ type Invoice struct {
 	DiscountTotal         string            `json:"discount_total"`
 	TaxTotal              string            `json:"tax_total"`
 	GrandTotal            string            `json:"grand_total"`
+	AmountDue             string            `json:"amount_due"`
 	DeliveryName          *string           `json:"delivery_name,omitempty"`
 	DeliveryFee           string            `json:"delivery_fee"`
 	DeliveryContact       *string           `json:"delivery_contact,omitempty"`
@@ -318,4 +334,11 @@ type TransactionDeleteRequest struct {
 	IdempotencyKey    string `json:"idempotency_key"`
 	ExpectedUpdatedAt string `json:"expected_updated_at"`
 	ShopID            string `json:"shop_id"`
+}
+
+// AcceptedSale is a completed offline sale whose amounts replace the current
+// prices, promotion and tax. Lines follow the order of the sale request.
+type AcceptedSale struct {
+	CurrencyCode, DiscountTotal, TaxTotal string
+	UnitPrices                            []string
 }

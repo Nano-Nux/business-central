@@ -11,6 +11,7 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"strings"
 	"time"
 )
 
@@ -67,6 +68,33 @@ func (s *Service) correctTransaction(ctx context.Context, c *authdto.Claims, id,
 	if channel != "POS" && channel != "TELEGRAM" {
 		return posdto.SaleOrder{}, app.Validation("Manage linked service orders in their originating workflow.", nil)
 	}
+	// Correcting replaces the order and its payments, which would erase refunds.
+	var refunded bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM refunds WHERE merchant_id=$1::uuid AND order_id=$2::uuid AND status NOT IN ('FAILED','CANCELLED'))`, c.MerchantID, id).Scan(&refunded); err != nil {
+		return posdto.SaleOrder{}, err
+	}
+	if refunded {
+		return posdto.SaleOrder{}, app.NewError("REFUND_EXISTS", "This sale has a refund, so it can no longer be edited or deleted.", 409)
+	}
+	var soldAt time.Time
+	var deliveredAt *time.Time
+	var paymentTypeID, paymentType string
+	if err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT min(p.captured_at) FROM payments p WHERE p.merchant_id=o.merchant_id AND p.order_id=o.id AND p.purpose='ORDER'),o.placed_at,o.created_at),
+		(SELECT min(p.captured_at) FROM payments p WHERE p.merchant_id=o.merchant_id AND p.order_id=o.id AND p.purpose='DELIVERY'),COALESCE(o.payment_type_id::text,''),COALESCE(o.payment_type,'')
+		FROM orders o WHERE o.merchant_id=$1::uuid AND o.id=$2::uuid`, c.MerchantID, id).Scan(&soldAt, &deliveredAt, &paymentTypeID, &paymentType); err != nil {
+		return posdto.SaleOrder{}, err
+	}
+	promotionRows, err := tx.Query(ctx, `SELECT promotion_id::text,code_id::text,discount_amount::float8 FROM order_promotions WHERE merchant_id=$1::uuid AND order_id=$2::uuid ORDER BY applied_at,promotion_id`, c.MerchantID, id)
+	if err != nil {
+		return posdto.SaleOrder{}, err
+	}
+	promotions, err := pgx.CollectRows(promotionRows, func(row pgx.CollectableRow) (orderPromotion, error) {
+		var item orderPromotion
+		return item, row.Scan(&item.promotionID, &item.codeID, &item.discount)
+	})
+	if err != nil {
+		return posdto.SaleOrder{}, err
+	}
 	if _, err = tx.Exec(ctx, `DELETE FROM orders WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, id); err != nil {
 		return posdto.SaleOrder{}, err
 	}
@@ -74,12 +102,18 @@ func (s *Service) correctTransaction(ctx context.Context, c *authdto.Claims, id,
 	operation := "DELETE"
 	if edit != nil {
 		r := posdto.CreateSaleRequest{CorrectionID: id, CorrectionNumber: number, CorrectionCurrency: currency, ShopID: shop, LocationID: location, CustomerName: edit.CustomerName, CustomerPhone: edit.CustomerPhone, Note: edit.Note, DeliveryFee: edit.DeliveryFee, DeliveryPaymentStatus: edit.DeliveryPaymentStatus, PaymentMethod: edit.PaymentMethod, IdempotencyKey: key + ":replacement"}
-		r.CustomerID = customer
+		r.CustomerID, r.CorrectionSoldAt, r.CorrectionDeliveredAt = customer, &soldAt, deliveredAt
+		if r.PaymentTypeID, err = correctedPaymentType(ctx, tx, c.MerchantID, paymentTypeID, paymentType, edit.PaymentMethod); err != nil {
+			return posdto.SaleOrder{}, err
+		}
 		for _, l := range edit.Lines {
 			r.Lines = append(r.Lines, posdto.SaleLineRequest{VariantID: l.VariantID, AssetID: l.AssetID, Quantity: l.Quantity, CorrectionPrice: l.UnitPrice, CorrectionDiscount: l.DiscountAmount, CorrectionTax: l.TaxAmount})
 		}
 		result, err = CreateSaleWithTx(ctx, tx, c, r)
 		if err != nil {
+			return result, err
+		}
+		if err = restorePromotions(ctx, tx, c.MerchantID, id, promotions, result.DiscountTotal); err != nil {
 			return result, err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE orders SET channel=$3,created_at=$4,placed_at=$5,delivery_name=NULLIF($6,''),delivery_contact=NULLIF($7,''),billing_address=jsonb_build_object('name',$8::text,'phone',$9::text) WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, id, channel, created, placed, edit.DeliveryName, edit.DeliveryContact, edit.CustomerName, edit.CustomerPhone); err != nil {
@@ -102,6 +136,25 @@ func (s *Service) correctTransaction(ctx context.Context, c *authdto.Claims, id,
 	}
 	return result, tx.Commit(ctx)
 }
+
+// correctedPaymentType keeps the payment type of the sale unless the editor
+// names another one, which must be a payment type of this merchant.
+func correctedPaymentType(ctx context.Context, tx pgx.Tx, merchantID, currentID, currentName, requested string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	if currentID != "" && (requested == "" || strings.EqualFold(requested, strings.TrimSpace(currentName))) {
+		return currentID, nil
+	}
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM payment_types WHERE merchant_id=$1::uuid AND is_active AND lower(btrim(name))=lower($2) LIMIT 1`, merchantID, requested).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if strings.EqualFold(requested, "CASH") {
+			return "", nil // CreateSaleWithTx selects the merchant's cash payment type.
+		}
+		return "", app.Validation("Choose one of your payment types.", map[string]any{"payment_method": "unknown"})
+	}
+	return id, err
+}
+
 func (s *Service) UpdateTransaction(ctx context.Context, c *authdto.Claims, id string, r posdto.TransactionEditRequest) (posdto.SaleOrder, error) {
 	result, err := s.correctTransaction(ctx, c, id, r.IdempotencyKey, r.ShopID, r.ExpectedUpdatedAt, &r)
 	return result, transactionCorrectionError(err)

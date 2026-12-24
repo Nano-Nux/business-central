@@ -89,7 +89,7 @@ func TestConfiguredDatabaseTelegramMultiProductStock(t *testing.T) {
 	invoiceClaims := &authdto.Claims{MerchantID: merchantID}
 	assertInvoice := func(orderID, wantStatus string, wantName *string, wantVisible bool) {
 		t.Helper()
-		rows, err := invoices.ListInvoices(ctx, invoiceClaims)
+		rows, _, err := invoices.ListInvoices(ctx, invoiceClaims, app.NewListQuery("", "", 0, 100))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +216,7 @@ func TestConfiguredDatabaseTelegramMultiProductStock(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM orders WHERE merchant_id=$1::uuid`, merchantID).Scan(&count); err != nil || count != 2 {
 			t.Fatalf("partial %s order left: %d %v", kind, count, err)
 		}
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM customers WHERE merchant_id=$1::uuid`, merchantID).Scan(&count); err != nil || count != 2 {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM customers WHERE merchant_id=$1::uuid`, merchantID).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("partial %s customer left: %d %v", kind, count, err)
 		}
 	}
@@ -273,7 +273,7 @@ func TestConfiguredDatabaseTelegramMultiProductStock(t *testing.T) {
 		t.Fatalf("expiry left usable callbacks: %d %v", unused, err)
 	}
 	var customers int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM customers WHERE merchant_id=$1::uuid`, merchantID).Scan(&customers); err != nil || customers != 4 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM customers WHERE merchant_id=$1::uuid`, merchantID).Scan(&customers); err != nil || customers != 1 {
 		t.Fatalf("guest customer records missing or failed drafts leaked customers: %d %v", customers, err)
 	}
 	// Decimal duplicates must fit the exact remaining stock: 0.1 + 0.2 = 0.3.

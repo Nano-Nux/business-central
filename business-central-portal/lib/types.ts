@@ -301,6 +301,8 @@ export type Promotion = {
   starts_at?: string;
   ends_at?: string;
   is_active: boolean;
+  /** Products or variants the promotion is limited to; empty means every item. */
+  products?: Array<{ product_id: string; variant_id?: string }>;
 };
 
 export type Movement = {

@@ -1,6 +1,50 @@
 part of 'native_database_bridge.dart';
 
 extension LocalPortalSales on NativeDatabaseBridge {
+  /// One person keeps one history: a phone number identifies a customer however
+  /// it is written, and without one only the same name with no phone matches.
+  Future<String?> _findOrCreateCustomer(
+    String merchant,
+    dynamic nameValue,
+    dynamic phoneValue, {
+    bool repair = false,
+  }) async {
+    String digits(dynamic value) =>
+        value?.toString().replaceAll(RegExp(r'[^0-9]'), '') ?? '';
+    final phone = phoneValue?.toString().trim() ?? '';
+    final wanted = digits(phone);
+    var name = nameValue?.toString().trim() ?? '';
+    if (name.isEmpty) {
+      if (wanted.isEmpty) return null;
+      // Until the shop learns the name, the number identifies them.
+      name = phone;
+    }
+    final existing = (await _records(merchant, 'CUSTOMER')).where((customer) {
+      if (wanted.isNotEmpty) return digits(customer['phone']) == wanted;
+      return (customer['phone']?.toString().trim() ?? '').isEmpty &&
+          customer['display_name']?.toString().trim().toLowerCase() ==
+              name.toLowerCase();
+    }).firstOrNull;
+    final now = DateTime.now().toUtc().toIso8601String();
+    final id = existing?['id']?.toString() ?? NativeDatabaseBridge._uuid.v4();
+    final orders = existing?['order_count'] as num? ?? 0;
+    final repairs = existing?['repair_count'] as num? ?? 0;
+    await _putRecord(merchant, 'CUSTOMER', {
+      'merchant_id': merchant,
+      'display_name': name,
+      'phone': phone.isEmpty ? null : phone,
+      'customer_type': 'GUEST',
+      'is_active': true,
+      'created_at': now,
+      ...?existing,
+      'id': id,
+      'order_count': orders + (repair ? 0 : 1),
+      'repair_count': repairs + (repair ? 1 : 0),
+      'updated_at': now,
+    });
+    return id;
+  }
+
   Future<Map<String, dynamic>> _localHistoryDetail(
     Map<String, dynamic> scope,
   ) => _db.transaction(() => _readLocalHistoryDetail(scope));
@@ -153,6 +197,23 @@ extension LocalPortalSales on NativeDatabaseBridge {
     );
   }
 
+  /// Stock on hand of every item in a shop.
+  Future<Map<String, double>> _shopBalances(
+    String merchant,
+    String shop,
+  ) async {
+    final balances = <String, double>{};
+    for (final row in await _sql(
+      'SELECT variant_id,quantity FROM local_inventory_movements WHERE merchant_id=? AND shop_id=?',
+      [merchant, shop],
+    )) {
+      final variant = row['variant_id'] as String;
+      balances[variant] =
+          (balances[variant] ?? 0) + double.parse(row['quantity'].toString());
+    }
+    return balances;
+  }
+
   Future<BigInt> _consumeLocalCost(
     String merchant,
     String shop,
@@ -265,6 +326,11 @@ extension LocalPortalSales on NativeDatabaseBridge {
           )) {
         throw StateError('Product is unavailable.');
       }
+      if (variant['has_price'] != true) {
+        throw StateError(
+          '${variant['name']} has no selling price. Add it to the default price list before selling it.',
+        );
+      }
       if (variant['is_stock_tracked'] == true &&
           await _shopBalance(merchant, shop, variantId) < totals[variantId]!) {
         throw StateError('${variant['name']} has insufficient stock.');
@@ -349,8 +415,9 @@ extension LocalPortalSales on NativeDatabaseBridge {
         : BigInt.zero;
     final delivery = _moneyMinor(body['delivery_fee']?.toString() ?? '0');
     final total = subtotal - discount + tax + delivery;
-    if (total <= BigInt.zero) {
-      throw StateError('The order total must be positive.');
+    // A full discount makes a free sale: stock still moves, no money does.
+    if (subtotal <= BigInt.zero) {
+      throw StateError('Add at least one priced item before checkout.');
     }
     var allocatedDiscount = BigInt.zero;
     var allocatedTax = BigInt.zero;
@@ -382,6 +449,56 @@ extension LocalPortalSales on NativeDatabaseBridge {
     };
   }
 
+  Map<String, dynamic> _invoice(
+    Map<String, dynamic> order,
+    Map<String, dynamic>? repair,
+    List<Map<String, dynamic>> lines,
+    Map<String, dynamic> profile,
+    Map<String, dynamic> settings,
+  ) {
+    final grandTotal = _moneyMinor(order['grand_total'].toString());
+    final settled = repair == null
+        ? grandTotal -
+              (order['delivery_payment_status'] == 'COMPLETE'
+                  ? BigInt.zero
+                  : _moneyMinor(order['delivery_fee']?.toString() ?? '0'))
+        : _moneyMinor(repair['deposit_paid'].toString());
+    final due =
+        ['REFUNDED', 'CANCELLED'].contains(order['status']) ||
+            settled >= grandTotal
+        ? BigInt.zero
+        : grandTotal - settled;
+    return {
+      ...order,
+      'customer': order['customer_name'],
+      'merchant_name': profile['name'],
+      'shop_name': settings['name'],
+      'kind': repair == null ? 'pos' : 'repair',
+      'channel': repair == null ? 'POS' : 'SERVICE',
+      if (repair != null) ...{
+        'payment_status': repair['payment_status'],
+        'ticket_status': repair['status'],
+        'ticket_fields': repair['fields'],
+      },
+      'status': order['status'] == 'REFUNDED'
+          ? 'Refunded'
+          : due == BigInt.zero
+          ? 'Paid'
+          : due < grandTotal
+          ? 'Partially paid'
+          : 'Pending',
+      'amount_due': _moneyText(due),
+      'shop_logo_url':
+          settings['logo_url'] ?? (settings['address'] as Map?)?['logo_url'],
+      'show_shop_logo': settings['show_logo_in_printed_invoice'] != false,
+      'items': [
+        for (final line in lines)
+          {...line, 'description': line['name'], 'total': line['line_total']},
+      ],
+      'lines': lines,
+    };
+  }
+
   Future<Map<String, dynamic>?> _salesRequest(
     Uri uri,
     String method,
@@ -399,17 +516,13 @@ extension LocalPortalSales on NativeDatabaseBridge {
         path == '/inventory/storage') {
       if (shop == null) throw StateError('Select a shop.');
       final products = await _localProducts(merchant);
+      final productsById = {for (final p in products) p['id']: p};
+      final balances = await _shopBalances(merchant, shop);
       var rows = <Map<String, dynamic>>[];
       for (final variant in await _localVariants(merchant)) {
-        final product = products
-            .where((p) => p['id'] == variant['product_id'])
-            .firstOrNull;
+        final product = productsById[variant['product_id']];
         if (product == null || product['is_active'] != true) continue;
-        final stock = (await _shopBalance(
-          merchant,
-          shop,
-          variant['id'] as String,
-        )).toStringAsFixed(6);
+        final stock = (balances[variant['id']] ?? 0).toStringAsFixed(6);
         rows.add({
           ...variant,
           'product_name': product['name'],
@@ -431,12 +544,9 @@ extension LocalPortalSales on NativeDatabaseBridge {
           : await _localAssets(merchant, shop);
       if (path != '/inventory/storage') {
         final expanded = <Map<String, dynamic>>[];
+        final policies = await _recordsById(merchant, 'INVENTORY_POLICY');
         for (final row in rows) {
-          final policy = await _record(
-            merchant,
-            'INVENTORY_POLICY',
-            row['id'].toString(),
-          );
+          final policy = policies[row['id']];
           if (!_serialized(policy)) {
             expanded.add(row);
             continue;
@@ -745,17 +855,12 @@ extension LocalPortalSales on NativeDatabaseBridge {
                 );
           }
         }
-        final name = body['customer_name']?.toString().trim() ?? '';
-        final customer = {
-          'id': NativeDatabaseBridge._uuid.v4(),
-          'display_name': name,
-          'phone': body['customer_phone'],
-          'customer_type': 'GUEST',
-          'order_count': 1,
-          'repair_count': 0,
-        };
-        await _putRecord(merchant, 'CUSTOMER', customer);
-        if (body['promotion_id'] != null) {
+        await _findOrCreateCustomer(
+          merchant,
+          body['customer_name'],
+          body['customer_phone'],
+        );
+        if (body['promotion_id']?.toString().isNotEmpty == true) {
           final p = (await _record(
             merchant,
             'PROMOTION',
@@ -764,6 +869,12 @@ extension LocalPortalSales on NativeDatabaseBridge {
           await _putRecord(merchant, 'PROMOTION', {
             ...p,
             'redemption_count': (p['redemption_count'] as num? ?? 0) + 1,
+          });
+          await _putRecord(merchant, 'ORDER_PROMOTION', {
+            'id': NativeDatabaseBridge._uuid.v4(),
+            'order_id': id,
+            'promotion_id': p['id'],
+            'kind': 'SALE',
           });
         }
         final result = {
@@ -779,74 +890,71 @@ extension LocalPortalSales on NativeDatabaseBridge {
         return _envelope(result);
       });
     }
-    if (path == '/invoices' && method == 'GET') {
+    if ((path == '/invoices' || path.startsWith('/invoices/')) &&
+        method == 'GET') {
+      final wantedInvoice = path == '/invoices'
+          ? null
+          : Uri.decodeComponent(path.substring('/invoices/'.length));
       if (shop == null) throw StateError('Select a shop.');
       final profile = (await _record(merchant, 'MERCHANT', merchant))!;
       final settings = (await _record(merchant, 'SHOP', shop))!;
-      final invoices = <Map<String, dynamic>>[];
-      for (final order in await _sql(
-        'SELECT * FROM local_orders WHERE merchant_id=? AND shop_id=? ORDER BY created_at DESC',
-        [merchant, shop],
-      )) {
-        final lines = await _canonicalOrderLines(
-          merchant,
-          order['id'] as String,
-        );
-        final metadata = await _record(
-          merchant,
-          'ORDER',
-          order['id'] as String,
-        );
-        final repair = metadata?['channel'] == 'SERVICE'
-            ? await _repairView(
+      final records = await _recordsById(merchant, 'ORDER');
+      final repairs = await _recordsById(merchant, 'REPAIR_ORDER');
+      final lines = wantedInvoice == null
+          ? await _linesByOrder(merchant, shop)
+          : {
+              wantedInvoice: await _canonicalOrderLines(
                 merchant,
-                (await _record(
-                  merchant,
-                  'REPAIR_ORDER',
-                  metadata!['repair_order_id'] as String,
-                ))!,
-              )
-            : null;
-        invoices.add({
-          ...order,
-          'customer': order['customer_name'],
-          'merchant_name': profile['name'],
-          'shop_name': settings['name'],
-          'kind': repair == null ? 'pos' : 'repair',
-          'channel': repair == null ? 'POS' : 'SERVICE',
-          'payment_status': repair?['payment_status'] ?? 'PAID',
-          if (repair != null) ...{
-            'ticket_status': repair['status'],
-            'waiting_start_date': repair['waiting_start_date'],
-            'waiting_end_date': repair['waiting_end_date'],
-            'waiting_days': repair['waiting_days'],
-            'ticket_fields': repair['fields'],
-            'work_items': [
-              for (final work in repair['work_items'] as List)
-                {
-                  ...work as Map,
-                  ...work['device'] as Map,
-                  'id': work['id'],
-                  ...work['financials'] as Map,
-                },
-            ],
-          },
-          'shop_logo_url':
-              settings['logo_url'] ??
-              (settings['address'] as Map?)?['logo_url'],
-          'show_shop_logo': settings['show_logo_in_printed_invoice'] != false,
-          'items': [
-            for (final line in lines)
+                wantedInvoice,
+              ),
+            };
+      Map<String, dynamic>? repairOf(Object? order) =>
+          records[order]?['channel'] == 'SERVICE'
+          ? repairs[records[order]!['repair_order_id']]
+          : null;
+      final invoices = [
+        for (final order in await _sql(
+          'SELECT * FROM local_orders WHERE merchant_id=? AND shop_id=?'
+          '${wantedInvoice == null ? '' : ' AND id=?'} ORDER BY created_at DESC',
+          [merchant, shop, ?wantedInvoice],
+        ))
+          _invoice(
+            order,
+            repairOf(order['id']),
+            lines[order['id']] ?? const [],
+            profile,
+            settings,
+          ),
+      ];
+      if (wantedInvoice != null && invoices.isEmpty) {
+        throw StateError('Invoice not found.');
+      }
+      final page = wantedInvoice == null
+          ? _page(invoices, uri)
+          : _envelope(invoices);
+      // Repair tickets are assembled only for the invoices that are shown.
+      for (final invoice in page['data'] as List<Map<String, dynamic>>) {
+        final repair = repairOf(invoice['id']);
+        if (repair == null) continue;
+        final view = await _repairView(merchant, repair);
+        invoice.addAll({
+          'waiting_start_date': view['waiting_start_date'],
+          'waiting_end_date': view['waiting_end_date'],
+          'waiting_days': view['waiting_days'],
+          'work_items': [
+            for (final work in view['work_items'] as List)
               {
-                ...line,
-                'description': line['name'],
-                'total': line['line_total'],
+                ...work as Map,
+                ...work['device'] as Map,
+                'id': work['id'],
+                ...work['financials'] as Map,
               },
           ],
-          'lines': lines,
         });
       }
-      return _page(invoices, uri);
+      return wantedInvoice == null
+          ? page
+          : _envelope((page['data'] as List).single);
     }
     if (path == '/inventory/movements' && method == 'GET') {
       if (shop == null) throw StateError('Select a shop.');

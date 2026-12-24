@@ -9,9 +9,11 @@ import (
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	"business-central-backend/internal/auth/ports/inbound"
+	"business-central-backend/internal/database"
 	posdto "business-central-backend/internal/pos/application/dto"
 	posinbound "business-central-backend/internal/pos/ports/inbound"
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -34,6 +36,7 @@ func (h *Handler) RegisterRoutes(r fiber.Router) {
 	r.Delete("/pos/orders/:orderId", h.deleteTransaction)
 	r.Patch("/pos/orders/:orderId/delivery-payment", h.updateDeliveryPayment)
 	r.Get("/invoices", h.listInvoices)
+	r.Get("/invoices/:id", h.getInvoice)
 	r.Get("/customers", h.listCustomers)
 	r.Get("/customers/:id", h.getCustomer)
 	r.Patch("/customers/:id", h.updateCustomer)
@@ -164,7 +167,7 @@ func (h *Handler) updateCustomer(c fiber.Ctx) error {
 	return c.JSON(map[string]any{"data": item, "meta": map[string]any{}})
 }
 func (h *Handler) deleteDelivery(c fiber.Ctx) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireMerchant(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -198,17 +201,36 @@ func (h *Handler) listInvoices(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
-	items, err := h.POS.ListInvoices(ctx, claims(c))
+	q := listQuery(c)
+	if shopID := strings.TrimSpace(c.Query("shop_id")); shopID != "" {
+		q.Filters["shop_id"] = shopID
+	}
+	for _, name := range []string{"shop_id", "id"} {
+		if value := q.Filter(name); value != "" && uuid.Validate(value) != nil {
+			return app.Validation("Choose a valid shop or invoice.", map[string]any{name: "invalid"})
+		}
+	}
+	items, total, err := h.POS.ListInvoices(ctx, claims(c), q)
 	if err != nil {
 		return databaseError(err)
 	}
-	return posListPage(c, items, listQuery(c), func(item posdto.Invoice, q app.ListQuery) bool {
-		customer := ""
-		if item.Customer != nil {
-			customer = *item.Customer
-		}
-		return posMatches(q, map[string]string{"number": item.Number, "customer": customer, "status": item.Status})
-	})
+	return c.JSON(app.PageResult[posdto.Invoice]{Data: items, Meta: app.PageMeta{PageIndex: q.PageIndex, PageSize: q.PageSize, Total: total, TotalPages: (total + q.PageSize - 1) / q.PageSize}})
+}
+
+func (h *Handler) getInvoice(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "tenant.read"); err != nil {
+		return err
+	}
+	if uuid.Validate(c.Params("id")) != nil {
+		return app.NewError("NOT_FOUND", "Invoice not found.", 404)
+	}
+	ctx, cancel := contextWithTimeout(c)
+	defer cancel()
+	item, err := h.POS.GetInvoice(ctx, claims(c), c.Params("id"))
+	if err != nil {
+		return noResource(err, "Invoice")
+	}
+	return c.JSON(map[string]any{"data": item, "meta": map[string]any{}})
 }
 
 func (h *Handler) listLocations(c fiber.Ctx) error {
@@ -289,7 +311,7 @@ func (h *Handler) createSale(c fiber.Ctx) error {
 }
 
 func (h *Handler) createRefund(c fiber.Ctx) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requirePermission(c, "orders.refund"); err != nil {
 		return err
 	}
 	var request posdto.CreateRefundRequest
@@ -571,18 +593,7 @@ func noRows(err error) error {
 	return databaseError(err)
 }
 
-func databaseError(err error) error {
-	if apiErr, ok := err.(*app.Error); ok {
-		return apiErr
-	}
-	if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique constraint") {
-		return app.NewError("CONFLICT", "The requested resource conflicts with an existing record.", 409)
-	}
-	if strings.Contains(err.Error(), "no rows") {
-		return app.NewError("NOT_FOUND", "User not found.", 404)
-	}
-	return &app.Error{Code: "INTERNAL_ERROR", Message: err.Error(), Status: 500, Internal: err}
-}
+func databaseError(err error) error { return database.APIError(err) }
 
 func noResource(err error, resource string) error {
 	if errors.Is(err, pgx.ErrNoRows) {

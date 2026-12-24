@@ -81,6 +81,8 @@ export function TransactionHistoryPage() {
   const [sort, setSort] = useState("occurred_at:desc");
   const [pageIndex, setPageIndex] = useState(0);
   const [columnFilters, setColumnFilters] = useState<TransactionColumnFilters>({});
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const activeFilters = Object.values(columnFilters).filter((value) => value?.trim()).length;
   const pageSize = 10;
   const shopId = currentShop?.id;
   const path = useMemo(() => {
@@ -175,13 +177,23 @@ export function TransactionHistoryPage() {
           <div className="toolbar history-toolbar">
             <Button
               variant="secondary"
-              disabled={!Object.values(columnFilters).some((value) => value?.trim())}
+              className="history-clear-filters"
+              disabled={activeFilters === 0}
               onClick={() => {
                 setColumnFilters({});
                 setPageIndex(0);
               }}
             >
               Clear column filters
+            </Button>
+            <Button
+              variant="secondary"
+              className="history-filter-toggle"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((open) => !open)}
+            >
+              {filtersOpen ? "Hide column filters" : "Column filters"}
+              {activeFilters > 0 ? ` (${activeFilters})` : ""}
             </Button>
             <div className="search-box">
               <Icon name="search" size={17} />
@@ -230,7 +242,9 @@ export function TransactionHistoryPage() {
             ) : error ? (
               <EmptyState title="Transaction history could not load" message={error} />
             ) : (
-              <table className="data-table history-table history-filter-table">
+              <table
+                className={`data-table history-table history-filter-table ${filtersOpen ? "filters-open" : ""}`}
+              >
                 <thead>
                   <tr>
                     {transactionColumns.map((column) => (
@@ -294,7 +308,9 @@ export function TransactionHistoryPage() {
                                 ? "Un-paid"
                                 : item.payment_status === "COMPLETE"
                                   ? "Complete"
-                                  : undefined
+                                  : item.payment_status === "REFUNDED"
+                                    ? "Refunded"
+                                    : undefined
                             }
                           />
                         </td>

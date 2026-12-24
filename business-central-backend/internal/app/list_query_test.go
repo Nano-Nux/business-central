@@ -12,9 +12,12 @@ func TestNewListQueryNormalizesCollectionParameters(t *testing.T) {
 	}
 }
 
-func TestParsePageSizeDefaultsToTen(t *testing.T) {
-	if ParsePageSize("") != 10 || ParsePageSize("0") != 10 || ParsePageSize("101") != 10 {
-		t.Fatalf("expected invalid page sizes to default to 10")
+func TestParsePageSizeDefaultsToTenAndStopsAtTheMaximum(t *testing.T) {
+	if ParsePageSize("") != 10 || ParsePageSize("0") != 10 {
+		t.Fatalf("expected missing page sizes to default to 10")
+	}
+	if ParsePageSize("101") != 100 || ParsePageSize("500") != 100 {
+		t.Fatalf("expected larger page sizes to return the maximum of 100")
 	}
 }
 

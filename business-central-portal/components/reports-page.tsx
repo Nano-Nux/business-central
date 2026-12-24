@@ -44,6 +44,7 @@ type Top = {
   sku: string;
   item_quantity: string;
   net_sales: string;
+  refunds?: string;
   gross_profit: string;
 };
 
@@ -312,7 +313,8 @@ export function ReportsPage() {
       <section className={styles.toolbar}>
         <div className="report-tabs" role="tablist" aria-label="Financial report views">
           {tabs.map((item) => (
-            <button type="button"
+            <button
+              type="button"
               key={item.id}
               className={tab === item.id ? "active" : ""}
               onClick={() => setTab(item.id)}
@@ -406,7 +408,7 @@ export function ReportsPage() {
               icon="chart"
             />
             <ReportMetric
-              label={t("reports.net_profit")}
+              label={t("reports.gross_profit")}
               value={money(summary?.gross_profit)}
               note={`${summary?.gross_margin_percent ?? 0}% gross margin`}
               icon="tag"
@@ -446,11 +448,15 @@ export function ReportsPage() {
                 <strong>{summary?.repair_count ?? 0}</strong>
               </div>
               <div>
+                <span>Net sales before refunds</span>
+                <strong>{money(summary?.net_sales)}</strong>
+              </div>
+              <div>
                 <span>Refunds processed</span>
                 <strong>{money(summary?.refunds)}</strong>
               </div>
               <div>
-                <span>Gross profit (revenue − COGS − refunds)</span>
+                <span>Gross profit (net sales − refunds − cost of goods)</span>
                 <strong className={profitClass(summary?.gross_profit)}>
                   {money(summary?.gross_profit)}
                 </strong>
@@ -511,7 +517,7 @@ export function ReportsPage() {
               <div className="card-head">
                 <div>
                   <h2>Top products</h2>
-                  <p>Ranked by net sales</p>
+                  <p>Ranked by net sales after refunds</p>
                 </div>
               </div>
               {top.length ? (
@@ -523,9 +529,12 @@ export function ReportsPage() {
                         <strong>{item.product_name}</strong>
                         <small>
                           {item.variant_name} · {formatQuantity(item.item_quantity)} sold
+                          {numberValue(item.refunds) > 0 && ` · ${money(item.refunds)} refunded`}
                         </small>
                       </div>
-                      <b>{money(item.net_sales)}</b>
+                      <b>
+                        {money(String(numberValue(item.net_sales) - numberValue(item.refunds)))}
+                      </b>
                     </div>
                   ))}
                 </div>

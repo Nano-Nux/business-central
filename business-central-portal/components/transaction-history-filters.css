@@ -12,7 +12,20 @@
   font-weight: 400;
 }
 
+.history-filter-toggle {
+  display: none;
+}
+
 @media (max-width: 640px) {
+  .button.history-filter-toggle {
+    display: inline-flex;
+  }
+
+  .button.history-clear-filters:disabled,
+  .data-table.history-filter-table.responsive-table-ready:not(.filters-open) thead {
+    display: none;
+  }
+
   .data-table.history-filter-table.responsive-table-ready thead {
     position: static;
     display: block;

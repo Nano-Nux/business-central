@@ -65,6 +65,11 @@ Select customer or guest
 
 Cancellation and refund rules follow the canonical order lifecycle in `ARCHITECTURE.md`.
 
+A sale, repair, or Telegram order looks for the customer by phone number first and
+creates a new customer only when none is found. A sale without a name has no customer.
+A refund may return goods to stock; the returned cost then leaves the cost of goods
+sold. A sale with a refund can no longer be edited or deleted.
+
 ## Purchasing and inventory
 
 ```text
@@ -117,7 +122,8 @@ Create canonical order with channel SERVICE
   → move from Received to In progress
   → consume or return parts
   → mark Ready for pickup
-  → mark Complete and closed after final payment, or Refund after a refund
+  → take payment at any time; paying never finishes open work
+  → mark Complete when the work is handed over (a final payment at Ready for pickup does this), or Refund after a refund
 → bill through service_order_billings
 → capture payment through orders → payments
 → issue refunds through orders → payments → refunds
@@ -155,7 +161,8 @@ Select one shop in the merchant workspace
 
 Financial Reports and Transaction History are separate reads. The former is an
 aggregate financial analysis; the latter is a chronological operational audit
-feed and must not be replaced by the stock movement ledger.
+feed and must not be replaced by the stock movement ledger. The meaning of each
+report figure is in [REPORTS.md](REPORTS.md).
 
 ## Mobile online-mode temporary offline flow
 

@@ -12,6 +12,7 @@ import (
 	"business-central-backend/internal/auth/ports/inbound"
 	catalogdto "business-central-backend/internal/catalog/application/dto"
 	cataloginbound "business-central-backend/internal/catalog/ports/inbound"
+	"business-central-backend/internal/database"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
 )
@@ -128,7 +129,7 @@ func (h *Handler) listProducts(c fiber.Ctx) error {
 }
 
 func (h *Handler) createProduct(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.ProductRequest
@@ -158,7 +159,7 @@ func (h *Handler) getProduct(c fiber.Ctx) error {
 }
 
 func (h *Handler) updateProduct(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.ProductRequest
@@ -167,6 +168,13 @@ func (h *Handler) updateProduct(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
+	hidden := []**string{&r.OriginalPrice}
+	if r.StandardVariant != nil {
+		hidden = append(hidden, &r.StandardVariant.OriginalPrice)
+	}
+	if err := h.keepHiddenCosts(c, hidden...); err != nil {
+		return err
+	}
 	v, err := h.Catalog.UpdateProduct(ctx, claims(c), c.Params("id"), r)
 	if err != nil {
 		return noResourceOrDatabase(err, "Product")
@@ -175,7 +183,7 @@ func (h *Handler) updateProduct(c fiber.Ctx) error {
 }
 
 func (h *Handler) deleteProduct(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -202,7 +210,7 @@ func (h *Handler) listVariants(c fiber.Ctx) error {
 }
 
 func (h *Handler) createVariant(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.VariantRequest
@@ -232,7 +240,7 @@ func (h *Handler) getVariant(c fiber.Ctx) error {
 }
 
 func (h *Handler) updateVariant(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.VariantRequest
@@ -249,7 +257,7 @@ func (h *Handler) updateVariant(c fiber.Ctx) error {
 }
 
 func (h *Handler) deleteVariant(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -276,7 +284,7 @@ func (h *Handler) listAttributeDefinitions(c fiber.Ctx) error {
 }
 
 func (h *Handler) createAttributeDefinition(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var request catalogdto.AttributeDefinitionRequest
@@ -306,7 +314,7 @@ func (h *Handler) getAttributeDefinition(c fiber.Ctx) error {
 }
 
 func (h *Handler) updateAttributeDefinition(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var request catalogdto.AttributeDefinitionRequest
@@ -323,7 +331,7 @@ func (h *Handler) updateAttributeDefinition(c fiber.Ctx) error {
 }
 
 func (h *Handler) deleteAttributeDefinition(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -350,7 +358,7 @@ func (h *Handler) listAttributeOptions(c fiber.Ctx) error {
 }
 
 func (h *Handler) createAttributeOption(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var request catalogdto.AttributeOptionRequest
@@ -367,7 +375,7 @@ func (h *Handler) createAttributeOption(c fiber.Ctx) error {
 }
 
 func (h *Handler) updateAttributeOption(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var request catalogdto.AttributeOptionRequest
@@ -384,7 +392,7 @@ func (h *Handler) updateAttributeOption(c fiber.Ctx) error {
 }
 
 func (h *Handler) deleteAttributeOption(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -462,7 +470,7 @@ func (h *Handler) deleteCategory(c fiber.Ctx) error {
 }
 
 func (h *Handler) assignCategory(c fiber.Ctx) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -474,7 +482,7 @@ func (h *Handler) assignCategory(c fiber.Ctx) error {
 }
 
 func (h *Handler) removeCategory(c fiber.Ctx) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -563,7 +571,7 @@ func (h *Handler) uploadExistingImage(c fiber.Ctx) error {
 }
 
 func (h *Handler) uploadImage(c fiber.Ctx, save func(context.Context, catalogdto.ImageUpload) (catalogdto.Image, error)) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	fileHeader, err := c.FormFile("file")
@@ -613,7 +621,7 @@ func (h *Handler) getPolicy(c fiber.Ctx) error {
 }
 
 func (h *Handler) upsertPolicy(c fiber.Ctx) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.InventoryPolicyRequest
@@ -651,7 +659,7 @@ func (h *Handler) listUnits(c fiber.Ctx) error {
 }
 
 func (h *Handler) createUnit(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.UnitRequest
@@ -681,7 +689,7 @@ func (h *Handler) getUnit(c fiber.Ctx) error {
 }
 
 func (h *Handler) updateUnit(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.UnitRequest
@@ -698,7 +706,7 @@ func (h *Handler) updateUnit(c fiber.Ctx) error {
 }
 
 func (h *Handler) deleteUnit(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -725,7 +733,7 @@ func (h *Handler) listConversions(c fiber.Ctx) error {
 }
 
 func (h *Handler) createConversion(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.ConversionRequest
@@ -755,7 +763,7 @@ func (h *Handler) getConversion(c fiber.Ctx) error {
 }
 
 func (h *Handler) updateConversion(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	var r catalogdto.ConversionRequest
@@ -772,7 +780,7 @@ func (h *Handler) updateConversion(c fiber.Ctx) error {
 }
 
 func (h *Handler) deleteConversion(c fiber.Ctx) error {
-	if err := h.catalogPermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -781,6 +789,15 @@ func (h *Handler) deleteConversion(c fiber.Ctx) error {
 		return noResource(err, "Unit conversion")
 	}
 	return c.Status(204).Send(nil)
+}
+
+// requireCatalogManager protects products, prices and units. Staff read the
+// catalog and sell from it; changing it takes a manager or an owner.
+func (h *Handler) requireCatalogManager(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "tenant.write"); err != nil {
+		return err
+	}
+	return h.requirePermission(c, "membership.manage")
 }
 
 func (h *Handler) requirePermission(c fiber.Ctx, permission string) error {
@@ -795,7 +812,7 @@ func (h *Handler) requirePermission(c fiber.Ctx, permission string) error {
 }
 
 func (h *Handler) catalogCreate(c fiber.Ctx, request any, fn func(context.Context, any) (any, error)) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	if err := c.Bind().JSON(request); err != nil {
@@ -811,7 +828,7 @@ func (h *Handler) catalogCreate(c fiber.Ctx, request any, fn func(context.Contex
 }
 
 func (h *Handler) catalogUpdate(c fiber.Ctx, request any, fn func(context.Context, any) (any, error), resource string) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	if err := c.Bind().JSON(request); err != nil {
@@ -827,7 +844,7 @@ func (h *Handler) catalogUpdate(c fiber.Ctx, request any, fn func(context.Contex
 }
 
 func (h *Handler) catalogDelete(c fiber.Ctx, fn func(context.Context) error, resource string) error {
-	if err := h.requirePermission(c, "tenant.write"); err != nil {
+	if err := h.requireCatalogManager(c); err != nil {
 		return err
 	}
 	ctx, cancel := contextWithTimeout(c)
@@ -854,18 +871,7 @@ func noRows(err error) error {
 	return databaseError(err)
 }
 
-func databaseError(err error) error {
-	if apiErr, ok := err.(*app.Error); ok {
-		return apiErr
-	}
-	if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "unique constraint") {
-		return app.NewError("CONFLICT", "The requested resource conflicts with an existing record.", 409)
-	}
-	if strings.Contains(err.Error(), "no rows") {
-		return app.NewError("NOT_FOUND", "User not found.", 404)
-	}
-	return &app.Error{Code: "INTERNAL_ERROR", Message: err.Error(), Status: 500, Internal: err}
-}
+func databaseError(err error) error { return database.APIError(err) }
 
 func noResource(err error, resource string) error {
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -875,3 +881,21 @@ func noResource(err error, resource string) error {
 }
 
 func noResourceOrDatabase(err error, resource string) error { return noResource(err, resource) }
+
+// keepHiddenCosts treats an empty purchase price from a user who cannot see
+// costs as "not changed", so that saving a form never erases the stored price.
+func (h *Handler) keepHiddenCosts(c fiber.Ctx, prices ...**string) error {
+	for _, price := range prices {
+		if *price == nil || strings.TrimSpace(**price) != "" {
+			continue
+		}
+		allowed, err := h.Authorization.HasPermission(c.Context(), claims(c), "reports.read")
+		if err != nil {
+			return app.Internal(err)
+		}
+		if !allowed {
+			*price = nil
+		}
+	}
+	return nil
+}

@@ -835,11 +835,14 @@ class AppDatabase extends _$AppDatabase {
     : super(executor ?? openDatabaseExecutor(encryptionKey: encryptionKey));
 
   @override
-  int get schemaVersion => 28;
+  int get schemaVersion => 29;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    onCreate: (Migrator m) => m.createAll(),
+    onCreate: (Migrator m) async {
+      await m.createAll();
+      await _createIndexes();
+    },
     onUpgrade: (Migrator m, int from, int to) async {
       if (from < 2) {
         await m.createTable(cachedCatalogCategories);
@@ -984,6 +987,7 @@ class AppDatabase extends _$AppDatabase {
       if (from < 27) {
         await m.addColumn(localRepairRecords, localRepairRecords.workItemId);
       }
+      if (from < 29) await _createIndexes();
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
@@ -996,6 +1000,24 @@ class AppDatabase extends _$AppDatabase {
       );
     },
   );
+
+  /// Sales history, invoices and reports read these tables by order and by
+  /// shop; without an index every sale would scan the whole table again.
+  Future<void> _createIndexes() async {
+    for (final index in const [
+      'local_orders_shop_time ON local_orders(merchant_id,shop_id,created_at)',
+      'local_order_lines_order ON local_order_lines(merchant_id,order_id)',
+      'local_payments_order ON local_payments(merchant_id,order_id)',
+      'local_refunds_order ON local_refunds(merchant_id,order_id)',
+      'local_movements_line ON local_inventory_movements(merchant_id,order_line_id)',
+      'local_movements_stock ON local_inventory_movements(merchant_id,shop_id,variant_id)',
+      'local_allocations_movement ON local_inventory_cost_allocations(merchant_id,consumption_movement_id)',
+      'local_allocations_layer ON local_inventory_cost_allocations(merchant_id,cost_layer_id)',
+      'local_layers_variant ON local_inventory_cost_layers(merchant_id,variant_id)',
+    ]) {
+      await customStatement('CREATE INDEX IF NOT EXISTS $index');
+    }
+  }
 
   Future<void> closeForTest() => close();
 

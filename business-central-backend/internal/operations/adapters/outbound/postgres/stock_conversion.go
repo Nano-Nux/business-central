@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"business-central-backend/internal/database"
+
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	operationsdto "business-central-backend/internal/operations/application/dto"
@@ -28,7 +30,7 @@ func scanStockConversionRule(row pgx.Row) (operationsdto.StockConversionRule, er
 }
 
 func (s *Service) ListStockConversionRules(ctx context.Context, claims *authdto.Claims) ([]operationsdto.StockConversionRule, error) {
-	rows, err := s.pool.Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
+	rows, err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
 		SELECT `+stockConversionRuleColumns+` FROM stock_conversion_rules r
 		JOIN product_variants source ON source.merchant_id=r.merchant_id AND source.id=r.source_variant_id
 		JOIN product_variants destination ON destination.merchant_id=r.merchant_id AND destination.id=r.destination_variant_id
@@ -232,7 +234,7 @@ func (s *Service) ApplyStockConversion(ctx context.Context, claims *authdto.Clai
 		}
 		var canSeeCost bool
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM membership_roles mr JOIN roles role ON role.merchant_id=mr.merchant_id AND role.id=mr.role_id
-			WHERE mr.merchant_id=$1::uuid AND mr.membership_id=$2::uuid AND role.code='merchant')`, claims.MerchantID, claims.MembershipID).Scan(&canSeeCost)
+			WHERE mr.merchant_id=$1::uuid AND mr.membership_id=$2::uuid AND role.code IN ('merchant','owner'))`, claims.MerchantID, claims.MembershipID).Scan(&canSeeCost)
 		if err != nil {
 			return result, err
 		}
@@ -246,7 +248,7 @@ func (s *Service) ApplyStockConversion(ctx context.Context, claims *authdto.Clai
 func (s *Service) PreviewStockConversion(ctx context.Context, claims *authdto.Claims, request operationsdto.StockConversionRequest) (operationsdto.StockConversionPreview, error) {
 	var preview operationsdto.StockConversionPreview
 	var enough bool
-	err := s.pool.QueryRow(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
+	err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).QueryRow(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
 		SELECT r.id::text,l.id::text,$5::integer,($5::bigint*r.destination_quantity)::integer,
 			COALESCE(source_balance.quantity_on_hand,0)::text,
 			(COALESCE(source_balance.quantity_on_hand,0)-$5::numeric)::text,
@@ -275,12 +277,12 @@ func (s *Service) PreviewStockConversion(ctx context.Context, claims *authdto.Cl
 	return preview, nil
 }
 
-func (s *Service) ListStockConversions(ctx context.Context, claims *authdto.Claims) ([]operationsdto.StockConversion, error) {
-	rows, err := s.pool.Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
+func (s *Service) ListStockConversions(ctx context.Context, claims *authdto.Claims, shopID string) ([]operationsdto.StockConversion, error) {
+	rows, err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).Query(ctx, `WITH scope AS (SELECT set_config('app.user_id',$2,true),set_config('app.merchant_id',$1,true))
 		SELECT t.id::text,t.stock_conversion_rule_id::text,t.location_id::text,
 			source.variant_id::text,destination.variant_id::text,source.quantity::integer,destination.quantity::integer,
 			CASE WHEN EXISTS(SELECT 1 FROM membership_roles mr JOIN roles role ON role.merchant_id=mr.merchant_id AND role.id=mr.role_id
-				WHERE mr.merchant_id=t.merchant_id AND mr.membership_id=NULLIF($3,'')::uuid AND role.code='merchant')
+				WHERE mr.merchant_id=t.merchant_id AND mr.membership_id=NULLIF($3,'')::uuid AND role.code IN ('merchant','owner'))
 			THEN COALESCE(t.total_cost,0)::text ELSE '' END,t.created_by_membership_id::text,t.applied_at
 			FROM inventory_transformations t
 			JOIN inventory_transformation_lines source ON source.merchant_id=t.merchant_id AND source.transformation_id=t.id AND source.direction='OUT'
@@ -288,8 +290,8 @@ func (s *Service) ListStockConversions(ctx context.Context, claims *authdto.Clai
 			JOIN locations l ON l.merchant_id=t.merchant_id AND l.id=t.location_id
 			LEFT JOIN user_memberships um ON um.merchant_id=t.merchant_id AND um.id=NULLIF($3,'')::uuid
 			CROSS JOIN scope WHERE t.merchant_id=$1::uuid AND t.transformation_type='PACK_BREAK' AND t.status='APPLIED'
-			AND t.stock_conversion_rule_id IS NOT NULL AND (um.id IS NULL OR um.shop_id IS NULL OR um.shop_id=l.shop_id)
-			ORDER BY t.applied_at DESC LIMIT 100`, claims.MerchantID, claims.IdentityID, claims.MembershipID)
+			AND t.stock_conversion_rule_id IS NOT NULL AND (COALESCE(um.shop_id,NULLIF($4,'')::uuid) IS NULL OR l.shop_id=COALESCE(um.shop_id,NULLIF($4,'')::uuid))
+			ORDER BY t.applied_at DESC,t.id`, claims.MerchantID, claims.IdentityID, claims.MembershipID, shopID)
 	if err != nil {
 		return nil, err
 	}

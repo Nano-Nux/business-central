@@ -1,6 +1,7 @@
 package inbound
 
 import (
+	"business-central-backend/internal/app"
 	"context"
 
 	authdto "business-central-backend/internal/auth/application/dto"
@@ -17,7 +18,8 @@ type POS interface {
 	UpdateDeliveryPayment(context.Context, *authdto.Claims, string, posdto.DeliveryPaymentRequest) (posdto.DeliveryPaymentResult, error)
 	CreateRefund(context.Context, *authdto.Claims, string, posdto.CreateRefundRequest) (posdto.Refund, error)
 	QuoteSale(context.Context, *authdto.Claims, posdto.CreateSaleRequest) (posdto.SaleQuote, error)
-	ListInvoices(context.Context, *authdto.Claims) ([]posdto.Invoice, error)
+	ListInvoices(context.Context, *authdto.Claims, app.ListQuery) ([]posdto.Invoice, int, error)
+	GetInvoice(context.Context, *authdto.Claims, string) (posdto.Invoice, error)
 	ListCustomers(context.Context, *authdto.Claims) ([]posdto.Customer, error)
 	GetCustomer(context.Context, *authdto.Claims, string) (posdto.Customer, error)
 	UpdateCustomer(context.Context, *authdto.Claims, string, posdto.CustomerRequest) (posdto.Customer, error)

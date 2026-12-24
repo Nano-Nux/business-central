@@ -22,6 +22,8 @@ import {
 } from "./ui";
 import { useTranslation } from "@/lib/i18n";
 import { api, patch, post } from "@/lib/api";
+import { withAttemptKey } from "@/lib/attempt-key";
+import { randomUuid } from "@/lib/random-uuid";
 import { useResource } from "@/lib/use-resource";
 import { useShop } from "@/lib/shop";
 import { useOffline } from "@/lib/offline";
@@ -407,7 +409,7 @@ function TicketDetails({
   onClose: () => void;
   onChanged: () => Promise<void>;
 }) {
-  const { merchant } = useAuth();
+  const { merchant, can } = useAuth();
   const { currentShop } = useShop();
   const offline = useOffline();
   const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
@@ -602,18 +604,21 @@ function TicketDetails({
         const last = allocations[allocations.length - 1];
         last.amount = (Number(last.amount) + remainingAllocation).toFixed(2);
       }
-      const body = {
+      const payment = {
         kind: "FINAL",
         payment_type_id: paymentType.id,
         method: paymentType.name,
         amount: String(values.get("amount")),
-        idempotency_key: `repair-${repair.id}-${crypto.randomUUID()}`,
         allocations,
       };
       if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to save a repair payment while disconnected.");
       }
       if (offline.scope && offline.storageAvailable && !usingFullyOfflineNativeDatabase()) {
+        const body = {
+          ...payment,
+          idempotency_key: `repair-${repair.id}-${randomUuid()}`,
+        };
         await queueRepairPayment(offline.scope, repair, body);
         await addPendingRepairChild(offline.scope, repair, "payments", {
           id: crypto.randomUUID(),
@@ -623,7 +628,10 @@ function TicketDetails({
           created_at: new Date().toISOString(),
         });
         if (navigator.onLine) await offline.syncNow().catch(() => undefined);
-      } else await post(`/repairs/orders/${repair.id}/payments`, body);
+      } else
+        await withAttemptKey(`repair-payment:${repair.id}`, payment, (idempotency_key) =>
+          post(`/repairs/orders/${repair.id}/payments`, { ...payment, idempotency_key }),
+        );
       setPaymentOpen(false);
       onClose();
       void onChanged();
@@ -640,12 +648,14 @@ function TicketDetails({
       if (temporarilyOffline) {
         throw new Error("Refunds require an online connection.");
       }
-      await post(`/repairs/orders/${repair.id}/refunds`, {
+      const refund = {
         payment_id: refundPayment.id,
         amount: refundAmount,
         reason: refundReason.trim() || undefined,
-        idempotency_key: `repair-refund:${repair.id}:${refundPayment.id}:${crypto.randomUUID()}`,
-      });
+      };
+      await withAttemptKey(`repair-refund:${repair.id}`, refund, (idempotency_key) =>
+        post(`/repairs/orders/${repair.id}/refunds`, { ...refund, idempotency_key }),
+      );
       setRefundPayment(null);
       setRefundReason("");
       await Promise.all([payments.reload(), onChanged()]);
@@ -838,7 +848,8 @@ function TicketDetails({
                 <StatusBadge status={item.status} />
               </small>
             </div>
-            {!["REFUNDED", "PARTIALLY_REFUNDED"].includes(item.status) &&
+            {can("orders.refund") &&
+              !["REFUNDED", "PARTIALLY_REFUNDED"].includes(item.status) &&
               ["CAPTURED", "SUCCEEDED"].includes(item.status) && (
                 <Button
                   variant="secondary"
@@ -1490,7 +1501,11 @@ export function RepairsPage() {
       return [...grouped.values()];
     }, [catalogVariants.data]),
   };
-  const stockAssets = useResource<StockAsset>("/inventory/assets?page_index=0&page_size=500");
+  const stockAssets = useResource<StockAsset>(
+    currentShop
+      ? `/inventory/assets?page_index=0&page_size=500&shop_id=${encodeURIComponent(currentShop.id)}`
+      : "",
+  );
   const stockLocations = useResource<Location>("/inventory/locations?page_index=0&page_size=100");
   const availableStockAssets = stockAssets.data.filter((asset) =>
     stockLocations.data.some(
@@ -2364,7 +2379,8 @@ export function RepairsPage() {
                           Edit
                         </Link>
                       )}
-                      <button type="button"
+                      <button
+                        type="button"
                         title="Use stock part"
                         disabled={
                           (temporarilyOffline && !offline.storageAvailable) ||

@@ -49,7 +49,7 @@ void main() {
     final database = AppDatabase(executor: NativeDatabase.memory());
     addTearDown(database.closeForTest);
 
-    expect(database.schemaVersion, 28);
+    expect(database.schemaVersion, 29);
     expect(await database.select(database.localPriceLists).get(), isEmpty);
     expect(await database.select(database.localPrices).get(), isEmpty);
     expect(await database.select(database.localRepairRecords).get(), isEmpty);
@@ -89,6 +89,6 @@ void main() {
     final metadata = await (database.select(
       database.appMetadata,
     )..where((row) => row.key.equals('schema_version'))).getSingle();
-    expect(metadata.value, '28');
+    expect(metadata.value, '29');
   });
 }
