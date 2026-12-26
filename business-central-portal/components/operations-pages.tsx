@@ -271,7 +271,7 @@ function ShopStockAssetsPage({ shop }: { shop: Shop }) {
                 {selected.barcode_id && (
                   <Button
                     type="button"
-                    variant="secondary"
+                    variant="danger"
                     onClick={() => void clearBarcode()}
                     disabled={busy}
                   >

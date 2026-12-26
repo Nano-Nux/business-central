@@ -223,7 +223,7 @@ export function TransactionEditor({
               </div>
               <Button
                 type="button"
-                variant="secondary"
+                variant="danger"
                 disabled={lines.length === 1}
                 onClick={() => {
                   setLines((current) => current.filter((_, i) => i !== index));
