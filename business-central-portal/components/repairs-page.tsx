@@ -165,7 +165,7 @@ function RepeatableDeviceValues({
           {entries.length > 1 && (
             <Button
               type="button"
-              variant="secondary"
+              variant="danger"
               onClick={() => onChange(entries.filter((_, itemIndex) => itemIndex !== index))}
             >
               Remove
@@ -2642,7 +2642,7 @@ export function RepairsPage() {
                           </div>
                           <button
                             type="button"
-                            className="text-link"
+                            className="text-link danger"
                             onClick={() => removeAdditionalWorkItem(index)}
                           >
                             Remove
@@ -3021,7 +3021,7 @@ export function RepairsPage() {
                           {serviceLines.length > 1 && (
                             <button
                               type="button"
-                              className="text-link"
+                              className="text-link danger"
                               onClick={() =>
                                 setServiceLines((current) =>
                                   current.filter((_, lineIndex) => lineIndex !== index),
@@ -3224,7 +3224,7 @@ export function RepairsPage() {
                           </div>
                           <button
                             type="button"
-                            className="text-link"
+                            className="text-link danger"
                             onClick={() => removeAdditionalWorkItem(index)}
                           >
                             Remove
@@ -3447,7 +3447,7 @@ export function RepairsPage() {
                       </Field>
                       <button
                         type="button"
-                        className="text-link"
+                        className="text-link danger"
                         onClick={() =>
                           setServiceLines((current) =>
                             current.filter((_, lineIndex) => lineIndex !== index + 1),
@@ -4027,7 +4027,7 @@ export function RepairsPage() {
                         </div>
                         <button
                           type="button"
-                          className="text-link"
+                          className="text-link danger"
                           onClick={() => removeAdditionalWorkItem(index)}
                         >
                           Remove
@@ -4336,7 +4336,7 @@ export function RepairsPage() {
                       {serviceLines.length > 1 && (
                         <button
                           type="button"
-                          className="text-link"
+                          className="text-link danger"
                           onClick={() =>
                             setServiceLines((current) =>
                               current.filter((_, lineIndex) => lineIndex !== index),

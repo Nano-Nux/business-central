@@ -398,7 +398,7 @@ export function DeliveriesPage() {
                         {" · "}
                         <button
                           type="button"
-                          className="text-link"
+                          className="text-link danger"
                           onClick={() => void deleteDelivery(item)}
                         >
                           {t("common.remove")}

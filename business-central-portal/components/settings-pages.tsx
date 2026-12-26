@@ -10,6 +10,11 @@ import {
   storedPrinterFontSizePx,
   storedPrinterPaperWidthMm,
   scanPrinter,
+  getActivePrinter,
+  printInvoice,
+  storedPrintMode,
+  storePrintMode,
+  type PrintMode,
   usingNativePrinterBridge,
   type PrinterDevice,
 } from "@/lib/thermal-printer";
@@ -1227,6 +1232,7 @@ export function PrinterSettingsPage() {
   );
   const [paperWidthMm, setPaperWidthMm] = useState(storedPrinterPaperWidthMm);
   const [fontSizePx, setFontSizePx] = useState(storedPrinterFontSizePx);
+  const [printMode, setPrintMode] = useState<PrintMode>("standard");
   useEffect(() => {
     if (!currentShop) return;
     const timer = window.setTimeout(() => {
@@ -1251,6 +1257,7 @@ export function PrinterSettingsPage() {
   useEffect(() => {
     const refresh = () => {
       setNativeBridge(usingNativePrinterBridge());
+      setPrintMode(storedPrintMode());
       bluetoothAvailable().then(setAvailable);
     };
     refresh();
@@ -1283,6 +1290,27 @@ export function PrinterSettingsPage() {
     } finally {
       setBusy(false);
     }
+  }
+  async function printTest() {
+    const printer = getActivePrinter();
+    if (!printer) {
+      setMessage("Connect a printer before printing a test receipt.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      await printInvoice(printer, repairPreview, fontSizePx, paperWidthMm, printMode);
+      setMessage("Test receipt sent to the printer.");
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "Printing failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  function changePrintMode(value: PrintMode) {
+    setPrintMode(value);
+    storePrintMode(value);
   }
   function changePaperWidth(value: number) {
     setPaperWidthMm(value);
@@ -1529,6 +1557,23 @@ export function PrinterSettingsPage() {
                 <option value={210}>210 mm (≈ 8.3 in) — mobile A4 document printers</option>
               </select>
             </Field>
+            <Field label="Print mode (this device)">
+              <select
+                value={printMode}
+                onChange={(event) => changePrintMode(event.target.value as PrintMode)}
+              >
+                <option value="standard">Standard — works with every printer</option>
+                <option value="buffered">Smooth — printer loads the receipt, then prints</option>
+                <option value="fast">Fast — less detail, for slow Bluetooth</option>
+              </select>
+              <small>
+                If printing stutters, try Smooth. If the test receipt is blank, cut off or shows
+                random characters, your printer does not support it; use Fast instead.
+              </small>
+            </Field>
+            <Button type="button" variant="secondary" onClick={printTest} disabled={busy}>
+              Print test receipt
+            </Button>
             <Field label="Font size">
               <input
                 type="range"
@@ -2165,11 +2210,11 @@ export function ThemeCustomizationStudio({
                         {isMerchant && (
                           <button
                             type="button"
+                            className="danger"
                             onClick={() => handleDeleteTheme(mt.id, mt.name)}
                             style={{
                               background: "none",
                               border: "none",
-                              color: "var(--muted)",
                               cursor: "pointer",
                               padding: "4px",
                             }}

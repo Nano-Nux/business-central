@@ -239,6 +239,7 @@ export function RepairCatalogPage() {
                         Edit
                       </button>
                       <button type="button"
+                        className="danger"
                         disabled={temporarilyOffline && !offline.storageAvailable}
                         onClick={() => destroy(item)}
                       >

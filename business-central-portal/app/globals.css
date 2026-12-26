@@ -43,6 +43,9 @@
 /* Universal Theme-Aligned Scrollbars */
 @import "./scrollbar.css";
 
+/* Red delete buttons in every theme; keep after themes and layouts */
+@import "./delete-buttons.css";
+
 /* POS Nano shares the active theme and responsive workspace layout. */
 .nano-tabs,
 .nano-category-chips {

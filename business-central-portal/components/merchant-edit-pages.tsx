@@ -803,7 +803,7 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
                 </Field>
                 <button
                   type="button"
-                  className="text-link"
+                  className="text-link danger"
                   onClick={() =>
                     setServiceLineOverride((current) =>
                       (current ?? serviceLines).filter((_, lineIndex) => lineIndex !== index),
