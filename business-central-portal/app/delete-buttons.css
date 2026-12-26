@@ -1,0 +1,33 @@
+/*
+ * Delete and remove buttons are red in every theme and layout.
+ * !important is needed because themes restyle buttons, including on hover, with
+ * selectors of varying specificity.
+ */
+.button.button-danger {
+  background: #dc2626 !important;
+  border-color: #dc2626 !important;
+  color: #ffffff !important;
+}
+.button.button-danger:hover:not(:disabled) {
+  background: #b91c1c !important;
+  border-color: #b91c1c !important;
+}
+
+/* Icon and text buttons use each theme's red so they stay readable on dark surfaces. */
+button.danger,
+button.is-danger,
+button.conv-delete-btn {
+  color: var(--delete-color, var(--status-danger, #dc2626)) !important;
+}
+button.danger:hover:not(:disabled) {
+  background: var(--status-danger-soft, #fef2f2) !important;
+}
+button.text-link.danger:hover:not(:disabled) {
+  background: transparent !important;
+  text-decoration: underline;
+}
+
+/* This theme's danger colour is a dark plum rather than red. */
+[data-theme="plum-wine-theme"] {
+  --delete-color: #dc2626;
+}

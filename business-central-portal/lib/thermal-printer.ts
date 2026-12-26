@@ -56,10 +56,31 @@ export function storedPrinterPaperWidthMm(shop?: PrinterSettingsShop | null) {
   return printableWidthPixels[storedWidth] ? storedWidth : DEFAULT_PRINTER_PAPER_WIDTH_MM;
 }
 
+/**
+ * How receipt images are sent. Printers differ in what they support, so this is stored
+ * per device rather than per shop:
+ * - standard: rows print as they arrive; works on every ESC/POS image printer.
+ * - buffered: the printer stores the receipt first, then prints it in one go.
+ * - fast: half the vertical detail, for printers without buffered support.
+ */
+export type PrintMode = "standard" | "buffered" | "fast";
+const PRINT_MODE_KEY = "bc.printer.printMode";
+
+export function storedPrintMode(): PrintMode {
+  if (typeof window === "undefined") return "standard";
+  const stored = localStorage.getItem(PRINT_MODE_KEY);
+  return stored === "buffered" || stored === "fast" ? stored : "standard";
+}
+
+export function storePrintMode(mode: PrintMode) {
+  localStorage.setItem(PRINT_MODE_KEY, mode);
+}
+
 export function getActivePrinter() {
   return activePrinter;
 }
 type BluetoothRemoteGATTCharacteristic = {
+  properties: { write: boolean; writeWithoutResponse: boolean };
   writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
   writeValue: (value: BufferSource) => Promise<void>;
 };
@@ -79,7 +100,7 @@ type BluetoothDevice = {
 type BluetoothAPI = {
   requestDevice: (options: {
     acceptAllDevices: boolean;
-    optionalServices: number[];
+    optionalServices: (number | string)[];
   }) => Promise<BluetoothDevice>;
   getAvailability?: () => Promise<boolean>;
 };
@@ -122,7 +143,13 @@ export async function scanPrinter(): Promise<PrinterDevice> {
     );
   const device = await api.requestDevice({
     acceptAllDevices: true,
-    optionalServices: [0x18f0, 0xffe0, 0xff00],
+    optionalServices: [
+      0x18f0,
+      0xffe0,
+      0xff00,
+      "49535343-fe7d-4ae5-8fa9-9fafd205e455",
+      "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
+    ],
   });
   return { id: device.id, name: device.name || "Thermal printer", device };
 }
@@ -141,37 +168,172 @@ export async function connectPrinter(printer: PrinterDevice) {
   return printer;
 }
 
-function raster(canvas: HTMLCanvasElement) {
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("Could not read invoice image.");
-  const widthBytes = Math.ceil(canvas.width / 8),
-    data = ctx.getImageData(0, 0, canvas.width, canvas.height).data,
-    output = new Uint8Array(8 + widthBytes * canvas.height);
-  output.set([
-    0x1d,
-    0x76,
-    0x30,
-    0x00,
-    widthBytes & 255,
-    (widthBytes >> 8) & 255,
-    canvas.height & 255,
-    (canvas.height >> 8) & 255,
-  ]);
-  let offset = 8;
-  for (let y = 0; y < canvas.height; y++) {
-    for (let xb = 0; xb < widthBytes; xb++) {
-      let byte = 0;
-      for (let bit = 0; bit < 8; bit++) {
-        const x = xb * 8 + bit;
-        if (x >= canvas.width) continue;
-        const index = (y * canvas.width + x) * 4;
-        const luminance = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
-        if (data[index + 3] > 30 && luminance < 160) byte |= 0x80 >> bit;
+// Blank gaps shorter than this stay inside the surrounding band, to avoid tiny commands.
+const MIN_BLANK_ROWS = 4;
+
+type Bitmap = {
+  rows: Uint8Array;
+  widthBytes: number;
+  height: number;
+  // Bytes needed to reach the rightmost ink in each row; 0 means the row is blank.
+  inkBytes: Uint16Array;
+};
+
+/** Converts RGBA pixels to one bit per dot. */
+export function toBitmap(data: Uint8ClampedArray, width: number, height: number): Bitmap {
+  const widthBytes = Math.ceil(width / 8);
+  const rows = new Uint8Array(widthBytes * height);
+  const inkBytes = new Uint16Array(height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const index = (y * width + x) * 4;
+      const luminance = data[index] * 0.299 + data[index + 1] * 0.587 + data[index + 2] * 0.114;
+      if (data[index + 3] > 30 && luminance < 160) {
+        const xb = x >> 3;
+        rows[y * widthBytes + xb] |= 0x80 >> (x & 7);
+        inkBytes[y] = xb + 1;
       }
-      output[offset++] = byte;
     }
   }
+  return { rows, widthBytes, height, inkBytes };
+}
+
+/** Merges each pair of rows, keeping ink from both, so thin lines survive. */
+function halveHeight({ rows, widthBytes, height, inkBytes }: Bitmap): Bitmap {
+  const halfHeight = Math.ceil(height / 2);
+  const half = {
+    rows: new Uint8Array(widthBytes * halfHeight),
+    widthBytes,
+    height: halfHeight,
+    inkBytes: new Uint16Array(halfHeight),
+  };
+  for (let y = 0; y < height; y++) {
+    const target = y >> 1;
+    half.inkBytes[target] = Math.max(half.inkBytes[target], inkBytes[y]);
+    for (let xb = 0; xb < widthBytes; xb++)
+      half.rows[target * widthBytes + xb] |= rows[y * widthBytes + xb];
+  }
+  return half;
+}
+
+function copyRows(bitmap: Bitmap, start: number, end: number, width: number) {
+  const output = new Uint8Array(width * (end - start));
+  for (let y = start; y < end; y++) {
+    const row = y * bitmap.widthBytes;
+    output.set(bitmap.rows.subarray(row, row + width), (y - start) * width);
+  }
   return output;
+}
+
+function concatBytes(parts: ArrayLike<number>[]) {
+  const output = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
+}
+
+/**
+ * Encodes a bitmap as consecutive GS v 0 raster bands.
+ *
+ * Printers print raster rows as they arrive, so when Bluetooth delivers rows slower
+ * than the head prints them the motor stops and starts, which is heard as stuttering.
+ * To keep the head fed, each band is only as wide as its rightmost ink, and blank gaps
+ * are sent one byte wide. The printed image is identical to a single full-width raster.
+ */
+export function encodeRaster(bitmap: Bitmap, doubleHeight = false) {
+  const { height, inkBytes } = bitmap;
+  const bands: { start: number; end: number; width: number; blank: boolean }[] = [];
+  for (let start = 0; start < height;) {
+    const blank = inkBytes[start] === 0;
+    let end = start + 1;
+    while (end < height && (inkBytes[end] === 0) === blank) end++;
+    const previous = bands.at(-1);
+    const rowsWidth = blank ? 1 : Math.max(...inkBytes.subarray(start, end));
+    // Merge short gaps, and the ink that follows them, into the band above.
+    const mergeGap = blank && end - start < MIN_BLANK_ROWS;
+    const followsMergedGap = !blank && previous !== undefined && !previous.blank;
+    if (previous && (mergeGap || followsMergedGap)) {
+      previous.end = end;
+      previous.width = Math.max(previous.width, rowsWidth);
+    } else {
+      bands.push({ start, end, width: rowsWidth, blank });
+    }
+    start = end;
+  }
+
+  return concatBytes(
+    bands.flatMap(({ start, end, width }) => {
+      const rows = end - start;
+      const mode = doubleHeight ? 2 : 0;
+      return [
+        [0x1d, 0x76, 0x30, mode, width & 255, width >> 8, rows & 255, rows >> 8],
+        copyRows(bitmap, start, end, width),
+      ];
+    }),
+  );
+}
+
+// GS ( L carries a 16-bit length covering ten parameter bytes plus the image.
+const MAX_BUFFERED_BYTES = 0xffff - 10;
+// Conservative image height per stored block; taller receipts are split at a blank row.
+const MAX_BUFFERED_ROWS = 1600;
+
+/**
+ * Encodes a bitmap with GS ( L function 112 (store in the printer) followed by
+ * function 50 (print what was stored), so printing starts only once a block has fully
+ * arrived. Receipts normally fit in one block.
+ */
+export function encodeBuffered(bitmap: Bitmap) {
+  const { height, inkBytes } = bitmap;
+  const width = Math.max(
+    1,
+    inkBytes.reduce((widest, value) => Math.max(widest, value), 0),
+  );
+  const maxRows = Math.min(MAX_BUFFERED_ROWS, Math.floor(MAX_BUFFERED_BYTES / width));
+  const parts: ArrayLike<number>[] = [];
+  for (let start = 0; start < height;) {
+    let end = Math.min(height, start + maxRows);
+    if (end < height) {
+      let split = end;
+      while (split > start && inkBytes[split - 1] !== 0) split--;
+      if (split > start) end = split;
+    }
+    const rows = end - start;
+    const length = 10 + width * rows;
+    const dots = width * 8;
+    parts.push(
+      [0x1d, 0x28, 0x4c, length & 255, length >> 8, 48, 112, 48, 1, 1, 49],
+      [dots & 255, dots >> 8, rows & 255, rows >> 8],
+      copyRows(bitmap, start, end, width),
+      [0x1d, 0x28, 0x4c, 2, 0, 48, 50],
+    );
+    start = end;
+  }
+  return concatBytes(parts);
+}
+
+/** Builds the complete print job: reset, image, feed and cut. */
+export function encodeReceipt(bitmap: Bitmap, mode: PrintMode) {
+  const image =
+    mode === "buffered"
+      ? encodeBuffered(bitmap)
+      : mode === "fast"
+        ? encodeRaster(halveHeight(bitmap), true)
+        : encodeRaster(bitmap);
+  return concatBytes([[0x1b, 0x40], image, [0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]]);
+}
+
+function canvasBitmap(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("Could not read invoice image.");
+  return toBitmap(
+    ctx.getImageData(0, 0, canvas.width, canvas.height).data,
+    canvas.width,
+    canvas.height,
+  );
 }
 
 function base64(bytes: Uint8Array) {
@@ -183,45 +345,53 @@ function base64(bytes: Uint8Array) {
   return btoa(binary);
 }
 
+async function sendToBrowserPrinter(device: BluetoothDevice, bytes: Uint8Array) {
+  const server = device.gatt?.connected ? device.gatt : await device.gatt?.connect();
+  if (!server) throw new Error("Connect the printer first.");
+  let characteristic: BluetoothRemoteGATTCharacteristic | undefined;
+  for (const service of await server.getPrimaryServices()) {
+    const values = await service.getCharacteristics();
+    // Every characteristic object has write methods; only its properties say if they work.
+    characteristic = values.find(
+      ({ properties }) => properties.writeWithoutResponse || properties.write,
+    );
+    if (characteristic) break;
+  }
+  if (!characteristic) throw new Error("No writable ESC/POS characteristic was found.");
+  const write =
+    characteristic.properties.writeWithoutResponse && characteristic.writeValueWithoutResponse
+      ? characteristic.writeValueWithoutResponse.bind(characteristic)
+      : characteristic.writeValue.bind(characteristic);
+  for (let offset = 0; offset < bytes.length; offset += 180)
+    await write(bytes.slice(offset, offset + 180));
+}
+
+let lastJob: Promise<void> = Promise.resolve();
+
 export async function printInvoice(
   printer: PrinterDevice,
   invoice: Invoice,
   fontSizePx = DEFAULT_PRINTER_FONT_SIZE_PX,
   paperWidthMm = DEFAULT_PRINTER_PAPER_WIDTH_MM,
+  mode: PrintMode = storedPrintMode(),
 ) {
   const fontScale = fontSizePx / DEFAULT_PRINTER_FONT_SIZE_PX;
-  const rasterBytes = raster(
-    await invoiceCanvas(invoice, fontScale, printerPaperWidthPixels(paperWidthMm), 0),
+  // The complete job is built before the first byte is sent.
+  const bytes = encodeReceipt(
+    canvasBitmap(await invoiceCanvas(invoice, fontScale, printerPaperWidthPixels(paperWidthMm), 0)),
+    mode,
   );
-  if (printer.native) {
-    const native = nativePrinter();
-    if (!native) throw new Error("The native printer bridge is unavailable.");
-    const bytes = new Uint8Array(2 + rasterBytes.length + 6);
-    bytes.set([0x1b, 0x40], 0);
-    bytes.set(rasterBytes, 2);
-    bytes.set([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00], 2 + rasterBytes.length);
-    await native.print(base64(bytes));
-    return;
-  }
-  if (!printer.device) throw new Error("The Bluetooth printer is unavailable.");
-  const server = printer.device.gatt?.connected
-    ? printer.device.gatt
-    : await printer.device.gatt?.connect();
-  if (!server) throw new Error("Connect the printer first.");
-  const services = await server.getPrimaryServices();
-  let characteristic: BluetoothRemoteGATTCharacteristic | undefined;
-  for (const service of services) {
-    const values = await service.getCharacteristics();
-    characteristic = values.find((value) => value.writeValueWithoutResponse || value.writeValue);
-    if (characteristic) break;
-  }
-  if (!characteristic) throw new Error("No writable ESC/POS characteristic was found.");
-  const bytes = rasterBytes;
-  const write =
-    characteristic.writeValueWithoutResponse?.bind(characteristic) ??
-    characteristic.writeValue.bind(characteristic);
-  await write(new Uint8Array([0x1b, 0x40]));
-  for (let offset = 0; offset < bytes.length; offset += 180)
-    await write(bytes.slice(offset, offset + 180));
-  await write(new Uint8Array([0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]));
+  // Jobs run one at a time so two receipts never interleave on the printer.
+  const job = lastJob.then(async () => {
+    if (printer.native) {
+      const native = nativePrinter();
+      if (!native) throw new Error("The native printer bridge is unavailable.");
+      await native.print(base64(bytes));
+      return;
+    }
+    if (!printer.device) throw new Error("The Bluetooth printer is unavailable.");
+    await sendToBrowserPrinter(printer.device, bytes);
+  });
+  lastJob = job.catch(() => undefined);
+  return job;
 }

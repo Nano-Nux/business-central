@@ -468,7 +468,7 @@ export function PricingPage() {
                 >
                   <Icon name="edit" size={15} />
                 </button>
-                <button type="button" onClick={() => destroy(list)}>
+                <button type="button" className="danger" onClick={() => destroy(list)}>
                   <Icon name="trash" size={15} />
                 </button>
               </div>

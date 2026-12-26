@@ -186,6 +186,7 @@ function PromotionConfiguration({
                 {item.variant_name ? ` Â· ${item.variant_name}` : " Â· All variants"}
                 <button
                   type="button"
+                  className="danger"
                   disabled={offline.status === "offline" && !offline.storageAvailable}
                   onClick={async () => {
                     if (
@@ -237,6 +238,7 @@ function PromotionConfiguration({
                 {item.code} Â· {item.redemption_count} used
                 <button
                   type="button"
+                  className="danger"
                   disabled={offline.status === "offline" && !offline.storageAvailable}
                   onClick={async () => {
                     if (
