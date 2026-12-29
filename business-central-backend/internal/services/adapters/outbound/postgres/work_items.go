@@ -130,7 +130,23 @@ func validateServiceOrderWorkItem(tx pgx.Tx, ctx context.Context, merchantID, se
 }
 
 func listRepairWorkItemsTx(ctx context.Context, tx pgx.Tx, merchantID, repairOrderID string) ([]dto.RepairWorkItem, error) {
-	rows, err := tx.Query(ctx, `SELECT wi.id,wi.service_order_id,wi.sequence_number,wi.item_type,wi.status,wi.form_version,wi.summary,
+	byRepair, err := repairWorkItemsByRepair(ctx, tx, merchantID, []string{repairOrderID})
+	if err != nil {
+		return nil, err
+	}
+	for _, items := range byRepair {
+		return items, nil
+	}
+	return []dto.RepairWorkItem{}, nil
+}
+
+type rowsQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// repairWorkItemsByRepair returns the work items of each repair, in order.
+func repairWorkItemsByRepair(ctx context.Context, db rowsQuerier, merchantID string, repairOrderIDs []string) (map[string][]dto.RepairWorkItem, error) {
+	rows, err := db.Query(ctx, `SELECT ro.id::text,wi.id,wi.service_order_id,wi.sequence_number,wi.item_type,wi.status,wi.form_version,wi.summary,
 		d.id,d.merchant_id,d.customer_id,d.device_type,d.manufacturer,d.model,d.serial_number,d.metadata,d.created_at,
 		wid.issue_description,wid.issues,wid.conditions,wid.notes,wid.additional_fee::text,wid.waiting_start_date::text,wid.waiting_end_date::text,(wid.waiting_end_date-wid.waiting_start_date)::int,wid.custom_fields,
 		finance.subtotal::text,finance.discount_total::text,finance.tax_amount::text,finance.total::text,finance.paid::text,GREATEST(finance.total-finance.paid,0)::text
@@ -139,16 +155,17 @@ func listRepairWorkItemsTx(ctx context.Context, tx pgx.Tx, merchantID, repairOrd
 		JOIN repair_work_item_devices wid ON wid.merchant_id=wi.merchant_id AND wid.work_item_id=wi.id
 		JOIN repair_devices d ON d.merchant_id=wid.merchant_id AND d.id=wid.repair_device_id
 		JOIN LATERAL (`+workItemFinancialSQL+`) finance ON TRUE
-		WHERE ro.merchant_id=$1::uuid AND ro.id=$2::uuid ORDER BY wi.sequence_number`, merchantID, repairOrderID)
+		WHERE ro.merchant_id=$1::uuid AND ro.id=ANY($2::uuid[]) ORDER BY ro.id,wi.sequence_number`, merchantID, repairOrderIDs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []dto.RepairWorkItem{}
+	byRepair := map[string][]dto.RepairWorkItem{}
 	for rows.Next() {
 		var item dto.RepairWorkItem
 		var fields, issues, conditions json.RawMessage
-		if err := rows.Scan(&item.ID, &item.ServiceOrderID, &item.SequenceNumber, &item.Type, &item.Status, &item.FormVersion, &item.Summary,
+		var repairID string
+		if err := rows.Scan(&repairID, &item.ID, &item.ServiceOrderID, &item.SequenceNumber, &item.Type, &item.Status, &item.FormVersion, &item.Summary,
 			&item.Device.ID, &item.Device.MerchantID, &item.Device.CustomerID, &item.Device.DeviceType, &item.Device.Manufacturer,
 			&item.Device.Model, &item.Device.SerialNumber, &item.Device.Metadata, &item.Device.CreatedAt,
 			&item.IssueDescription, &issues, &conditions, &item.Note, &item.AdditionalFee, &item.WaitingStartDate, &item.WaitingEndDate, &item.WaitingDays, &fields,
@@ -164,12 +181,12 @@ func listRepairWorkItemsTx(ctx context.Context, tx pgx.Tx, merchantID, repairOrd
 				return nil, err
 			}
 		}
-		items = append(items, item)
+		byRepair[repairID] = append(byRepair[repairID], item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return items, nil
+	return byRepair, nil
 }
 
 const workItemFinancialSQL = `

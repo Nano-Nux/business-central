@@ -198,11 +198,14 @@ async function mockWorkspace(
       });
       return;
     }
-    if (path === "/invoices") {
+    if (path === "/invoices" || path.startsWith("/invoices/")) {
       await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({
-          data: invoices,
+          data:
+            path === "/invoices"
+              ? invoices
+              : invoices.find((item) => item.id === path.split("/")[2]),
           meta: { page_index: 0, page_size: 200, total: invoices.length, total_pages: 1 },
         }),
       });

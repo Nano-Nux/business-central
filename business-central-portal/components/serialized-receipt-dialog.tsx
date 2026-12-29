@@ -1,11 +1,12 @@
 "use client";
 
+import { saveRecord } from "@/lib/offline-records";
+
 import { useRef, useState } from "react";
-import { post } from "@/lib/api";
+import { parseSerializedUnits } from "@/lib/serialized-units";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { useShop } from "@/lib/shop";
-import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { useResource } from "@/lib/use-resource";
 import { shopStockLocation } from "@/lib/shop-stock-location";
 import { randomUuid } from "@/lib/random-uuid";
@@ -31,7 +32,6 @@ export function SerializedReceiptDialog({
   const location = shopStockLocation(locations.data, currentShop?.id);
   const pending = useRef<{ content: string; key: string } | null>(null);
   const [error, setError] = useState("");
-  const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
   return (
     <Modal
       open
@@ -43,27 +43,11 @@ export function SerializedReceiptDialog({
         onSubmit={async (event) => {
           setError("");
           try {
-            if (!isMerchant || !location || temporarilyOffline)
+            if (!isMerchant || !location)
               throw new Error("An owner and an available shop stock location are required.");
             const form = new FormData(event.currentTarget);
             const trackSerials = form.get("track_serials") === "on";
-            const units = String(form.get("units") ?? "")
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .map((line) => {
-                const values = line.split(",").map((value) => value.trim());
-                if (values.length > 3)
-                  throw new Error(
-                    "Use asset tag, serial number and optional barcode on each line.",
-                  );
-                return {
-                  asset_tag: values[0],
-                  serial_number:
-                    values[1] || (trackSerials && values.length === 1 ? values[0] : ""),
-                  barcode: values[2] || undefined,
-                };
-              });
+            const units = parseSerializedUnits(String(form.get("units") ?? ""), trackSerials);
             const content = {
               variant_id: String(form.get("variant_id")),
               destination_location_id: location.id,
@@ -74,9 +58,12 @@ export function SerializedReceiptDialog({
             const signature = JSON.stringify(content);
             if (pending.current?.content !== signature)
               pending.current = { content: signature, key: `serialized:${randomUuid()}` };
-            await post("/inventory/serialized-receipts", {
-              ...content,
-              event_key: pending.current.key,
+            await saveRecord(offline.scope, {
+              entityType: "SERIALIZED_RECEIPT",
+              collection: "/inventory/serialized-receipts",
+              lists: () => false,
+              method: "POST",
+              body: { ...content, event_key: pending.current.key },
             });
             await onSaved();
             onClose();
@@ -126,18 +113,10 @@ export function SerializedReceiptDialog({
             {error}
           </p>
         )}
-        {temporarilyOffline && (
-          <p>A connection is required for serialized receiving in the web application.</p>
-        )}
         <Button
           type="submit"
           disabled={
-            !isMerchant ||
-            temporarilyOffline ||
-            stock.loading ||
-            locations.loading ||
-            !!stock.error ||
-            !!locations.error
+            !isMerchant || stock.loading || locations.loading || !!stock.error || !!locations.error
           }
         >
           Receive units

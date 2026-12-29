@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, post } from "./api";
+import { api, apiPage, post } from "./api";
 
 describe("API mutation deduplication", () => {
   afterEach(() => {
@@ -83,5 +83,36 @@ describe("session renewal with two open tabs", () => {
     );
     await expect(api("/shops")).rejects.toThrow("could not renew");
     expect(saved.has("bc.session")).toBe(true);
+  });
+});
+
+describe("shared reads", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shares a waiting read, but not one that started before a change", async () => {
+    const answers: Array<(response: Response) => void> = [];
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("navigator", { onLine: true });
+    const answer = (index: number) =>
+      answers[index](new Response(JSON.stringify({ data: index }), { status: 200 }));
+
+    const first = apiPage("/units");
+    const second = apiPage("/units");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const saved = post("/units", { name: "Box" });
+    const afterSave = apiPage("/units");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    [0, 1, 2].forEach(answer);
+    await saved;
+    await expect(Promise.all([first, second, afterSave])).resolves.toEqual([
+      { data: 0 },
+      { data: 0 },
+      { data: 2 },
+    ]);
   });
 });

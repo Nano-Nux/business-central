@@ -60,7 +60,8 @@ func (s *Service) ListCatalog(ctx context.Context, c *authdto.Claims, shopID str
 	SELECT pv.id,p.id,p.name,pv.name,pv.sku,COALESCE((SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),pv.barcode),pv.base_unit_id,
 		COALESCE(price.amount,0)::text,COALESCE(price.currency_code,m.default_currency_code),
 		COALESCE((SELECT sum(ib.quantity_on_hand) FROM inventory_balances ib JOIN locations il ON il.merchant_id=ib.merchant_id AND il.id=ib.location_id WHERE ib.merchant_id=pv.merchant_id AND ib.variant_id=pv.id AND il.shop_id=COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid,il.shop_id)),0)::text,
-		pv.is_stock_tracked,price.amount IS NOT NULL
+		pv.is_stock_tracked,price.amount IS NOT NULL,
+		ARRAY(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.is_active AND br.asset_id IS NULL AND br.batch_id IS NULL AND (br.variant_id=pv.id OR (br.variant_id IS NULL AND br.product_id=p.id)))
 	FROM product_variants pv
 	JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id
 	JOIN merchants m ON m.id=pv.merchant_id
@@ -81,7 +82,7 @@ func (s *Service) ListCatalog(ctx context.Context, c *authdto.Claims, shopID str
 	items := []CatalogItem{}
 	for rows.Next() {
 		var item CatalogItem
-		if err := rows.Scan(&item.ID, &item.ProductID, &item.ProductName, &item.Name, &item.SKU, &item.Barcode, &item.BaseUnitID, &item.Price, &item.CurrencyCode, &item.QuantityOnHand, &item.IsStockTracked, &item.HasPrice); err != nil {
+		if err := rows.Scan(&item.ID, &item.ProductID, &item.ProductName, &item.Name, &item.SKU, &item.Barcode, &item.BaseUnitID, &item.Price, &item.CurrencyCode, &item.QuantityOnHand, &item.IsStockTracked, &item.HasPrice, &item.Barcodes); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -241,34 +242,63 @@ func (s *Service) ListInvoices(ctx context.Context, c *authdto.Claims, q app.Lis
 	if err = loadSoldItems(ctx, tx, c.MerchantID, invoices); err != nil {
 		return nil, 0, err
 	}
+	if err = loadTicketDetails(ctx, tx, c.MerchantID, invoices); err != nil {
+		return nil, 0, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, 0, err
+	}
+	return invoices, total, nil
+}
+
+// loadTicketDetails reads the service lines, work items and printable ticket
+// fields of all listed repair and service invoices, one query for each.
+func loadTicketDetails(ctx context.Context, tx pgx.Tx, merchantID string, invoices []Invoice) error {
+	position := map[string]int{}
+	ids, repairIDs := []string{}, []string{}
 	for index := range invoices {
 		if invoices[index].Kind == "pos" {
 			invoices[index].TicketFields = json.RawMessage(`{}`)
 			continue
 		}
+		position[invoices[index].ID] = index
+		ids = append(ids, invoices[index].ID)
 		if invoices[index].Kind == "repair" {
-			lineQuery := `SELECT soi.description,soi.quantity::text,soi.unit_price::text,soi.work_item_id
-				FROM service_order_items soi
-				JOIN service_orders so ON so.merchant_id=soi.merchant_id AND so.id=soi.service_order_id
-				WHERE soi.merchant_id=$1::uuid AND so.order_id=$2::uuid
-				ORDER BY soi.id`
-			lineRows, lineErr := tx.Query(ctx, lineQuery, c.MerchantID, invoices[index].ID)
-			if lineErr != nil {
-				return nil, 0, lineErr
-			}
-			items, lineErr := pgx.CollectRows(lineRows, func(row pgx.CollectableRow) (InvoiceLine, error) {
-				var item InvoiceLine
-				return item, row.Scan(&item.Name, &item.Quantity, &item.UnitPrice, &item.WorkItemID)
-			})
-			if lineErr != nil {
-				return nil, 0, lineErr
-			}
-			// Repairs recorded before service items existed keep their order lines.
-			if len(items) > 0 {
-				invoices[index].Items = items
-			}
+			repairIDs = append(repairIDs, invoices[index].ID)
 		}
-		workRows, workErr := tx.Query(ctx, `SELECT wi.id,wi.sequence_number,wi.item_type,wi.status,wi.form_version,d.device_type,d.manufacturer,d.model,d.serial_number,wid.issue_description,wid.issues,wid.conditions,wid.notes,
+		invoices[index].TicketFields = json.RawMessage(`{}`)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if len(repairIDs) > 0 {
+		rows, err := tx.Query(ctx, `SELECT so.order_id::text,soi.description,soi.quantity::text,soi.unit_price::text,soi.work_item_id
+			FROM service_order_items soi
+			JOIN service_orders so ON so.merchant_id=soi.merchant_id AND so.id=soi.service_order_id
+			WHERE soi.merchant_id=$1::uuid AND so.order_id=ANY($2::uuid[])
+			ORDER BY soi.id`, merchantID, repairIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		services := map[string][]InvoiceLine{}
+		for rows.Next() {
+			var orderID string
+			var item InvoiceLine
+			if err := rows.Scan(&orderID, &item.Name, &item.Quantity, &item.UnitPrice, &item.WorkItemID); err != nil {
+				return err
+			}
+			services[orderID] = append(services[orderID], item)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		// Repairs recorded before service items existed keep their order lines.
+		for orderID, items := range services {
+			invoices[position[orderID]].Items = items
+		}
+	}
+	workRows, workErr := tx.Query(ctx, `SELECT so.order_id::text,wi.id,wi.sequence_number,wi.item_type,wi.status,wi.form_version,d.device_type,d.manufacturer,d.model,d.serial_number,wid.issue_description,wid.issues,wid.conditions,wid.notes,
 			COALESCE((SELECT jsonb_object_agg(fd.field_code,cfv.value ORDER BY fd.display_order,fd.field_code)
 				FROM custom_field_values cfv JOIN custom_field_definitions fd ON fd.merchant_id=cfv.merchant_id AND fd.id=cfv.definition_id
 				WHERE cfv.merchant_id=wi.merchant_id AND cfv.entity_type='REPAIR_WORK_ITEM' AND cfv.entity_id=wi.id AND fd.printable), '{}'::jsonb),
@@ -284,35 +314,34 @@ func (s *Service) ListInvoices(ctx context.Context, c *authdto.Claims, q app.Lis
 				gross.subtotal-ROUND(CASE WHEN COALESCE(o.subtotal,0)>0 THEN COALESCE(o.discount_total,0)*gross.subtotal/o.subtotal ELSE 0 END,2)+ROUND(CASE WHEN COALESCE(o.subtotal,0)>0 THEN COALESCE(o.tax_total,0)*gross.subtotal/o.subtotal ELSE 0 END,2) total,
 				ROUND(COALESCE((SELECT SUM(a.amount * GREATEST(p.amount - COALESCE((SELECT SUM(rf.amount) FROM refunds rf WHERE rf.merchant_id=p.merchant_id AND rf.payment_id=p.id AND rf.status='SUCCEEDED'),0),0) / NULLIF(p.amount,0)) FROM service_work_item_payment_allocations a JOIN payments p ON p.merchant_id=a.merchant_id AND p.id=a.payment_id WHERE a.merchant_id=wi.merchant_id AND a.work_item_id=wi.id AND p.status='CAPTURED'),0),2) paid
 				FROM LATERAL (SELECT wid.additional_fee+COALESCE((SELECT SUM(item.quantity*item.unit_price) FROM service_order_items item WHERE item.merchant_id=wi.merchant_id AND item.work_item_id=wi.id AND item.status<>'CANCELLED'),0) subtotal) gross) finance ON TRUE
-			WHERE so.merchant_id=$1::uuid AND so.order_id=$2::uuid ORDER BY wi.sequence_number`, c.MerchantID, invoices[index].ID)
-		if workErr != nil {
-			return nil, 0, workErr
+			WHERE so.merchant_id=$1::uuid AND so.order_id=ANY($2::uuid[]) ORDER BY so.order_id,wi.sequence_number`, merchantID, ids)
+	if workErr != nil {
+		return workErr
+	}
+	defer workRows.Close()
+	for workRows.Next() {
+		var orderID string
+		var work InvoiceWorkItem
+		var issues, conditions json.RawMessage
+		if workErr = workRows.Scan(&orderID, &work.ID, &work.SequenceNumber, &work.Type, &work.Status, &work.FormVersion, &work.DeviceType, &work.Manufacturer, &work.Model, &work.SerialNumber, &work.IssueDescription, &issues, &conditions, &work.Note, &work.Fields, &work.AdditionalFee, &work.WaitingStartDate, &work.WaitingEndDate, &work.WaitingDays, &work.Subtotal, &work.DiscountTotal, &work.TaxAmount, &work.Total, &work.Paid, &work.Balance); workErr != nil {
+			return workErr
 		}
-		for workRows.Next() {
-			var work InvoiceWorkItem
-			var issues, conditions json.RawMessage
-			if workErr = workRows.Scan(&work.ID, &work.SequenceNumber, &work.Type, &work.Status, &work.FormVersion, &work.DeviceType, &work.Manufacturer, &work.Model, &work.SerialNumber, &work.IssueDescription, &issues, &conditions, &work.Note, &work.Fields, &work.AdditionalFee, &work.WaitingStartDate, &work.WaitingEndDate, &work.WaitingDays, &work.Subtotal, &work.DiscountTotal, &work.TaxAmount, &work.Total, &work.Paid, &work.Balance); workErr != nil {
-				workRows.Close()
-				return nil, 0, workErr
-			}
-			if workErr = json.Unmarshal(issues, &work.Issues); workErr != nil {
-				workRows.Close()
-				return nil, 0, workErr
-			}
-			if workErr = json.Unmarshal(conditions, &work.Conditions); workErr != nil {
-				workRows.Close()
-				return nil, 0, workErr
-			}
-			if len(work.Fields) == 0 {
-				work.Fields = json.RawMessage(`{}`)
-			}
-			invoices[index].WorkItems = append(invoices[index].WorkItems, work)
+		if workErr = json.Unmarshal(issues, &work.Issues); workErr != nil {
+			return workErr
 		}
-		workErr = workRows.Err()
-		workRows.Close()
-		if workErr != nil {
-			return nil, 0, workErr
+		if workErr = json.Unmarshal(conditions, &work.Conditions); workErr != nil {
+			return workErr
 		}
+		if len(work.Fields) == 0 {
+			work.Fields = json.RawMessage(`{}`)
+		}
+		index := position[orderID]
+		invoices[index].WorkItems = append(invoices[index].WorkItems, work)
+	}
+	if workErr = workRows.Err(); workErr != nil {
+		return workErr
+	}
+	for _, index := range position {
 		if len(invoices[index].WorkItems) > 0 {
 			invoices[index].WaitingStartDate = invoices[index].WorkItems[0].WaitingStartDate
 			invoices[index].WaitingEndDate = invoices[index].WorkItems[0].WaitingEndDate
@@ -328,20 +357,25 @@ func (s *Service) ListInvoices(ctx context.Context, c *authdto.Claims, q app.Lis
 			end, _ := time.Parse(time.DateOnly, invoices[index].WaitingEndDate)
 			invoices[index].WaitingDays = int(end.Sub(start).Hours() / 24)
 		}
-		var ticketFields json.RawMessage
-		if workErr = tx.QueryRow(ctx, `SELECT COALESCE(jsonb_object_agg(fd.field_code,cfv.value ORDER BY fd.display_order,fd.field_code),'{}'::jsonb)
-			FROM service_orders so JOIN repair_orders ro ON ro.merchant_id=so.merchant_id AND ro.service_order_id=so.id
-			JOIN custom_field_values cfv ON cfv.merchant_id=ro.merchant_id AND cfv.entity_type='REPAIR_TICKET' AND cfv.entity_id=ro.id
-			JOIN custom_field_definitions fd ON fd.merchant_id=cfv.merchant_id AND fd.id=cfv.definition_id
-			WHERE so.merchant_id=$1::uuid AND so.order_id=$2::uuid AND fd.printable`, c.MerchantID, invoices[index].ID).Scan(&ticketFields); workErr != nil {
-			return nil, 0, workErr
+	}
+	fieldRows, err := tx.Query(ctx, `SELECT so.order_id::text,jsonb_object_agg(fd.field_code,cfv.value ORDER BY fd.display_order,fd.field_code)
+		FROM service_orders so JOIN repair_orders ro ON ro.merchant_id=so.merchant_id AND ro.service_order_id=so.id
+		JOIN custom_field_values cfv ON cfv.merchant_id=ro.merchant_id AND cfv.entity_type='REPAIR_TICKET' AND cfv.entity_id=ro.id
+		JOIN custom_field_definitions fd ON fd.merchant_id=cfv.merchant_id AND fd.id=cfv.definition_id
+		WHERE so.merchant_id=$1::uuid AND so.order_id=ANY($2::uuid[]) AND fd.printable GROUP BY so.order_id`, merchantID, ids)
+	if err != nil {
+		return err
+	}
+	defer fieldRows.Close()
+	for fieldRows.Next() {
+		var orderID string
+		var fields json.RawMessage
+		if err := fieldRows.Scan(&orderID, &fields); err != nil {
+			return err
 		}
-		invoices[index].TicketFields = ticketFields
+		invoices[position[orderID]].TicketFields = fields
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, 0, err
-	}
-	return invoices, total, nil
+	return fieldRows.Err()
 }
 
 // loadSoldItems reads the order lines of all listed invoices in one query.
@@ -1460,7 +1494,9 @@ func (s *Service) UpdateShop(ctx context.Context, c *authdto.Claims, id string, 
 	if r.ReceiptNote != nil {
 		v.ReceiptNote = *r.ReceiptNote
 	}
-	v.ModuleCodes = r.ModuleCodes
+	if err = tx.QueryRow(ctx, `SELECT COALESCE(array_agg(module_code ORDER BY module_code),ARRAY[]::text[]) FROM shop_modules WHERE merchant_id=$1::uuid AND shop_id=$2::uuid`, c.MerchantID, id).Scan(&v.ModuleCodes); err != nil {
+		return Shop{}, err
+	}
 	if err = tx.QueryRow(ctx, `SELECT COALESCE(ps.include_tax,FALSE),COALESCE(ps.tax_rate,0)::text,COALESCE(ps.tax_label,'Tax'),COALESCE(ps.receipt_note,''),COALESCE(ps.delivery_payment_status_auto_complete,FALSE) FROM payment_settings ps WHERE ps.merchant_id=$1::uuid AND ps.shop_id=$2::uuid`, c.MerchantID, id).Scan(&v.IncludeTax, &v.TaxRate, &v.TaxLabel, &v.ReceiptNote, &v.DeliveryPaymentStatusAutoComplete); err != nil {
 		return Shop{}, err
 	}
@@ -1522,8 +1558,12 @@ func replaceShopModules(ctx context.Context, tx pgx.Tx, merchantID, shopID strin
 		if module == "" {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO shop_modules(merchant_id,shop_id,module_code) VALUES($1::uuid,$2::uuid,$3)`, merchantID, shopID, module); err != nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO shop_modules(merchant_id,shop_id,module_code) SELECT $1::uuid,$2::uuid,code FROM modules WHERE code=$3`, merchantID, shopID, module)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return app.Validation("Unknown shop module: "+module, map[string]any{"module_codes": "invalid"})
 		}
 	}
 	return nil

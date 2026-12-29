@@ -22,7 +22,23 @@ function operationLabel(entityType: string) {
   if (entityType === "SHOP") return "Shop settings";
   if (entityType === "CATALOG_PRODUCT") return "Product";
   if (entityType === "CATALOG_VARIANT") return "Product variant";
-  return entityType;
+  const labels: Record<string, string> = {
+    BRAND: "Brand",
+    PAYMENT_TYPE: "Payment type",
+    REPAIR_PRESET: "Repair preset",
+    CUSTOMER: "Customer",
+    REPAIR_APPROVAL: "Repair approval",
+    REPAIR_WARRANTY: "Repair warranty",
+    CUSTOM_THEME: "Theme",
+    FORM_FIELD: "Repair form field",
+    BARCODE: "Barcode",
+    SERIALIZED_RECEIPT: "Serialized stock receipt",
+    STOCK_CONVERSION: "Stock conversion",
+    TRANSACTION_CORRECTION: "Sale correction",
+    PACK_SIZE: "Pack size",
+    PROFILE: "Your profile",
+  };
+  return labels[entityType] ?? entityType;
 }
 
 function removeWarning(entityType: string) {
@@ -46,7 +62,7 @@ export function SyncStatusPanel() {
   const { can } = useAuth();
   const [resolving, setResolving] = useState<string | null>(null);
   if (usingFullyOfflineNativeDatabase())
-    return <span className="sync-status-panel">Saved on this device</span>;
+    return <p className="sync-status-panel card">Saved on this device</p>;
   const visible = offline.operations.filter((operation) => operation.status !== "SYNCED");
   const unsuccessful = visible.filter((operation) =>
     ["FAILED", "REJECTED", "CONFLICT", "BLOCKED"].includes(operation.status),
@@ -62,28 +78,8 @@ export function SyncStatusPanel() {
     Boolean(offline.lastError) ||
     hasFailingAttempts;
 
-  const summaryTone = hasIssues
-    ? "danger"
-    : offline.storage.warning || offline.pending > 0
-      ? "warning"
-      : offline.staleResources.length > 0
-        ? "info"
-        : "success";
-
-  const summaryLabel =
-    offline.conflicts > 0 || offline.rejected > 0 || offline.failed > 0 || hasFailingAttempts
-      ? "Review sync"
-      : offline.pending > 0
-        ? `${offline.pending} pending`
-        : offline.lastError
-          ? "Sync issue"
-          : offline.storage.warning
-            ? "Check storage"
-            : "Synced";
-
   return (
-    <details className="sync-status-panel">
-      <summary className={`sync-summary-${summaryTone}`}>{summaryLabel}</summary>
+    <section className="sync-status-panel card">
       <div className="sync-status-menu">
         <div className="sync-status-head">
           <div className="sync-status-head-title">
@@ -404,7 +400,7 @@ export function SyncStatusPanel() {
           </button>
         )}
       </div>
-    </details>
+    </section>
   );
 }
 

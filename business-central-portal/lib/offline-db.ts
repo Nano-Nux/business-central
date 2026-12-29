@@ -608,10 +608,18 @@ export async function quarantineOfflineScope(
   notifyOfflineChange();
 }
 
+let changeNoticePending = false;
+
+// A sync updates many records in a row, and every notice makes several screens
+// read the offline database again. Changes made together share one notice.
 export function notifyOfflineChange() {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event("bc-offline-data-changed"));
-  }
+  if (typeof window === "undefined" || changeNoticePending) return;
+  changeNoticePending = true;
+  const target = window;
+  setTimeout(() => {
+    changeNoticePending = false;
+    target.dispatchEvent(new Event("bc-offline-data-changed"));
+  }, 0);
 }
 
 export function requestBackgroundSync() {
@@ -650,4 +658,57 @@ export async function invalidateTransactionResources(scope: OfflineScope, id: st
   for (const row of entityRows) if (row.entityId === id) entities.delete(row.key);
   await transactionDone(transaction);
   database.close();
+}
+
+/** The unsent changes of this account and what the screens show for them. */
+export async function readUnsent(scope: OfflineScope) {
+  const operations = (await listOperations(scope)).filter(
+    (operation) => operation.status !== "SYNCED",
+  );
+  const wanted = new Set(
+    operations.map((item) => entityKey(scope, item.entityType, item.entityId)),
+  );
+  const database = await openDatabase();
+  const transaction = database.transaction(STORES.entities, "readonly");
+  const rows = (await requestResult(
+    transaction
+      .objectStore(STORES.entities)
+      .index("byScope")
+      .getAll(IDBKeyRange.only(offlineScopeKey(scope))),
+  )) as Array<CachedEntity<unknown> & { key: string; scopeKey: string }>;
+  await transactionDone(transaction);
+  database.close();
+  return { operations, entities: rows.filter((row) => wanted.has(row.key)) };
+}
+
+/** Adds saved changes that this device does not have. Returns how many. */
+export async function writeUnsent(
+  scope: OfflineScope,
+  operations: OfflineOperation[],
+  entities: Array<CachedEntity<unknown>>,
+) {
+  const known = new Set((await listOperations(scope)).map((item) => item.operationId));
+  const added = operations.filter((item) => !known.has(item.operationId));
+  const addedKeys = new Set(added.map((item) => entityKey(scope, item.entityType, item.entityId)));
+  const scopeKey = offlineScopeKey(scope);
+  const database = await openDatabase();
+  const transaction = database.transaction([STORES.entities, STORES.operations], "readwrite");
+  for (const item of added) {
+    transaction.objectStore(STORES.operations).put({
+      ...item,
+      scopeKey,
+      status: item.status === "SYNCING" ? "PENDING" : item.status,
+      nextRetryAt: undefined,
+    } satisfies OfflineOperation);
+  }
+  for (const entity of entities) {
+    const key = entityKey(scope, entity.entityType, entity.entityId);
+    if (addedKeys.has(key)) {
+      transaction.objectStore(STORES.entities).put({ ...entity, key, scopeKey });
+    }
+  }
+  await transactionDone(transaction);
+  database.close();
+  notifyOfflineChange();
+  return added.length;
 }

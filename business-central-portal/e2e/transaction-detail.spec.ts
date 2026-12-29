@@ -2,6 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 const shop = "22222222-2222-2222-2222-222222222222";
 const orderID = "33333333-3333-3333-3333-333333333333";
+// What the server leaves out for users without reports.read.
+const COST_KEY =
+  /^(original_price|original_unit_cost|original_cost|unit_cost|total_cost|cost_of_goods_sold|gross_profit|gross_margin|gross_margin_percent|profit|cost_allocations)$/;
 
 async function setup(
   page: Page,
@@ -119,7 +122,7 @@ async function setup(
       status = body.delivery_payment_status;
       data = { delivery_payment_status: status };
     }
-    if (path === "/invoices")
+    if (path === "/invoices" || path === `/invoices/${orderID}`)
       data = [
         {
           id: orderID,
@@ -139,6 +142,7 @@ async function setup(
           items: [{ name: "Phone", quantity: "1", unit_price: "125.00" }],
         },
       ];
+    if (path === `/invoices/${orderID}`) data = (data as unknown[])[0];
     if (path === "/transaction-history") {
       expect(new URL(request.url()).searchParams.get("filter")).toContain("event_type:TRANSACTION");
       data = [
@@ -261,7 +265,9 @@ async function setup(
     }
     await route.fulfill({
       contentType: "application/json",
-      body: JSON.stringify({ data, meta: { total_pages: 1 } }),
+      body: JSON.stringify({ data, meta: { total_pages: 1 } }, (key, value) =>
+        options.role === "staff" && COST_KEY.test(key) ? undefined : value,
+      ),
     });
   });
   await page.addInitScript(
@@ -377,12 +383,13 @@ test("a sale without a delivery fee explains why there is no collection action",
   ).toHaveCount(0);
 });
 
-test("staff cannot view financial detail or delivery editing despite write permission", async ({
-  page,
-}) => {
+test("staff view sale totals without cost, profit or owner actions", async ({ page }) => {
   await setup(page, "COMPLEX", { role: "staff" });
   await page.goto(`/transaction-history/${orderID}`);
-  await expect(page.getByText("Access restricted", { exact: true })).toBeVisible();
+  await expect(page.getByText("Grand total", { exact: true })).toBeVisible();
+  await expect(page.getByText("Cost and profit", { exact: true })).toHaveCount(0);
+  for (const name of ["Edit", "Delete"])
+    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Complete delivery payment", exact: true }),
   ).toHaveCount(0);
@@ -508,11 +515,11 @@ test("missing correction version explains disabled buttons and offers refresh", 
   ).toBeEnabled();
 });
 
-test("staff retains invoice access without financial detail actions", async ({ page }) => {
+test("staff can open both the detail and the invoice", async ({ page }) => {
   await setup(page, "SIMPLE", { role: "staff" });
   await page.goto("/transaction-history");
   await page.getByRole("button", { name: "Actions for POS-DETAIL", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: "View detail", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "View detail", exact: true })).toHaveCount(1);
   await page.getByRole("menuitem", { name: "View invoice", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Invoice details" })).toContainText("POS-DETAIL");
 });
@@ -527,13 +534,17 @@ test("old invoice links redirect and preserve the selected popup", async ({ page
 });
 test("invoice popup does not expose another shop's invoice", async ({ page }) => {
   await setup(page);
-  await page.route("**/api/v1/invoices?*", (route) =>
+  await page.route(`**/api/v1/invoices/${orderID}`, (route) =>
     route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        data: [
-          { id: orderID, number: "OTHER-SHOP", shop_id: "other-shop", kind: "pos", items: [] },
-        ],
+        data: {
+          id: orderID,
+          number: "OTHER-SHOP",
+          shop_id: "other-shop",
+          kind: "pos",
+          items: [],
+        },
       }),
     }),
   );

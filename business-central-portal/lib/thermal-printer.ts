@@ -60,7 +60,7 @@ export function storedPrinterPaperWidthMm(shop?: PrinterSettingsShop | null) {
  * How receipt images are sent. Printers differ in what they support, so this is stored
  * per device rather than per shop:
  * - standard: rows print as they arrive; works on every ESC/POS image printer.
- * - buffered: the printer stores the receipt first, then prints it in one go.
+ * - buffered: the printer stores the receipt first, then prints it at a slow, steady speed.
  * - fast: half the vertical detail, for printers without buffered support.
  */
 export type PrintMode = "standard" | "buffered" | "fast";
@@ -315,11 +315,16 @@ export function encodeBuffered(bitmap: Bitmap) {
   return concatBytes(parts);
 }
 
+// GS ( K function 50 selects the print speed; level 1 is the slowest. A head that cannot
+// keep up with a dense image pauses between rows, so a slower speed can print steadily.
+// The ESC @ at the start of every job restores the printer's normal speed.
+const SLOWEST_PRINT_SPEED = [0x1d, 0x28, 0x4b, 2, 0, 50, 1];
+
 /** Builds the complete print job: reset, image, feed and cut. */
 export function encodeReceipt(bitmap: Bitmap, mode: PrintMode) {
   const image =
     mode === "buffered"
-      ? encodeBuffered(bitmap)
+      ? concatBytes([SLOWEST_PRINT_SPEED, encodeBuffered(bitmap)])
       : mode === "fast"
         ? encodeRaster(halveHeight(bitmap), true)
         : encodeRaster(bitmap);

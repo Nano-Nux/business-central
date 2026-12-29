@@ -1,5 +1,7 @@
 "use client";
 
+import { HeldOrders } from "./held-orders";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "./icons";
@@ -31,6 +33,7 @@ import { getMetadata, putMetadata } from "@/lib/offline-db";
 import { BarcodeScanner } from "./barcode-scanner";
 import { randomUuid } from "@/lib/random-uuid";
 import { isServerUnreachable } from "@/lib/attempt-key";
+import { matchCatalogBarcode } from "@/lib/offline-barcode";
 import { useTranslation } from "@/lib/i18n";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 
@@ -40,6 +43,7 @@ type SaleItem = Variant & {
   quantity_on_hand?: string;
   stock_asset_id?: string;
   barcode_match?: string;
+  barcodes?: string[];
   has_price?: boolean;
 };
 type CartItem = { item: SaleItem; quantity: number };
@@ -197,7 +201,7 @@ export function PosPage() {
     promotionId,
   ]);
   const visible = catalog.data.filter((item) =>
-    `${item.name} ${item.product_name ?? ""} ${item.sku} ${item.barcode ?? ""}`
+    `${item.name} ${item.product_name ?? ""} ${item.sku} ${item.barcode ?? ""} ${item.barcodes?.join(" ") ?? ""}`
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
@@ -241,9 +245,15 @@ export function PosPage() {
     if (!barcode || !currentShop) return;
     setError("");
     try {
-      const matches = await api<SaleItem[]>(
-        `/pos/barcode-lookup?barcode=${encodeURIComponent(barcode)}&shop_id=${encodeURIComponent(currentShop.id)}`,
-      );
+      let matches: SaleItem[];
+      try {
+        matches = await api<SaleItem[]>(
+          `/pos/barcode-lookup?barcode=${encodeURIComponent(barcode)}&shop_id=${encodeURIComponent(currentShop.id)}`,
+        );
+      } catch (reason) {
+        if (!isServerUnreachable(reason)) throw reason;
+        matches = matchCatalogBarcode<SaleItem>(catalog.data, barcode);
+      }
       if (matches.length > 1) {
         setBarcodeMatches(matches);
         return;
@@ -752,6 +762,43 @@ export function PosPage() {
               )}
             </div>
           </div>
+          <HeldOrders
+            scope={offline.scope}
+            shopId={currentShop?.id ?? ""}
+            current={{
+              items: cart.reduce((sum, row) => sum + row.quantity, 0),
+              label: customerName.trim(),
+              draft: {
+                cart,
+                customerName,
+                customerPhone,
+                deliveryId,
+                deliveryFee,
+                deliveryPaymentStatus: effectiveDeliveryPaymentStatus,
+                manualPromotion,
+                note,
+                paymentType,
+                promotionId,
+              },
+            }}
+            onHeld={() => {
+              startNextSale();
+              setError("");
+            }}
+            onResume={(draft) => {
+              startNextSale();
+              setCart(draft.cart);
+              setCustomerName(draft.customerName);
+              setCustomerPhone(draft.customerPhone);
+              setDeliveryId(draft.deliveryId);
+              setDeliveryFee(draft.deliveryFee);
+              setDeliveryPaymentStatus(draft.deliveryPaymentStatus);
+              setManualPromotion(draft.manualPromotion);
+              setNote(draft.note);
+              setPaymentType(draft.paymentType);
+              setPromotionId(draft.promotionId);
+            }}
+          />
           <div className="cart-lines">
             {cart.length === 0 ? (
               <EmptyState
@@ -994,6 +1041,7 @@ export function PosPage() {
                   type="number"
                   min="0"
                   step="0.01"
+                  max={subtotal.toFixed(2)}
                   value={manualPromotion}
                   onChange={(event) => {
                     setManualPromotion(event.target.value);

@@ -1,5 +1,7 @@
 "use client";
 
+import { saveRecord } from "@/lib/offline-records";
+
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 
 import { FormEvent, useMemo, useState } from "react";
@@ -75,6 +77,7 @@ import type {
   Brand,
   RepairPreset,
   PaymentType,
+  Unit,
   Variant,
   StockAsset,
   Location,
@@ -140,6 +143,7 @@ function RepeatableDeviceValues({
                 )
               }
               required={required && index === 0}
+              maxLength={500}
             />
           </Field>
           <Field label={`${label} preset`}>
@@ -173,7 +177,12 @@ function RepeatableDeviceValues({
           )}
         </div>
       ))}
-      <button type="button" className="text-link" onClick={() => onChange([...entries, ""])}>
+      <button
+        type="button"
+        className="text-link"
+        disabled={entries.length >= 20}
+        onClick={() => onChange([...entries, ""])}
+      >
         + Add {label.toLowerCase()}
       </button>
     </div>
@@ -730,14 +739,19 @@ function TicketDetails({
     event.preventDefault();
     setError("");
     try {
-      if (temporarilyOffline) throw new Error("Approval changes require a connection.");
       const version = Math.max(0, ...approvals.data.map((item) => item.approval_version)) + 1;
-      await post(`/repairs/orders/${repair.id}/approvals`, {
-        work_item_id: activeWorkItemId || undefined,
-        approval_version: version,
-        status: approvalStatus,
-        approved_amount: approvedAmount || undefined,
-        approved_at: approvalStatus === "APPROVED" ? new Date().toISOString() : undefined,
+      await saveRecord(offline.scope, {
+        entityType: "REPAIR_APPROVAL",
+        collection: `/repairs/orders/${repair.id}/approvals`,
+        lists: (path) => path.startsWith(`/repairs/orders/${repair.id}/approvals?`),
+        method: "POST",
+        body: {
+          work_item_id: activeWorkItemId || undefined,
+          approval_version: version,
+          status: approvalStatus,
+          approved_amount: approvedAmount || undefined,
+          approved_at: approvalStatus === "APPROVED" ? new Date().toISOString() : undefined,
+        },
       });
       setApprovedAmount("");
       await approvals.reload();
@@ -749,14 +763,19 @@ function TicketDetails({
     event.preventDefault();
     setError("");
     try {
-      if (temporarilyOffline) throw new Error("Warranty changes require a connection.");
       if (!warrantyStartsAt || !warrantyEndsAt)
         throw new Error("Warranty start and end dates are required.");
-      await post(`/repairs/orders/${repair.id}/warranties`, {
-        work_item_id: activeWorkItemId || undefined,
-        starts_at: `${warrantyStartsAt}T00:00:00Z`,
-        ends_at: `${warrantyEndsAt}T23:59:59Z`,
-        terms: warrantyTerms.trim() || undefined,
+      await saveRecord(offline.scope, {
+        entityType: "REPAIR_WARRANTY",
+        collection: `/repairs/orders/${repair.id}/warranties`,
+        lists: (path) => path.startsWith(`/repairs/orders/${repair.id}/warranties?`),
+        method: "POST",
+        body: {
+          work_item_id: activeWorkItemId || undefined,
+          starts_at: `${warrantyStartsAt}T00:00:00Z`,
+          ends_at: `${warrantyEndsAt}T23:59:59Z`,
+          terms: warrantyTerms.trim() || undefined,
+        },
       });
       setWarrantyTerms("");
       await warranties.reload();
@@ -1244,7 +1263,6 @@ function TicketDetails({
               <select
                 value={approvalStatus}
                 onChange={(event) => setApprovalStatus(event.target.value)}
-                disabled={temporarilyOffline}
               >
                 <option value="PENDING">Pending</option>
                 <option value="APPROVED">Approved</option>
@@ -1259,14 +1277,11 @@ function TicketDetails({
                 placeholder="Optional"
                 value={approvedAmount}
                 onChange={(event) => setApprovedAmount(event.target.value)}
-                disabled={temporarilyOffline}
               />
             </Field>
           </div>
           <div className="repair-subform-actions">
-            <Button type="submit" disabled={temporarilyOffline}>
-              Add approval
-            </Button>
+            <Button type="submit">Add approval</Button>
           </div>
         </Form>
         {warranties.data.map((warranty) => (
@@ -1292,7 +1307,6 @@ function TicketDetails({
                 type="date"
                 value={warrantyStartsAt}
                 onChange={(event) => setWarrantyStartsAt(event.target.value)}
-                disabled={temporarilyOffline}
                 required
               />
             </Field>
@@ -1300,8 +1314,8 @@ function TicketDetails({
               <input
                 type="date"
                 value={warrantyEndsAt}
+                min={warrantyStartsAt || undefined}
                 onChange={(event) => setWarrantyEndsAt(event.target.value)}
-                disabled={temporarilyOffline}
                 required
               />
             </Field>
@@ -1310,16 +1324,13 @@ function TicketDetails({
                 <input
                   value={warrantyTerms}
                   onChange={(event) => setWarrantyTerms(event.target.value)}
-                  disabled={temporarilyOffline}
                   placeholder="Optional coverage details"
                 />
               </Field>
             </div>
           </div>
           <div className="repair-subform-actions">
-            <Button type="submit" disabled={temporarilyOffline}>
-              Add warranty
-            </Button>
+            <Button type="submit">Add warranty</Button>
           </div>
         </Form>
       </div>
@@ -1378,6 +1389,7 @@ function TicketDetails({
               type="number"
               min="0.01"
               step="0.01"
+              max={refundPayment?.amount}
               value={refundAmount}
               onChange={(event) => setRefundAmount(event.target.value)}
               required
@@ -1501,6 +1513,7 @@ export function RepairsPage() {
       return [...grouped.values()];
     }, [catalogVariants.data]),
   };
+  const units = useResource<Unit>("/units?page_index=0&page_size=100");
   const stockAssets = useResource<StockAsset>(
     currentShop
       ? `/inventory/assets?page_index=0&page_size=500&shop_id=${encodeURIComponent(currentShop.id)}`
@@ -1621,6 +1634,9 @@ export function RepairsPage() {
       );
     });
   }, [variants.data, partSearch]);
+
+  const partVariant = variants.data.find((item) => item.id === partVariantId);
+  const partUnit = units.data.find((unit) => unit.id === partVariant?.base_unit_id);
 
   function resetCreateForm() {
     setAdditionalWorkItems([]);
@@ -2768,6 +2784,7 @@ export function RepairsPage() {
                 <button
                   type="button"
                   className="repair-add-device"
+                  disabled={additionalWorkItems.length >= 99}
                   style={{ marginTop: "12px" }}
                   onClick={() =>
                     setAdditionalWorkItems((current) => [
@@ -2822,6 +2839,7 @@ export function RepairsPage() {
                         name="deposit_amount"
                         type="number"
                         min="0"
+                        max={estimatedFinalTotal.toFixed(2)}
                         step="0.01"
                         value={depositAmount}
                         onChange={(event) => setDepositAmount(event.target.value)}
@@ -3350,6 +3368,7 @@ export function RepairsPage() {
                 <button
                   type="button"
                   className="repair-add-device"
+                  disabled={additionalWorkItems.length >= 99}
                   style={{ marginTop: "12px" }}
                   onClick={() =>
                     setAdditionalWorkItems((current) => [
@@ -3671,6 +3690,7 @@ export function RepairsPage() {
                         name="deposit_amount"
                         type="number"
                         min="0"
+                        max={estimatedFinalTotal.toFixed(2)}
                         step="0.01"
                         value={depositAmount}
                         onChange={(event) => setDepositAmount(event.target.value)}
@@ -4219,6 +4239,7 @@ export function RepairsPage() {
                   <button
                     type="button"
                     className="repair-add-device"
+                    disabled={additionalWorkItems.length >= 99}
                     onClick={() =>
                       setAdditionalWorkItems((current) => [
                         ...current,
@@ -4594,6 +4615,7 @@ export function RepairsPage() {
                         name="deposit_amount"
                         type="number"
                         min="0"
+                        max={estimatedFinalTotal.toFixed(2)}
                         step="0.01"
                         value={depositAmount}
                         onChange={(event) => setDepositAmount(event.target.value)}
@@ -4822,8 +4844,12 @@ export function RepairsPage() {
               <input
                 type="number"
                 name="quantity"
-                min="0.001"
-                step="0.001"
+                min={partUnit?.allows_decimal === false ? 1 : 0.001}
+                step={partUnit?.allows_decimal === false ? 1 : 0.001}
+                max={Number(
+                  (partVariant as { quantity_on_hand?: string } | undefined)?.quantity_on_hand ||
+                    Number.MAX_SAFE_INTEGER,
+                )}
                 defaultValue="1"
                 required
               />

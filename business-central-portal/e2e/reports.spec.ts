@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const shopID = "22222222-2222-2222-2222-222222222222";
+// What the server leaves out for users without reports.read.
+const COST_KEY =
+  /^(original_price|original_unit_cost|original_cost|unit_cost|total_cost|cost_of_goods_sold|gross_profit|gross_margin|gross_margin_percent|profit|cost_allocations)$/;
 const days = Array.from({ length: 125 }, (_, index) => {
   const year = 2026 - Math.floor(index / 10);
   const month = 10 - (index % 10);
@@ -96,7 +99,9 @@ async function setup(page: Page, mode = "NANO", repair = false, staff = false) {
     }
     await route.fulfill({
       contentType: "application/json",
-      body: JSON.stringify({ data, meta: { total, total_pages: totalPages } }),
+      body: JSON.stringify({ data, meta: { total, total_pages: totalPages } }, (key, value) =>
+        staff && COST_KEY.test(key) ? undefined : value,
+      ),
     });
   });
   await page.addInitScript(
@@ -300,9 +305,20 @@ for (const mode of ["NANO", "MINI", "SIMPLE", "COMPLEX"]) {
     await expect(today.getByText("Net sales today", { exact: true })).toBeVisible();
   });
 }
-test("staff legacy dashboard links retain merchant-only report access", async ({ page }) => {
+test("staff legacy dashboard links still land on the point of sale", async ({ page }) => {
   await setup(page, "SIMPLE", false, true);
   await page.goto("/staff/dashboard");
   await expect(page).toHaveURL(/\/pos$/);
   await expect(page.getByRole("region", { name: "Today overview" })).toHaveCount(0);
+});
+
+test("staff read sales reports without cost or profit", async ({ page }) => {
+  await setup(page, "SIMPLE", false, true);
+  await page.goto("/reports");
+  await expect(page.getByRole("heading", { name: "Financial Reports", exact: true })).toBeVisible();
+  await expect(page.getByText("Gross sales", { exact: true })).toBeVisible();
+  for (const tab of ["Overview", "Per month"]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await expect(page.locator("main")).not.toContainText(/profit|cost of goods|COGS|margin/i);
+  }
 });

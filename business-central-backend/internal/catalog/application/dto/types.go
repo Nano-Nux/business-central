@@ -225,6 +225,8 @@ type Barcode struct {
 	IsActive   bool   `json:"is_active"`
 }
 type BarcodeRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID         string `json:"id,omitempty"`
 	Code       string `json:"code"`
 	TargetType string `json:"target_type"`
 	TargetID   string `json:"target_id"`
@@ -295,6 +297,8 @@ type ConversionRequest struct {
 	IsActive       *bool  `json:"is_active,omitempty"`
 }
 type BrandRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID          string  `json:"id,omitempty"`
 	Name        string  `json:"name"`
 	Slug        *string `json:"slug,omitempty"`
 	Description *string `json:"description,omitempty"`

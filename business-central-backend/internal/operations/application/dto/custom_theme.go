@@ -21,6 +21,8 @@ type CustomTheme struct {
 }
 
 type CustomThemeRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID             string   `json:"id,omitempty"`
 	Name           string   `json:"name"`
 	Description    string   `json:"description,omitempty"`
 	Badge          string   `json:"badge,omitempty"`

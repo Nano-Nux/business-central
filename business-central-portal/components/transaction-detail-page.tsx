@@ -1,8 +1,10 @@
 "use client";
 
+import { alertDialog } from "@/components/app-dialogs";
+import { saveRecord } from "@/lib/offline-records";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
 import { randomUuid } from "@/lib/random-uuid";
 import { TransactionEditor } from "./transaction-editor";
 import { invalidateTransactionResources } from "@/lib/offline-db";
@@ -38,13 +40,6 @@ export function TransactionDetailPage({ id }: { id: string }) {
   );
   const detail = data ? normalizeDeliveryHistory(data) : undefined;
 
-  if (!isMerchant)
-    return (
-      <EmptyState
-        title="Access restricted"
-        message="Only merchant administrators can view complete financial and FIFO cost details."
-      />
-    );
   if (loading) return <Loading />;
   if (error || !detail)
     return (
@@ -61,7 +56,7 @@ export function TransactionDetailPage({ id }: { id: string }) {
 
   const { entry, order, lines, payments, refunds } = detail;
   const money = (value?: string) => formatMoney(value, order?.currency_code || entry.currency_code);
-  const percent = (value: string) =>
+  const percent = (value?: string) =>
     `${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
   const date = (value: string) => formatShopDateTime(value, currentShop?.timezone);
   const pendingCost = lines.some((line) => line.cost_posted === false);
@@ -140,15 +135,23 @@ export function TransactionDetailPage({ id }: { id: string }) {
     setDeleteBusy(true);
     setPaymentError("");
     try {
-      await api(`/pos/orders/${id}`, {
+      const result = await saveRecord(offline.scope, {
+        entityType: "TRANSACTION_CORRECTION",
+        collection: "/pos/orders",
+        lists: () => false,
         method: "DELETE",
-        body: JSON.stringify({
+        id,
+        body: {
           shop_id: currentShop?.id,
           expected_updated_at: order.updated_at,
           idempotency_key: deleteKey.current,
-        }),
+        },
       });
-      if (offline.scope)
+      if (result === "queued")
+        await alertDialog(
+          "The deletion is saved on this device. The sale is removed after it is sent.",
+        );
+      else if (offline.scope)
         await invalidateTransactionResources(offline.scope, id).catch(() => undefined);
       window.dispatchEvent(new Event("bc-resource-refresh"));
       router.replace("/transaction-history");
@@ -163,10 +166,14 @@ export function TransactionDetailPage({ id }: { id: string }) {
     <div className={styles.page}>
       <PageHeader
         title={entry.reference}
-        description="Review the sale, check payments and manage delivery collection."
+        description={
+          isMerchant
+            ? "Review the sale, check payments and manage delivery collection."
+            : "Review the sale and its payments."
+        }
         action={
           <div className={styles.actions}>
-            {order && ["POS", "TELEGRAM"].includes(order.channel) && (
+            {isMerchant && order && ["POS", "TELEGRAM"].includes(order.channel) && (
               <>
                 <Button
                   variant="secondary"
@@ -379,87 +386,89 @@ export function TransactionDetailPage({ id }: { id: string }) {
                   </div>
                 </dl>
               </section>
-              <section className={`card ${styles.panel}`}>
-                <h2>Cost and profit</h2>
-                {pendingCost && (
-                  <p className="notice">Inventory cost and profit are not final yet.</p>
-                )}
-                <dl className={styles.facts}>
-                  <div>
-                    <dt>Original cost</dt>
-                    <dd>
-                      {pendingCost ? (
-                        <StatusBadge status="PENDING" label="Pending fulfillment" />
-                      ) : (
-                        money(detail.total_cost)
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Gross profit</dt>
-                    <dd>{pendingCost ? "Not final" : money(detail.gross_profit)}</dd>
-                  </div>
-                  <div>
-                    <dt>Gross margin</dt>
-                    <dd>{pendingCost ? "Not final" : percent(detail.gross_margin)}</dd>
-                  </div>
-                </dl>
-                {pendingCost && (
-                  <p className={styles.muted}>
-                    FIFO cost is posted when the order is fulfilled. Pending items have not been
-                    deducted from stock.
-                  </p>
-                )}
-                {lines.length > 0 && (
-                  <details className={styles.disclosure}>
-                    <summary>Item cost breakdown</summary>
-                    <ul className={styles.records}>
-                      {lines.map((line) => (
-                        <li key={line.id}>
-                          <strong>
-                            {line.product_name || line.description}
-                            {line.variant_name ? ` · ${line.variant_name}` : ""}
-                          </strong>
-                          <dl className={styles.rows}>
-                            <div>
-                              <dt>Original unit cost</dt>
-                              <dd>
-                                {line.cost_posted === false
-                                  ? "Pending fulfillment"
-                                  : money(line.original_unit_cost)}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>Original cost</dt>
-                              <dd>
-                                {line.cost_posted === false
-                                  ? "Pending fulfillment"
-                                  : money(line.original_cost)}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>Gross profit</dt>
-                              <dd>
-                                {line.cost_posted === false
-                                  ? "Not final"
-                                  : money(line.gross_profit)}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>Gross margin</dt>
-                              <dd>
-                                {line.cost_posted === false
-                                  ? "Not final"
-                                  : percent(line.gross_margin)}
-                              </dd>
-                            </div>
-                          </dl>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </section>
+              {detail.total_cost !== undefined && (
+                <section className={`card ${styles.panel}`}>
+                  <h2>Cost and profit</h2>
+                  {pendingCost && (
+                    <p className="notice">Inventory cost and profit are not final yet.</p>
+                  )}
+                  <dl className={styles.facts}>
+                    <div>
+                      <dt>Original cost</dt>
+                      <dd>
+                        {pendingCost ? (
+                          <StatusBadge status="PENDING" label="Pending fulfillment" />
+                        ) : (
+                          money(detail.total_cost)
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Gross profit</dt>
+                      <dd>{pendingCost ? "Not final" : money(detail.gross_profit)}</dd>
+                    </div>
+                    <div>
+                      <dt>Gross margin</dt>
+                      <dd>{pendingCost ? "Not final" : percent(detail.gross_margin)}</dd>
+                    </div>
+                  </dl>
+                  {pendingCost && (
+                    <p className={styles.muted}>
+                      FIFO cost is posted when the order is fulfilled. Pending items have not been
+                      deducted from stock.
+                    </p>
+                  )}
+                  {lines.length > 0 && (
+                    <details className={styles.disclosure}>
+                      <summary>Item cost breakdown</summary>
+                      <ul className={styles.records}>
+                        {lines.map((line) => (
+                          <li key={line.id}>
+                            <strong>
+                              {line.product_name || line.description}
+                              {line.variant_name ? ` · ${line.variant_name}` : ""}
+                            </strong>
+                            <dl className={styles.rows}>
+                              <div>
+                                <dt>Original unit cost</dt>
+                                <dd>
+                                  {line.cost_posted === false
+                                    ? "Pending fulfillment"
+                                    : money(line.original_unit_cost)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt>Original cost</dt>
+                                <dd>
+                                  {line.cost_posted === false
+                                    ? "Pending fulfillment"
+                                    : money(line.original_cost)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt>Gross profit</dt>
+                                <dd>
+                                  {line.cost_posted === false
+                                    ? "Not final"
+                                    : money(line.gross_profit)}
+                                </dd>
+                              </div>
+                              <div>
+                                <dt>Gross margin</dt>
+                                <dd>
+                                  {line.cost_posted === false
+                                    ? "Not final"
+                                    : percent(line.gross_margin)}
+                                </dd>
+                              </div>
+                            </dl>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </section>
+              )}
             </>
           ) : (
             <section className={`card ${styles.panel}`}>
@@ -534,19 +543,21 @@ export function TransactionDetailPage({ id }: { id: string }) {
                         ? "The delivery fee is marked complete. Reopening payment reverses its collection."
                         : "The delivery fee is separate from merchandise payment. Mark it complete when collected."}
                     </p>
-                    <Button
-                      variant={deliveryComplete ? "secondary" : "primary"}
-                      disabled={paymentDisabled}
-                      onClick={() =>
-                        void changeDeliveryPayment(deliveryComplete ? "UN_PAID" : "COMPLETE")
-                      }
-                    >
-                      {paymentBusy
-                        ? "Updating delivery payment…"
-                        : deliveryComplete
-                          ? "Mark un-paid · reverse delivery collection"
-                          : "Complete delivery payment"}
-                    </Button>
+                    {isMerchant && (
+                      <Button
+                        variant={deliveryComplete ? "secondary" : "primary"}
+                        disabled={paymentDisabled}
+                        onClick={() =>
+                          void changeDeliveryPayment(deliveryComplete ? "UN_PAID" : "COMPLETE")
+                        }
+                      >
+                        {paymentBusy
+                          ? "Updating delivery payment…"
+                          : deliveryComplete
+                            ? "Mark un-paid · reverse delivery collection"
+                            : "Complete delivery payment"}
+                      </Button>
+                    )}
                   </>
                 ) : (
                   <p className={styles.muted}>No delivery fee on this sale.</p>

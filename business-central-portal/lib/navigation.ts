@@ -123,7 +123,6 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         label: "Reports",
         icon: "chart",
         permission: "tenant.read",
-        merchantOnly: true,
       },
     ],
   },
@@ -141,7 +140,6 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         label: "Automations",
         icon: "bot",
         permission: "tenant.read",
-        merchantOnly: true,
       },
     ],
   },
@@ -184,7 +182,6 @@ export function isMerchantOnlyPath(path: string, posComplexityLevel?: string): b
     "/brands",
     "/units",
     "/unit-conversions",
-    "/stock-in",
     "/settings/payment-types",
     "/settings/merchant",
     "/settings/application",
@@ -193,8 +190,10 @@ export function isMerchantOnlyPath(path: string, posComplexityLevel?: string): b
     "/settings/staff",
   ];
   return pages.some((page) => {
-    // Nano shows its products and stock to staff on the catalog page itself.
-    if (posComplexityLevel === "NANO" && page === "/catalog") return false;
+    // Nano shows its products and stock to staff on the catalog page itself,
+    // and lets them look up categories.
+    if (posComplexityLevel === "NANO" && (page === "/catalog" || page === "/categories"))
+      return false;
     return path === page || path.startsWith(`${page}/`);
   });
 }
@@ -216,6 +215,7 @@ export function getFilteredNavigationGroups({
     const core: NavItem[] = [
       { href: "/pos", label: "POS", icon: "cart", permission: "tenant.write" },
       { href: "/catalog", label: "Products & storage", icon: "package", permission: "tenant.read" },
+      { href: "/categories", label: "Categories", icon: "catalog", permission: "tenant.read" },
       {
         href: "/promotions",
         label: "Promotions",
@@ -234,7 +234,6 @@ export function getFilteredNavigationGroups({
         label: "Reports",
         icon: "chart",
         permission: "tenant.read",
-        merchantOnly: true,
       },
       {
         href: "/customers",
@@ -393,6 +392,7 @@ export function getLocalizedNavLabel(
     "/staff/dashboard": "nav.today",
     "/pos": "nav.pos",
     "/catalog": "nav.catalog",
+    "/categories": "catalog.categories_title",
     "/catalog/attributes": "nav.variant_attributes",
     "/storage": "nav.storage",
     "/stock-in": "nav.stock_in",

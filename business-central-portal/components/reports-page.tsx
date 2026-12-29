@@ -9,6 +9,7 @@ import { formatMoney, formatQuantity } from "@/lib/currency";
 import { useAuth } from "@/lib/auth";
 import { cachedApi } from "@/lib/offline-resource";
 import { useTranslation } from "@/lib/i18n";
+import { UnsentSales } from "./unsent-tools";
 import { apiPage } from "@/lib/api";
 import { loadResourcePages } from "@/lib/resource-pages";
 import {
@@ -31,9 +32,9 @@ type Summary = {
   discounts: string;
   net_sales: string;
   refunds: string;
-  cost_of_goods_sold: string;
-  gross_profit: string;
-  gross_margin_percent: string;
+  cost_of_goods_sold?: string;
+  gross_profit?: string;
+  gross_margin_percent?: string;
 };
 
 type Day = ReportDay;
@@ -108,11 +109,13 @@ function PeriodSummary({
   rows,
   currency,
   resetKey,
+  showCosts,
 }: {
   label: string;
   rows: PeriodRow[];
   currency?: string;
   resetKey: string;
+  showCosts: boolean;
 }) {
   const pagination = useListPagination(rows, 10, resetKey);
   const total = reportTotal(rows);
@@ -131,12 +134,14 @@ function PeriodSummary({
       <section className={styles.periodMetrics} aria-label="Period totals">
         <ReportMetric label="Transactions" value={String(total.count)} icon="receipt" />
         <ReportMetric label="Total revenue" value={money(total.revenue)} icon="chart" />
-        <ReportMetric
-          label="Gross profit"
-          value={money(total.profit)}
-          icon="tag"
-          profit={total.profit}
-        />
+        {showCosts && (
+          <ReportMetric
+            label="Gross profit"
+            value={money(total.profit)}
+            icon="tag"
+            profit={total.profit}
+          />
+        )}
       </section>
       {rows.length === 0 ? (
         <EmptyState
@@ -153,8 +158,8 @@ function PeriodSummary({
                   <th scope="col">Period</th>
                   <th>Transactions</th>
                   <th>Revenue</th>
-                  <th>COGS</th>
-                  <th className="report-profit-positive">Gross profit</th>
+                  {showCosts && <th>COGS</th>}
+                  {showCosts && <th className="report-profit-positive">Gross profit</th>}
                 </tr>
               </thead>
               <tbody>
@@ -172,8 +177,8 @@ function PeriodSummary({
                       </span>
                     </td>
                     <td>{money(row.revenue)}</td>
-                    <td>{money(row.cogs)}</td>
-                    <td className={profitClass(row.profit)}>{money(row.profit)}</td>
+                    {showCosts && <td>{money(row.cogs)}</td>}
+                    {showCosts && <td className={profitClass(row.profit)}>{money(row.profit)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -278,6 +283,8 @@ export function ReportsPage() {
   }, [queryState, scope, shopId, shopsLoading]);
 
   const money = (value?: string | number) => formatMoney(value, merchant?.default_currency_code, 0);
+  // The server leaves these out for people who may not see them.
+  const showCosts = summary?.gross_profit !== undefined;
   const maximum = Math.max(...days.map((day) => numberValue(day.net_sales)), 1);
   const rows = useMemo(() => periodRows(days, period), [days, period]);
   const periodLabel =
@@ -297,6 +304,7 @@ export function ReportsPage() {
 
   return (
     <div className={styles.reports}>
+      <UnsentSales />
       <PageHeader
         eyebrow={t("reports.eyebrow")}
         title={t("reports.financial_reports")}
@@ -407,19 +415,23 @@ export function ReportsPage() {
               note="Total sales income"
               icon="chart"
             />
-            <ReportMetric
-              label={t("reports.gross_profit")}
-              value={money(summary?.gross_profit)}
-              note={`${summary?.gross_margin_percent ?? 0}% gross margin`}
-              icon="tag"
-              profit={summary?.gross_profit}
-            />
-            <ReportMetric
-              label={t("reports.cost_of_goods_sold")}
-              value={money(summary?.cost_of_goods_sold)}
-              note="FIFO inventory cost"
-              icon="box"
-            />
+            {showCosts && (
+              <ReportMetric
+                label={t("reports.gross_profit")}
+                value={money(summary?.gross_profit)}
+                note={`${summary?.gross_margin_percent ?? 0}% gross margin`}
+                icon="tag"
+                profit={summary?.gross_profit}
+              />
+            )}
+            {showCosts && (
+              <ReportMetric
+                label={t("reports.cost_of_goods_sold")}
+                value={money(summary?.cost_of_goods_sold)}
+                note="FIFO inventory cost"
+                icon="box"
+              />
+            )}
             <ReportMetric
               label={t("reports.orders_count")}
               value={String(summary?.order_count ?? 0)}
@@ -455,12 +467,14 @@ export function ReportsPage() {
                 <span>Refunds processed</span>
                 <strong>{money(summary?.refunds)}</strong>
               </div>
-              <div>
-                <span>Gross profit (net sales − refunds − cost of goods)</span>
-                <strong className={profitClass(summary?.gross_profit)}>
-                  {money(summary?.gross_profit)}
-                </strong>
-              </div>
+              {showCosts && (
+                <div>
+                  <span>Gross profit (net sales − refunds − cost of goods)</span>
+                  <strong className={profitClass(summary?.gross_profit)}>
+                    {money(summary?.gross_profit)}
+                  </strong>
+                </div>
+              )}
             </div>
           </section>
           <section className={styles.overviewGrid}>
@@ -468,7 +482,7 @@ export function ReportsPage() {
               <div className="card-head">
                 <div>
                   <h2>Sales analysis</h2>
-                  <p>Net sales and gross profit by day</p>
+                  <p>{showCosts ? "Net sales and gross profit by day" : "Net sales by day"}</p>
                 </div>
                 <span className={styles.contextBadge}>Latest first</span>
               </div>
@@ -493,9 +507,11 @@ export function ReportsPage() {
                       </div>
                       <div className={styles.salesAmounts}>
                         <strong>{money(day.net_sales)}</strong>
-                        <small className={profitClass(day.gross_profit)}>
-                          {money(day.gross_profit)} profit
-                        </small>
+                        {showCosts && (
+                          <small className={profitClass(day.gross_profit)}>
+                            {money(day.gross_profit)} profit
+                          </small>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -559,6 +575,7 @@ export function ReportsPage() {
           rows={rows}
           currency={merchant?.default_currency_code}
           resetKey={resetKey}
+          showCosts={showCosts}
         />
       )}
     </div>

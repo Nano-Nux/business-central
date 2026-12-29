@@ -4,8 +4,9 @@ export type ReportDay = {
   day: string;
   order_count: number;
   net_sales: string;
-  cost_of_goods_sold: string;
-  gross_profit: string;
+  /** Cost and profit are absent for users without permission to see them. */
+  cost_of_goods_sold?: string;
+  gross_profit?: string;
 };
 
 export type PeriodRow = {
@@ -71,8 +72,8 @@ export function periodRows(days: ReportDay[], period: ReportPeriod): PeriodRow[]
     const row = grouped.get(key) ?? { key, label: key, count: 0, revenue: 0, cogs: 0, profit: 0 };
     row.count += day.order_count;
     row.revenue += Number(day.net_sales);
-    row.cogs += Number(day.cost_of_goods_sold);
-    row.profit += Number(day.gross_profit);
+    row.cogs += Number(day.cost_of_goods_sold ?? 0);
+    row.profit += Number(day.gross_profit ?? 0);
     grouped.set(key, row);
   }
   return [...grouped.values()]

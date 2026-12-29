@@ -49,7 +49,9 @@ export const th = {
     conflicts_count: "ขัดแย้ง {{count}} รายการ",
     rejected_count: "ถูกปฏิเสธ {{count}} รายการ",
     saved_at: "บันทึกเมื่อ {{time}}",
-    sync_now: "ซิงค์ทันที",
+    not_saved: "เซิร์ฟเวอร์ไม่ได้บันทึกการเปลี่ยนแปลงของคุณ",
+    dismiss: "ปิด",
+    review_sync: "ตรวจสอบการซิงค์",
     open_menu: "เปิดเมนู",
     close_menu: "ปิดเมนู",
   },
@@ -166,6 +168,10 @@ export const th = {
         title: "Language setting",
         description:
           "เลือกภาษาสำหรับพื้นที่ทำงาน: อังกฤษ (English), พม่า (မြန်မာ) หรือ ไทย (Thai).",
+      },
+      sync: {
+        title: "การซิงค์ข้อมูล",
+        description: "ดูรายการที่รอส่ง แก้ไขปัญหา และซิงค์ทันที",
       },
       application: {
         title: "การทำงานของแอปพลิเคชัน",

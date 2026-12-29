@@ -185,6 +185,8 @@ type CustomFieldDefinition struct {
 }
 
 type CustomFieldDefinitionRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID              string          `json:"id,omitempty"`
 	EntityType      string          `json:"entity_type"`
 	ModuleCode      string          `json:"module_code,omitempty"`
 	ServiceType     *string         `json:"service_type,omitempty"`
@@ -395,6 +397,8 @@ type RepairPreset struct {
 }
 
 type RepairPresetRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID         string `json:"id,omitempty"`
 	ShopID     string `json:"shop_id"`
 	PresetType string `json:"preset_type"`
 	Value      string `json:"value"`
@@ -597,6 +601,8 @@ type RepairApproval struct {
 }
 
 type RepairApprovalRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID              string     `json:"id,omitempty"`
 	RepairOrderID   string     `json:"repair_order_id"`
 	WorkItemID      *string    `json:"work_item_id,omitempty"`
 	ApprovalVersion int        `json:"approval_version"`
@@ -616,6 +622,8 @@ type RepairWarranty struct {
 }
 
 type RepairWarrantyRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID            string    `json:"id,omitempty"`
 	RepairOrderID string    `json:"repair_order_id"`
 	WorkItemID    *string   `json:"work_item_id,omitempty"`
 	StartsAt      time.Time `json:"starts_at"`

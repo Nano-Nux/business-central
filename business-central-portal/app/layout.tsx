@@ -7,6 +7,7 @@ import { OfflineProvider } from "@/lib/offline";
 import { ThemeSync } from "@/components/theme-sync";
 import { AppDialogHost } from "@/components/app-dialogs";
 import { I18nProvider } from "@/lib/i18n";
+import { FormRulesGuard } from "@/components/form-rules-guard";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -83,6 +84,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 <PwaRegister />
                 {children}
                 <AppDialogHost />
+                <FormRulesGuard />
               </ShopProvider>
             </OfflineProvider>
           </AuthProvider>
@@ -91,4 +93,3 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     </html>
   );
 }
-

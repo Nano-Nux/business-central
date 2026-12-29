@@ -151,6 +151,8 @@ export function TelegramWebhookSettings({ withAuth }: Props) {
             id="telegram-webhook-url"
             type="url"
             required
+            pattern="https://[^?#]+/api/v1/webhooks/telegram"
+            title="Use an HTTPS address ending in /api/v1/webhooks/telegram, with no query."
             value={url}
             onChange={(event) => setURL(event.target.value)}
             placeholder="https://your-backend.example.com/api/v1/webhooks/telegram"

@@ -19,12 +19,12 @@ describe("navigation engine", () => {
         const landing = getLandingPageOptions(options).flatMap((g) => g.items.map((i) => i.value));
         for (const links of [navigation, landing]) {
           expect(links.some((href) => href.includes("dashboard"))).toBe(false);
-          expect(links.includes("/reports")).toBe(isMerchant);
+          expect(links.includes("/reports")).toBe(true);
         }
       }
     }
   });
-  it("exposes exactly eight core Nano pages when AI is disabled", () => {
+  it("exposes exactly nine core Nano pages when AI is disabled", () => {
     const groups = getFilteredNavigationGroups({
       posComplexityLevel: "NANO",
       moduleCodes: [],
@@ -33,6 +33,7 @@ describe("navigation engine", () => {
     expect(groups.flatMap((group) => group.items.map((item) => item.href))).toEqual([
       "/pos",
       "/products-and-storage",
+      "/categories",
       "/promotions",
       "/transaction-history",
       "/reports",
@@ -56,7 +57,9 @@ describe("navigation engine", () => {
     }).flatMap((group) => group.items);
     expect(staff.map((item) => item.href)).toEqual([
       "/products-and-storage",
+      "/categories",
       "/transaction-history",
+      "/reports",
       "/customers-and-deliveries",
       "/settings",
     ]);
@@ -82,7 +85,7 @@ describe("navigation engine", () => {
       expect(writeOnly.map((item) => item.value)).not.toContain("/transaction-history");
     }
   });
-  it("offers Nano reports only to merchants with read permission, including landing options", () => {
+  it("offers Nano reports to anyone with read permission, including landing options", () => {
     for (const isMerchant of [true, false]) {
       for (const readable of [true, false]) {
         const options = {
@@ -96,8 +99,8 @@ describe("navigation engine", () => {
         const landing = getLandingPageOptions(options).flatMap((group) =>
           group.items.map((item) => item.value),
         );
-        expect(navigation.includes("/reports")).toBe(isMerchant && readable);
-        expect(landing.includes("/reports")).toBe(isMerchant && readable);
+        expect(navigation.includes("/reports")).toBe(readable);
+        expect(landing.includes("/reports")).toBe(readable);
       }
     }
   });
@@ -338,8 +341,7 @@ describe("navigation engine", () => {
               const groups = getFilteredNavigationGroups(options);
               const landing = getLandingPageOptions(options);
               const assistant = aiAssistantEnabled === true && options.can("ai.chat");
-              const automations =
-                aiAssistantEnabled === true && isMerchant && options.can("tenant.read");
+              const automations = aiAssistantEnabled === true && options.can("tenant.read");
               for (const links of [
                 groups.flatMap((group) => group.items.map((item) => item.href)),
                 landing.flatMap((group) => group.items.map((item) => item.value)),
@@ -423,9 +425,9 @@ describe("navigation engine", () => {
   });
 
   it("keeps owner pages closed when their address is typed by hand", () => {
-    for (const path of ["/reports", "/pricing", "/products", "/settings/staff", "/products/1/edit"])
+    for (const path of ["/pricing", "/products", "/settings/staff", "/products/1/edit"])
       expect(isMerchantOnlyPath(path, "SIMPLE"), path).toBe(true);
-    for (const path of ["/pos", "/invoices", "/settings", "/settings/profile"])
+    for (const path of ["/pos", "/reports", "/invoices", "/settings", "/settings/profile"])
       expect(isMerchantOnlyPath(path, "SIMPLE"), path).toBe(false);
     expect(isMerchantOnlyPath("/catalog", "NANO")).toBe(false);
   });

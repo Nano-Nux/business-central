@@ -659,8 +659,9 @@ func TestConfiguredDatabasePlatformAdminCreatesMerchant(t *testing.T) {
 		"variant_id": variantBody.Data.ID, "destination_location_id": stockLocationID,
 		"quantity": "1", "unit_cost": "12.34", "event_key": uuid.NewString(),
 	}, managerSession.Data.AccessToken)
-	if managerStockDenied.StatusCode != http.StatusForbidden {
-		t.Fatalf("manager stock-in must be forbidden: %d %s", managerStockDenied.StatusCode, responseBody(managerStockDenied))
+	// Anyone who can write may receive stock; this variant still tracks batches.
+	if managerStockDenied.StatusCode != http.StatusBadRequest {
+		t.Fatalf("manager stock-in must reach the batch rule: %d %s", managerStockDenied.StatusCode, responseBody(managerStockDenied))
 	}
 	// The existing owner identity can belong to this merchant as well. Receipts
 	// must use a merchant session; ordinary manager permissions are insufficient.

@@ -44,7 +44,7 @@ export function matchesTransactionFilters(
         ? `${money(item.paid_total)} Outstanding: ${money(item.outstanding_total)}`
         : "—",
     status: item.status?.replaceAll("_", " ") || "Unknown",
-    actions: context.isMerchant ? "View detail View invoice" : "View invoice",
+    actions: "View detail View invoice",
   };
   return transactionColumns.every(({ key }) => {
     const query = filters[key]?.trim().toLocaleLowerCase() ?? "";

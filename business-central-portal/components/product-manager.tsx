@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useShopCodes } from "@/lib/use-shop-codes";
 import { NanoProductForm, saveNanoRetailPrices } from "./nano-product-form";
 import { shopStockLocation } from "@/lib/shop-stock-location";
 import { NanoProductsTable } from "./nano-products-table";
@@ -147,6 +148,7 @@ export function VariantManager({
   const [valueError, setValueError] = useState("");
   const [saving, setSaving] = useState(false);
   const defaultOption = defaultSellableOption(product.id, variants.data);
+  const codes = useShopCodes({ variantId: editing?.id });
   function openValueForm(definition: AttributeDefinition) {
     setValueError("");
     setValueDefinition(definition);
@@ -421,6 +423,7 @@ export function VariantManager({
             >
               <input
                 name="sku"
+                data-taken={codes.skus}
                 defaultValue={editing?.sku}
                 readOnly={editing?.sku === `STD-${product.id.replaceAll("-", "")}`}
               />
@@ -430,6 +433,7 @@ export function VariantManager({
                 value={variantBarcode}
                 onChange={setVariantBarcode}
                 placeholder="Variant barcode"
+                taken={codes.barcodes}
               />
             </Field>
             <ImageSourceField
@@ -669,8 +673,6 @@ export function ProductManager({
   );
   const stockRequest = useRef<{ body: string; id: string } | null>(null);
   const [categoryChoice, setCategoryChoice] = useState("");
-  const [newCategory, setNewCategory] = useState("");
-  const [categoryBusy, setCategoryBusy] = useState(false);
   const [brandChoice, setBrandChoice] = useState("");
   const [newBrand, setNewBrand] = useState("");
   const [brandBusy, setBrandBusy] = useState(false);
@@ -717,15 +719,23 @@ export function ProductManager({
   );
   const canEditInlinePrice = !editing || hasManagedStandardVariant || stockProductReady;
   const [productBarcode, setProductBarcode] = useState("");
+  const productCodes = useShopCodes({ productId: editing?.id });
   const [selected, setSelected] = useState<Product | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [error, setError] = useState("");
   const visible = useMemo(() => {
     const matches = products.data
       .filter((item) =>
-        `${item.name} ${item.barcode ?? ""} ${item.description ?? ""}`
+        [
+          item.name,
+          item.barcode,
+          item.description,
+          item.brand_id && brandMap.get(item.brand_id),
+          ...(item.category_ids ?? []).map((id) => categoryLabels.get(id)),
+        ]
+          .join(" ")
           .toLowerCase()
-          .includes(query.toLowerCase()),
+          .includes(query.trim().toLowerCase()),
       )
       .filter(
         (item) =>
@@ -742,13 +752,21 @@ export function ProductManager({
         return a.product_type.localeCompare(b.product_type) || a.name.localeCompare(b.name);
       return a.name.localeCompare(b.name);
     });
-  }, [filter, products.data, query, sort]);
+  }, [brandMap, categoryLabels, filter, products.data, query, sort]);
   const pagination = useListPagination(visible, 10, `${query}|${filter}|${sort}`);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingProduct || brandBusy) return;
-    setSavingProduct(true);
     const values = new FormData(event.currentTarget);
+    const made = String(values.get("manufacture_date") || "");
+    const expires = String(values.get("expired_date") || "");
+    if (made && expires && expires < made) {
+      const input = event.currentTarget.elements.namedItem("expired_date") as HTMLInputElement;
+      input.setCustomValidity("Expiry date cannot be before the manufacture date.");
+      input.reportValidity();
+      return;
+    }
+    setSavingProduct(true);
     const originalPriceRaw = values.get("original_price");
     const sellPriceRaw = values.get("sell_price");
     const originalPrice =
@@ -915,23 +933,6 @@ export function ProductManager({
       setError(saved && nano ? `Product saved. ${message}` : message);
     } finally {
       setSavingProduct(false);
-    }
-  }
-  async function createCategory() {
-    if (!newCategory.trim() || categoryBusy) return;
-    setCategoryBusy(true);
-    try {
-      const saved = await post<Category>("/catalog/categories", {
-        name: newCategory.trim(),
-        sort_order: 0,
-      });
-      await categories.reload();
-      setCategoryChoice(saved.id);
-      setNewCategory("");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Category could not be saved.");
-    } finally {
-      setCategoryBusy(false);
     }
   }
   async function createBrand() {
@@ -1156,6 +1157,7 @@ export function ProductManager({
       {nano ? (
         <NanoProductsTable
           products={visible}
+          allProducts={products.data}
           resetKey={`${query}|${filter}|${sort}`}
           loading={products.loading}
           error={products.error}
@@ -1556,15 +1558,12 @@ export function ProductManager({
             key={formOpen ? "open-product" : "closed-product"}
             editing={editing}
             barcode={productBarcode}
+            takenBarcodes={productCodes.barcodes}
             onBarcode={setProductBarcode}
             categories={categories.data}
             brands={brands.data}
             categoryChoice={categoryChoice}
             onCategory={setCategoryChoice}
-            newCategory={newCategory}
-            onNewCategory={setNewCategory}
-            categoryBusy={categoryBusy}
-            onCreateCategory={createCategory}
             brandChoice={brandChoice}
             onBrand={setBrandChoice}
             newBrand={newBrand}
@@ -1591,6 +1590,7 @@ export function ProductManager({
                   value={productBarcode}
                   onChange={setProductBarcode}
                   placeholder="Optional product barcode"
+                  taken={productCodes.barcodes}
                 />
               </Field>
               {mini ? (
@@ -1647,6 +1647,13 @@ export function ProductManager({
               <Field label="Manufacture date (optional)">
                 <input
                   name="manufacture_date"
+                  onChange={(event) =>
+                    (
+                      event.currentTarget.form?.elements.namedItem(
+                        "expired_date",
+                      ) as HTMLInputElement | null
+                    )?.setCustomValidity("")
+                  }
                   type="date"
                   defaultValue={editing?.manufacture_date?.slice(0, 10)}
                 />
@@ -1654,6 +1661,8 @@ export function ProductManager({
               <Field label="Expired date (optional)">
                 <input
                   name="expired_date"
+                  data-not-before="manufacture_date"
+                  onChange={(event) => event.currentTarget.setCustomValidity("")}
                   type="date"
                   defaultValue={editing?.expired_date?.slice(0, 10)}
                 />

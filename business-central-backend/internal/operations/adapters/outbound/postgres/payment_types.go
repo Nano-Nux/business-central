@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"business-central-backend/internal/database"
@@ -63,7 +64,17 @@ func (s *Service) CreatePaymentType(ctx context.Context, c *authdto.Claims, requ
 			active = *r.IsActive
 		}
 		var item PaymentType
-		err := tx.QueryRow(ctx, `INSERT INTO payment_types(id,merchant_id,category_code,name,is_active) VALUES($1,$2,$3,$4,$5) RETURNING id,merchant_id,category_code,name,is_active,created_at,updated_at`, uuid.NewString(), c.MerchantID, r.CategoryCode, r.Name, active).Scan(&item.ID, &item.MerchantID, &item.CategoryCode, &item.Name, &item.IsActive, &item.CreatedAt, &item.UpdatedAt)
+		if request.ID != "" {
+			err := tx.QueryRow(ctx, `SELECT id,merchant_id,category_code,name,is_active,created_at,updated_at FROM payment_types WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, request.ID).Scan(&item.ID, &item.MerchantID, &item.CategoryCode, &item.Name, &item.IsActive, &item.CreatedAt, &item.UpdatedAt)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return item, err
+			}
+		}
+		id := request.ID
+		if id == "" {
+			id = uuid.NewString()
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO payment_types(id,merchant_id,category_code,name,is_active) VALUES($1,$2,$3,$4,$5) RETURNING id,merchant_id,category_code,name,is_active,created_at,updated_at`, id, c.MerchantID, r.CategoryCode, r.Name, active).Scan(&item.ID, &item.MerchantID, &item.CategoryCode, &item.Name, &item.IsActive, &item.CreatedAt, &item.UpdatedAt)
 		return item, err
 	})
 }

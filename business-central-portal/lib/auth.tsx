@@ -61,7 +61,8 @@ async function signIn(email: string, password: string, merchantId?: string) {
     const session = await api<Session>("/auth/login", {
       method: "POST",
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(saved ? 15_000 : 75_000),
+      // Older iOS has no AbortSignal.timeout; api() then waits without a limit.
+      signal: AbortSignal.timeout?.(saved ? 15_000 : 75_000),
     });
     return { session, offline: false };
   } catch (error) {

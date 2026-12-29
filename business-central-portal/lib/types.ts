@@ -471,14 +471,14 @@ export type TransactionHistoryDetail = {
     sku?: string;
     quantity: string;
     unit_price: string;
-    original_unit_cost: string;
-    original_cost: string;
+    original_unit_cost?: string;
+    original_cost?: string;
     cost_posted: boolean;
     discount_amount: string;
     tax_amount: string;
     line_total: string;
-    gross_profit: string;
-    gross_margin: string;
+    gross_profit?: string;
+    gross_margin?: string;
   }>;
   payments: Array<{
     purpose?: "ORDER" | "DELIVERY";
@@ -497,9 +497,9 @@ export type TransactionHistoryDetail = {
     reason?: string;
     created_at: string;
   }>;
-  total_cost: string;
-  gross_profit: string;
-  gross_margin: string;
+  total_cost?: string;
+  gross_profit?: string;
+  gross_margin?: string;
 };
 
 export type RepairOrder = {

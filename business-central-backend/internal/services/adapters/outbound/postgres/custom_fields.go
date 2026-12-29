@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"regexp"
 	"strings"
@@ -119,9 +120,15 @@ func (r *Repository) CreateCustomFieldDefinition(ctx context.Context, c *authdto
 	}
 	return write(ctx, r.pool, c, func(tx pgx.Tx) (dto.CustomFieldDefinition, error) {
 		var v dto.CustomFieldDefinition
-		err := tx.QueryRow(ctx, `INSERT INTO custom_field_definitions(merchant_id,entity_type,module_code,service_type,field_scope,field_code,label,value_type,is_required,options,validation_rules,visibility_rules,display_order,section,printable,form_version,is_active)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,1,$16)
-			RETURNING `+customFieldDefinitionColumns+``, c.MerchantID, entityType, moduleCode, serviceType, strings.ToUpper(x.FieldScope), x.FieldCode, x.Label, valueType, x.IsRequired, options, rules, visibility, x.DisplayOrder, x.Section, x.Printable, active).Scan(&v.ID, &v.MerchantID, &v.EntityType, &v.ModuleCode, &v.ServiceType, &v.FieldScope, &v.FieldCode, &v.Label, &v.ValueType, &v.IsRequired, &v.Options, &v.ValidationRules, &v.VisibilityRules, &v.DisplayOrder, &v.Section, &v.Printable, &v.FormVersion, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+		if x.ID != "" {
+			err := tx.QueryRow(ctx, `SELECT `+customFieldDefinitionColumns+` FROM custom_field_definitions WHERE merchant_id=$1 AND id=$2`, c.MerchantID, x.ID).Scan(&v.ID, &v.MerchantID, &v.EntityType, &v.ModuleCode, &v.ServiceType, &v.FieldScope, &v.FieldCode, &v.Label, &v.ValueType, &v.IsRequired, &v.Options, &v.ValidationRules, &v.VisibilityRules, &v.DisplayOrder, &v.Section, &v.Printable, &v.FormVersion, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return v, err
+			}
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO custom_field_definitions(id,merchant_id,entity_type,module_code,service_type,field_scope,field_code,label,value_type,is_required,options,validation_rules,visibility_rules,display_order,section,printable,form_version,is_active)
+			VALUES(COALESCE(NULLIF($17,'')::uuid,gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,1,$16)
+			RETURNING `+customFieldDefinitionColumns+``, c.MerchantID, entityType, moduleCode, serviceType, strings.ToUpper(x.FieldScope), x.FieldCode, x.Label, valueType, x.IsRequired, options, rules, visibility, x.DisplayOrder, x.Section, x.Printable, active, x.ID).Scan(&v.ID, &v.MerchantID, &v.EntityType, &v.ModuleCode, &v.ServiceType, &v.FieldScope, &v.FieldCode, &v.Label, &v.ValueType, &v.IsRequired, &v.Options, &v.ValidationRules, &v.VisibilityRules, &v.DisplayOrder, &v.Section, &v.Printable, &v.FormVersion, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 		return v, err
 	})
 }
@@ -155,8 +162,7 @@ func (r *Repository) UpdateCustomFieldDefinition(ctx context.Context, c *authdto
 }
 
 func (r *Repository) DeleteCustomFieldDefinition(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`UPDATE custom_field_definitions SET is_active=FALSE,form_version=form_version+1,updated_at=now() WHERE merchant_id=$2::uuid AND id=$3::uuid`, c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`UPDATE custom_field_definitions SET is_active=FALSE,form_version=form_version+1,updated_at=now() WHERE merchant_id=$2::uuid AND id=$3::uuid`, c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListCustomFieldValues(ctx context.Context, c *authdto.Claims, entityType, entityID string, q app.ListQuery) ([]dto.CustomFieldValue, int, error) {
@@ -172,23 +178,41 @@ func (r *Repository) ListCustomFieldValues(ctx context.Context, c *authdto.Claim
 }
 
 func (r *Repository) customFieldMap(ctx context.Context, c *authdto.Claims, entityType, entityID string) (map[string]json.RawMessage, int, error) {
-	values, _, err := r.ListCustomFieldValues(ctx, c, entityType, entityID, app.NewListQuery("", "", 0, 200))
+	fields, versions, err := r.customFieldMaps(ctx, c, entityType, []string{entityID})
 	if err != nil {
 		return nil, 0, err
 	}
-	fields := map[string]json.RawMessage{}
-	version := 1
-	for _, value := range values {
-		var definition struct{ FieldCode string }
-		if err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, contextPrefix()+`SELECT field_code FROM custom_field_definitions WHERE merchant_id=$2::uuid AND id=$3::uuid`, c.IdentityID, c.MerchantID, value.DefinitionID).Scan(&definition.FieldCode); err != nil {
-			return nil, 0, err
-		}
-		fields[definition.FieldCode] = value.Value
-		if value.FormVersion > version {
-			version = value.FormVersion
-		}
+	for id := range fields {
+		return fields[id], versions[id], nil
 	}
-	return fields, version, nil
+	return map[string]json.RawMessage{}, 1, nil
+}
+
+// customFieldMaps returns the values and newest form version of each entity
+// that has any.
+func (r *Repository) customFieldMaps(ctx context.Context, c *authdto.Claims, entityType string, entityIDs []string) (map[string]map[string]json.RawMessage, map[string]int, error) {
+	rows, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Query(ctx, `SELECT x.entity_id::text,d.field_code,x.value,x.form_version
+		FROM custom_field_values x JOIN custom_field_definitions d ON d.merchant_id=x.merchant_id AND d.id=x.definition_id
+		WHERE x.merchant_id=$1::uuid AND x.entity_type=$2 AND x.entity_id=ANY($3::uuid[]) ORDER BY x.id`, c.MerchantID, entityType, entityIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	fields, versions := map[string]map[string]json.RawMessage{}, map[string]int{}
+	for rows.Next() {
+		var entityID, code string
+		var value json.RawMessage
+		var version int
+		if err := rows.Scan(&entityID, &code, &value, &version); err != nil {
+			return nil, nil, err
+		}
+		if fields[entityID] == nil {
+			fields[entityID], versions[entityID] = map[string]json.RawMessage{}, 1
+		}
+		fields[entityID][code] = value
+		versions[entityID] = max(versions[entityID], version)
+	}
+	return fields, versions, rows.Err()
 }
 
 func (r *Repository) UpsertCustomFieldValue(ctx context.Context, c *authdto.Claims, entityType, entityID string, x dto.CustomFieldValueRequest) (dto.CustomFieldValue, error) {
@@ -224,8 +248,7 @@ func (r *Repository) UpsertCustomFieldValue(ctx context.Context, c *authdto.Clai
 }
 
 func (r *Repository) DeleteCustomFieldValue(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`DELETE FROM custom_field_values x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid`, c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`DELETE FROM custom_field_values x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid`, c.IdentityID, c.MerchantID, id))
 }
 
 type customFieldDefinitionForValidation struct {

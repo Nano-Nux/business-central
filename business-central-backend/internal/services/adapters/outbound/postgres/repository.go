@@ -20,6 +20,7 @@ import (
 	"business-central-backend/internal/services/ports/outbound"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -116,6 +117,48 @@ func listRows[T any](ctx context.Context, pool *pgxpool.Pool, prefix, countSQL, 
 	}
 	return out, total, nil
 }
+
+// affected reports a change that matched no record as "not found".
+func affected(result pgconn.CommandTag, err error) error {
+	if err == nil && result.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return err
+}
+
+// deleteUnpaid removes a service or repair order that never took money.
+// Deleting a paid one would erase the payment from the shop's records.
+func (r *Repository) deleteUnpaid(ctx context.Context, c *authdto.Claims, table, repairColumn, id string) error {
+	_, err := write(ctx, r.pool, c, func(tx pgx.Tx) (struct{}, error) {
+		var found string
+		if err := tx.QueryRow(ctx, "SELECT id FROM "+table+" WHERE merchant_id=$1::uuid AND id=$2::uuid FOR UPDATE", c.MerchantID, id).Scan(&found); err != nil {
+			return struct{}{}, err
+		}
+		var paid bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM repair_payment_allocations a JOIN repair_orders ro ON ro.merchant_id=a.merchant_id AND ro.id=a.repair_order_id WHERE ro.merchant_id=$1::uuid AND "+repairColumn+"=$2::uuid)", c.MerchantID, id).Scan(&paid); err != nil {
+			return struct{}{}, err
+		}
+		if paid {
+			return struct{}{}, app.NewError("CONFLICT", "This order has recorded payments and cannot be deleted. Cancel it instead.", 409)
+		}
+		return struct{}{}, affected(tx.Exec(ctx, "DELETE FROM "+table+" WHERE merchant_id=$1::uuid AND id=$2::uuid", c.MerchantID, id))
+	})
+	return err
+}
+
+// parseDeposit reads an optional deposit. Empty means none.
+func parseDeposit(value string) (float64, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0, nil
+	}
+	amount, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 {
+		return 0, app.Validation("Deposit must be zero or greater.", map[string]any{"deposit_amount": "invalid"})
+	}
+	return amount, nil
+}
+
 func write[T any](ctx context.Context, pool *pgxpool.Pool, claims *authdto.Claims, fn func(pgx.Tx) (T, error)) (T, error) {
 	var zero T
 	if tx, ok := ctx.Value(transactionContextKey{}).(pgx.Tx); ok {
@@ -384,8 +427,7 @@ func (r *Repository) UpdateServiceCategory(ctx context.Context, c *authdto.Claim
 	})
 }
 func (r *Repository) DeleteServiceCategory(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_categories x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_categories x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListServiceCatalog(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]dto.ServiceDefinition, int, error) {
@@ -484,8 +526,7 @@ func (r *Repository) UpsertServicePrice(ctx context.Context, c *authdto.Claims, 
 	})
 }
 func (r *Repository) DeleteServicePrice(ctx context.Context, c *authdto.Claims, serviceID, validFrom string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_prices x USING ctx WHERE x.merchant_id=$2::uuid AND x.service_id=$3 AND x.valid_from=$4", c.IdentityID, c.MerchantID, serviceID, validFrom)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_prices x USING ctx WHERE x.merchant_id=$2::uuid AND x.service_id=$3 AND x.valid_from=$4", c.IdentityID, c.MerchantID, serviceID, validFrom))
 }
 
 func (r *Repository) ListServiceOrders(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]dto.ServiceOrder, int, error) {
@@ -561,8 +602,7 @@ func (r *Repository) UpdateServiceOrder(ctx context.Context, c *authdto.Claims, 
 	})
 }
 func (r *Repository) DeleteServiceOrder(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_orders x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return r.deleteUnpaid(ctx, c, "service_orders", "ro.service_order_id", id)
 }
 
 func (r *Repository) ListServiceOrderItems(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.ServiceOrderItem, int, error) {
@@ -606,8 +646,7 @@ func (r *Repository) UpdateServiceOrderItem(ctx context.Context, c *authdto.Clai
 	})
 }
 func (r *Repository) DeleteServiceOrderItem(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_items x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_items x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListAppointments(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.ServiceAppointment, int, error) {
@@ -642,8 +681,7 @@ func (r *Repository) UpdateAppointment(ctx context.Context, c *authdto.Claims, i
 	})
 }
 func (r *Repository) DeleteAppointment(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_appointments x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_appointments x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListNotes(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.ServiceNote, int, error) {
@@ -669,8 +707,7 @@ func (r *Repository) CreateNote(ctx context.Context, c *authdto.Claims, x dto.Se
 	})
 }
 func (r *Repository) DeleteNote(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_notes x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_notes x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListBillings(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.ServiceBilling, int, error) {
@@ -774,8 +811,7 @@ func (r *Repository) UpdateBilling(ctx context.Context, c *authdto.Claims, id st
 	})
 }
 func (r *Repository) DeleteBilling(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_billings x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM service_order_billings x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListRepairDevices(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]dto.RepairDevice, int, error) {
@@ -820,8 +856,7 @@ func (r *Repository) UpdateRepairDevice(ctx context.Context, c *authdto.Claims, 
 	})
 }
 func (r *Repository) DeleteRepairDevice(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_devices x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_devices x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListRepairOrders(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]dto.RepairOrder, int, error) {
@@ -844,24 +879,45 @@ func (r *Repository) ListRepairOrders(ctx context.Context, c *authdto.Claims, q 
 	if err != nil {
 		return nil, 0, err
 	}
-	workItemQuery := app.NewListQuery("", "", 0, 100)
-	for index := range items {
-		items[index].WorkItems, _, err = r.ListRepairWorkItems(ctx, c, items[index].ID, workItemQuery)
-		if err != nil {
-			return nil, 0, err
-		}
-		fieldMap, fieldVersion, fieldErr := r.customFieldMap(ctx, c, "REPAIR_TICKET", items[index].ID)
-		items[index].Fields = fieldMap
-		err = fieldErr
-		if err != nil {
-			return nil, 0, err
-		}
-		if fieldVersion > items[index].FormVersion {
-			items[index].FormVersion = fieldVersion
-		}
-		applyRepairWaitingRange(&items[index])
+	if err := r.attachRepairDetails(ctx, c, items); err != nil {
+		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+// attachRepairDetails reads the work items and ticket fields of all listed
+// repairs together, so the cost does not grow with the number of repairs.
+func (r *Repository) attachRepairDetails(ctx context.Context, c *authdto.Claims, repairs []dto.RepairOrder) error {
+	if len(repairs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(repairs))
+	for index := range repairs {
+		ids[index] = repairs[index].ID
+	}
+	db := database.Tenant(r.pool, c.IdentityID, c.MerchantID)
+	workItems, err := repairWorkItemsByRepair(ctx, db, c.MerchantID, ids)
+	if err != nil {
+		return err
+	}
+	fields, versions, err := r.customFieldMaps(ctx, c, "REPAIR_TICKET", ids)
+	if err != nil {
+		return err
+	}
+	for index := range repairs {
+		repair := &repairs[index]
+		if repair.WorkItems = workItems[repair.ID]; repair.WorkItems == nil {
+			repair.WorkItems = []dto.RepairWorkItem{}
+		}
+		if repair.Fields = fields[repair.ID]; repair.Fields == nil {
+			repair.Fields = map[string]json.RawMessage{}
+		}
+		if versions[repair.ID] > repair.FormVersion {
+			repair.FormVersion = versions[repair.ID]
+		}
+		applyRepairWaitingRange(repair)
+	}
+	return nil
 }
 func (r *Repository) GetRepairOrder(ctx context.Context, c *authdto.Claims, id string) (dto.RepairOrder, error) {
 	var v dto.RepairOrder
@@ -871,18 +927,9 @@ func (r *Repository) GetRepairOrder(ctx context.Context, c *authdto.Claims, id s
 	if err != nil {
 		return v, err
 	}
-	v.WorkItems, _, err = r.ListRepairWorkItems(ctx, c, v.ID, app.NewListQuery("", "", 0, 100))
-	if err != nil {
-		return v, err
-	}
-	fieldMap, fieldVersion, fieldErr := r.customFieldMap(ctx, c, "REPAIR_TICKET", v.ID)
-	v.Fields = fieldMap
-	err = fieldErr
-	if fieldVersion > v.FormVersion {
-		v.FormVersion = fieldVersion
-	}
-	applyRepairWaitingRange(&v)
-	return v, err
+	found := []dto.RepairOrder{v}
+	err = r.attachRepairDetails(ctx, c, found)
+	return found[0], err
 }
 
 func (r *Repository) ListRepairWorkItems(ctx context.Context, c *authdto.Claims, repairOrderID string, q app.ListQuery) ([]dto.RepairWorkItem, int, error) {
@@ -1011,7 +1058,13 @@ func (r *Repository) CreateRepairOrder(ctx context.Context, c *authdto.Claims, x
 		if x.PaymentStatus == "DEPOSIT_PAID" && deposit == "0" {
 			return dto.RepairOrder{}, app.Validation("A deposit amount is required when payment status is Deposit Paid.", nil)
 		}
-		depositValue, _ := strconv.ParseFloat(deposit, 64)
+		depositValue, depositErr := parseDeposit(deposit)
+		if depositErr != nil {
+			return dto.RepairOrder{}, depositErr
+		}
+		if depositValue > total+0.005 {
+			return dto.RepairOrder{}, app.Validation("The deposit cannot be more than the repair total.", map[string]any{"deposit_amount": "too large"})
+		}
 		if depositValue > 0 {
 			paymentStatus = "DEPOSIT_PAID"
 			if depositValue >= total && total > 0 {
@@ -1416,6 +1469,14 @@ func (r *Repository) CreateRepairTicket(ctx context.Context, c *authdto.Claims, 
 	}
 	if paymentStatus != "UNPAID" && paymentStatus != "DEPOSIT_PAID" && paymentStatus != "PAID" {
 		return dto.RepairTicket{}, app.Validation("Payment status must be UNPAID, DEPOSIT_PAID, or PAID.", nil)
+	}
+	deposit, depositErr := parseDeposit(x.DepositAmount)
+	if depositErr != nil {
+		return dto.RepairTicket{}, depositErr
+	}
+	// Without a paid status no payment is recorded, so the money would vanish.
+	if deposit > 0 && paymentStatus == "UNPAID" {
+		return dto.RepairTicket{}, app.Validation("Set the payment status to Deposit Paid to record a deposit.", map[string]any{"deposit_amount": "payment_status is UNPAID"})
 	}
 	seenParts := map[string]bool{}
 	for _, part := range x.Parts {
@@ -2131,8 +2192,7 @@ func normalizeRepairTicketDetails(x dto.RepairTicketDetailsRequest) (string, []d
 	return issue, items, nil
 }
 func (r *Repository) DeleteRepairOrder(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_orders x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return r.deleteUnpaid(ctx, c, "repair_orders", "ro.id", id)
 }
 
 func (r *Repository) ListRepairPayments(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.RepairPayment, int, error) {
@@ -2174,7 +2234,10 @@ func (r *Repository) CreateRepairPayment(ctx context.Context, c *authdto.Claims,
 				return dto.RepairPayment{}, app.Validation("The final payment must equal the outstanding repair balance.", map[string]any{"amount": "must equal the remaining balance"})
 			}
 		}
-		if _, err := tx.Exec(ctx, `SELECT CASE WHEN $1::numeric <= 0 OR $2::numeric + $1::numeric > $3::numeric THEN 1/0 ELSE 1 END`, x.Amount, paid, totalCost); err != nil {
+		// The result is returned rather than raised as a division by zero:
+		// PostgreSQL evaluates a constant 1/0 while planning a reused statement.
+		var fits bool
+		if err := tx.QueryRow(ctx, `SELECT $1::numeric > 0 AND $2::numeric + $1::numeric <= $3::numeric`, x.Amount, paid, totalCost).Scan(&fits); err != nil || !fits {
 			return dto.RepairPayment{}, app.Validation("Payment exceeds the remaining repair balance.", map[string]any{"amount": "must not exceed the outstanding balance"})
 		}
 		var paymentID string
@@ -2384,8 +2447,7 @@ func publishRepairChildChange(ctx context.Context, tx pgx.Tx, c *authdto.Claims,
 }
 
 func (r *Repository) DeleteRepairImage(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`DELETE FROM repair_order_images x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3`, c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+`DELETE FROM repair_order_images x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3`, c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListDiagnostics(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.RepairDiagnostic, int, error) {
@@ -2441,8 +2503,7 @@ func (r *Repository) UpdateDiagnostic(ctx context.Context, c *authdto.Claims, id
 	})
 }
 func (r *Repository) DeleteDiagnostic(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_diagnostics x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_diagnostics x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListRepairParts(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.RepairPart, int, error) {
@@ -2626,7 +2687,17 @@ func (r *Repository) UpdateRepairPart(ctx context.Context, c *authdto.Claims, id
 	})
 }
 func (r *Repository) DeleteRepairPart(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_order_parts x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3 AND x.status<>'USED'", c.IdentityID, c.MerchantID, id)
+	_, err := write(ctx, r.pool, c, func(tx pgx.Tx) (struct{}, error) {
+		var status string
+		if err := tx.QueryRow(ctx, "SELECT status FROM repair_order_parts WHERE merchant_id=$1::uuid AND id=$2::uuid FOR UPDATE", c.MerchantID, id).Scan(&status); err != nil {
+			return struct{}{}, err
+		}
+		if status == "USED" {
+			return struct{}{}, app.NewError("CONFLICT", "A part that has been used cannot be deleted. Return it instead.", 409)
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM repair_order_parts WHERE merchant_id=$1::uuid AND id=$2::uuid", c.MerchantID, id)
+		return struct{}{}, err
+	})
 	return err
 }
 
@@ -2651,7 +2722,13 @@ func (r *Repository) CreateApproval(ctx context.Context, c *authdto.Claims, x dt
 			return dto.RepairApproval{}, err
 		}
 		var v dto.RepairApproval
-		err := tx.QueryRow(ctx, "INSERT INTO repair_approvals(merchant_id,repair_order_id,work_item_id,approval_version,status,approved_amount,approved_at) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,merchant_id,repair_order_id,work_item_id,approval_version,status,approved_amount,approved_at,created_at", c.MerchantID, x.RepairOrderID, x.WorkItemID, x.ApprovalVersion, x.Status, x.ApprovedAmount, timePtrUTC(x.ApprovedAt)).Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.ApprovalVersion, &v.Status, &v.ApprovedAmount, &v.ApprovedAt, &v.CreatedAt)
+		if x.ID != "" {
+			err := tx.QueryRow(ctx, "SELECT id,merchant_id,repair_order_id,work_item_id,approval_version,status,approved_amount,approved_at,created_at FROM repair_approvals WHERE merchant_id=$1 AND id=$2", c.MerchantID, x.ID).Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.ApprovalVersion, &v.Status, &v.ApprovedAmount, &v.ApprovedAt, &v.CreatedAt)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return v, err
+			}
+		}
+		err := tx.QueryRow(ctx, "INSERT INTO repair_approvals(id,merchant_id,repair_order_id,work_item_id,approval_version,status,approved_amount,approved_at) VALUES(COALESCE(NULLIF($8,'')::uuid,gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7) RETURNING id,merchant_id,repair_order_id,work_item_id,approval_version,status,approved_amount,approved_at,created_at", c.MerchantID, x.RepairOrderID, x.WorkItemID, x.ApprovalVersion, x.Status, x.ApprovedAmount, timePtrUTC(x.ApprovedAt), x.ID).Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.ApprovalVersion, &v.Status, &v.ApprovedAmount, &v.ApprovedAt, &v.CreatedAt)
 		if err == nil {
 			err = publishRepairChildChange(ctx, tx, c, "REPAIR_APPROVAL", v.ID, x.RepairOrderID, map[string]any{
 				"id": v.ID, "repair_order_id": v.RepairOrderID, "work_item_id": v.WorkItemID,
@@ -2673,8 +2750,7 @@ func (r *Repository) UpdateApproval(ctx context.Context, c *authdto.Claims, id s
 	})
 }
 func (r *Repository) DeleteApproval(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_approvals x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_approvals x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }
 
 func (r *Repository) ListWarranties(ctx context.Context, c *authdto.Claims, orderID string, q app.ListQuery) ([]dto.RepairWarranty, int, error) {
@@ -2695,7 +2771,13 @@ func (r *Repository) CreateWarranty(ctx context.Context, c *authdto.Claims, x dt
 			return dto.RepairWarranty{}, err
 		}
 		var v dto.RepairWarranty
-		err := tx.QueryRow(ctx, "INSERT INTO repair_warranties(merchant_id,repair_order_id,work_item_id,starts_at,ends_at,terms) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,merchant_id,repair_order_id,work_item_id,starts_at,ends_at,terms", c.MerchantID, x.RepairOrderID, x.WorkItemID, x.StartsAt.UTC(), x.EndsAt.UTC(), x.Terms).Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.StartsAt, &v.EndsAt, &v.Terms)
+		if x.ID != "" {
+			err := tx.QueryRow(ctx, "SELECT id,merchant_id,repair_order_id,work_item_id,starts_at,ends_at,terms FROM repair_warranties WHERE merchant_id=$1 AND id=$2", c.MerchantID, x.ID).Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.StartsAt, &v.EndsAt, &v.Terms)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return v, err
+			}
+		}
+		err := tx.QueryRow(ctx, "INSERT INTO repair_warranties(id,merchant_id,repair_order_id,work_item_id,starts_at,ends_at,terms) VALUES(COALESCE(NULLIF($7,'')::uuid,gen_random_uuid()),$1,$2,$3,$4,$5,$6) RETURNING id,merchant_id,repair_order_id,work_item_id,starts_at,ends_at,terms", c.MerchantID, x.RepairOrderID, x.WorkItemID, x.StartsAt.UTC(), x.EndsAt.UTC(), x.Terms, x.ID).Scan(&v.ID, &v.MerchantID, &v.RepairOrderID, &v.WorkItemID, &v.StartsAt, &v.EndsAt, &v.Terms)
 		if err == nil {
 			err = publishRepairChildChange(ctx, tx, c, "REPAIR_WARRANTY", v.ID, x.RepairOrderID, map[string]any{
 				"id": v.ID, "repair_order_id": v.RepairOrderID, "work_item_id": v.WorkItemID,
@@ -2716,6 +2798,5 @@ func (r *Repository) UpdateWarranty(ctx context.Context, c *authdto.Claims, id s
 	})
 }
 func (r *Repository) DeleteWarranty(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_warranties x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_warranties x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3", c.IdentityID, c.MerchantID, id))
 }

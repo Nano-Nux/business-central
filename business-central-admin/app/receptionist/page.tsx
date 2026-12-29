@@ -365,7 +365,7 @@ export default function ReceptionistPage() {
                 <input
                   required
                   type="number"
-                  min={1}
+                  min={settings.start_hour + 1}
                   max={24}
                   value={settings.end_hour}
                   onChange={(e) =>

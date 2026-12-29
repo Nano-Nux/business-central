@@ -31,6 +31,8 @@ type PaymentType struct {
 }
 
 type PaymentTypeRequest struct {
+	// ID lets a device that was offline send a create again without repeating it.
+	ID           string `json:"id,omitempty"`
 	CategoryCode string `json:"category_code"`
 	Name         string `json:"name"`
 	IsActive     *bool  `json:"is_active,omitempty"`
