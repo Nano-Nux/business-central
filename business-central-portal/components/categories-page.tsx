@@ -4,6 +4,7 @@ import { FormEvent, useMemo, useState, type CSSProperties } from "react";
 import { patch, post, remove } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useOffline } from "@/lib/offline";
+import { useAuth } from "@/lib/auth";
 import {
   queueCategoryCreate,
   queueCategoryDelete,
@@ -28,6 +29,9 @@ import { confirmDialog } from "@/components/app-dialogs";
 export function CategoriesPage() {
   const offline = useOffline();
   const { t } = useTranslation();
+  // Staff look categories up; the backend only accepts changes from managers.
+  const { can } = useAuth();
+  const canManage = can("tenant.write") && can("membership.manage");
   const categories = useResource<Category>("/catalog/categories?page_index=0&page_size=200");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("ALL");
@@ -125,7 +129,8 @@ export function CategoriesPage() {
     }
   }
   async function destroy(item: Category) {
-    if (!await confirmDialog(`Delete ${item.name}? Products assigned to it will be unlinked.`)) return;
+    if (!(await confirmDialog(`Delete ${item.name}? Products assigned to it will be unlinked.`)))
+      return;
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to remove categories while disconnected.");
@@ -151,16 +156,18 @@ export function CategoriesPage() {
           "Organize products into a simple, searchable hierarchy.",
         )}
         action={
-          <Button
-            icon="plus"
-            disabled={offline.status === "offline" && !offline.storageAvailable}
-            onClick={() => {
-              setEditing(null);
-              setOpen(true);
-            }}
-          >
-            {t("common.add", "New category")}
-          </Button>
+          canManage && (
+            <Button
+              icon="plus"
+              disabled={offline.status === "offline" && !offline.storageAvailable}
+              onClick={() => {
+                setEditing(null);
+                setOpen(true);
+              }}
+            >
+              {t("common.add", "New category")}
+            </Button>
+          )
         }
       />
       {error && <div className="form-error">{error}</div>}
@@ -205,7 +212,11 @@ export function CategoriesPage() {
             icon="catalog"
             title="No categories found"
             message={
-              query ? "No category matches this search." : "Create your first product category."
+              query
+                ? "No category matches this search."
+                : canManage
+                  ? "Create your first product category."
+                  : "No categories have been added yet."
             }
           />
         ) : (
@@ -215,7 +226,7 @@ export function CategoriesPage() {
                 <th>Category</th>
                 <th>Parent</th>
                 <th>Order</th>
-                <th></th>
+                {canManage && <th></th>}
               </tr>
             </thead>
             <tbody>
@@ -250,22 +261,30 @@ export function CategoriesPage() {
                       ?.name ?? "Top level"}
                   </td>
                   <td>{item.sort_order}</td>
-                  <td>
-                    <div className="row-actions">
-                      <button type="button"
-                        title="Edit"
-                        onClick={() => {
-                          setEditing(item);
-                          setOpen(true);
-                        }}
-                      >
-                        <Icon name="edit" size={15} />
-                      </button>
-                      <button type="button" className="danger" title="Delete" onClick={() => destroy(item)}>
-                        <Icon name="trash" size={15} />
-                      </button>
-                    </div>
-                  </td>
+                  {canManage && (
+                    <td>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          title="Edit"
+                          onClick={() => {
+                            setEditing(item);
+                            setOpen(true);
+                          }}
+                        >
+                          <Icon name="edit" size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="danger"
+                          title="Delete"
+                          onClick={() => destroy(item)}
+                        >
+                          <Icon name="trash" size={15} />
+                        </button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

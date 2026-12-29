@@ -669,8 +669,6 @@ export function ProductManager({
   );
   const stockRequest = useRef<{ body: string; id: string } | null>(null);
   const [categoryChoice, setCategoryChoice] = useState("");
-  const [newCategory, setNewCategory] = useState("");
-  const [categoryBusy, setCategoryBusy] = useState(false);
   const [brandChoice, setBrandChoice] = useState("");
   const [newBrand, setNewBrand] = useState("");
   const [brandBusy, setBrandBusy] = useState(false);
@@ -723,9 +721,16 @@ export function ProductManager({
   const visible = useMemo(() => {
     const matches = products.data
       .filter((item) =>
-        `${item.name} ${item.barcode ?? ""} ${item.description ?? ""}`
+        [
+          item.name,
+          item.barcode,
+          item.description,
+          item.brand_id && brandMap.get(item.brand_id),
+          ...(item.category_ids ?? []).map((id) => categoryLabels.get(id)),
+        ]
+          .join(" ")
           .toLowerCase()
-          .includes(query.toLowerCase()),
+          .includes(query.trim().toLowerCase()),
       )
       .filter(
         (item) =>
@@ -742,7 +747,7 @@ export function ProductManager({
         return a.product_type.localeCompare(b.product_type) || a.name.localeCompare(b.name);
       return a.name.localeCompare(b.name);
     });
-  }, [filter, products.data, query, sort]);
+  }, [brandMap, categoryLabels, filter, products.data, query, sort]);
   const pagination = useListPagination(visible, 10, `${query}|${filter}|${sort}`);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -915,23 +920,6 @@ export function ProductManager({
       setError(saved && nano ? `Product saved. ${message}` : message);
     } finally {
       setSavingProduct(false);
-    }
-  }
-  async function createCategory() {
-    if (!newCategory.trim() || categoryBusy) return;
-    setCategoryBusy(true);
-    try {
-      const saved = await post<Category>("/catalog/categories", {
-        name: newCategory.trim(),
-        sort_order: 0,
-      });
-      await categories.reload();
-      setCategoryChoice(saved.id);
-      setNewCategory("");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Category could not be saved.");
-    } finally {
-      setCategoryBusy(false);
     }
   }
   async function createBrand() {
@@ -1156,6 +1144,7 @@ export function ProductManager({
       {nano ? (
         <NanoProductsTable
           products={visible}
+          allProducts={products.data}
           resetKey={`${query}|${filter}|${sort}`}
           loading={products.loading}
           error={products.error}
@@ -1561,10 +1550,6 @@ export function ProductManager({
             brands={brands.data}
             categoryChoice={categoryChoice}
             onCategory={setCategoryChoice}
-            newCategory={newCategory}
-            onNewCategory={setNewCategory}
-            categoryBusy={categoryBusy}
-            onCreateCategory={createCategory}
             brandChoice={brandChoice}
             onBrand={setBrandChoice}
             newBrand={newBrand}

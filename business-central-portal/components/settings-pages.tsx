@@ -1563,7 +1563,7 @@ export function PrinterSettingsPage() {
                 onChange={(event) => changePrintMode(event.target.value as PrintMode)}
               >
                 <option value="standard">Standard — works with every printer</option>
-                <option value="buffered">Smooth — printer loads the receipt, then prints</option>
+                <option value="buffered">Smooth — printer loads the receipt, then prints slowly and steadily</option>
                 <option value="fast">Fast — less detail, for slow Bluetooth</option>
               </select>
               <small>

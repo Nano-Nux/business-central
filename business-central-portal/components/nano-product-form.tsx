@@ -137,10 +137,6 @@ export function NanoProductForm({
   brands,
   categoryChoice,
   onCategory,
-  newCategory,
-  onNewCategory,
-  categoryBusy,
-  onCreateCategory,
   brandChoice,
   onBrand,
   newBrand,
@@ -164,10 +160,6 @@ export function NanoProductForm({
   brands: Brand[];
   categoryChoice: string;
   onCategory: (value: string) => void;
-  newCategory: string;
-  onNewCategory: (value: string) => void;
-  categoryBusy: boolean;
-  onCreateCategory: () => void;
   brandChoice: string;
   onBrand: (value: string) => void;
   newBrand: string;
@@ -223,27 +215,6 @@ export function NanoProductForm({
               </select>
             </Field>
           </div>
-          {allowInlineCatalogCreation && (
-            <details className="nano-form-details">
-              <summary>Add a category</summary>
-              <div className="nano-category-create">
-                <input
-                  aria-label="New category name"
-                  placeholder="New category"
-                  value={newCategory}
-                  onChange={(event) => onNewCategory(event.target.value)}
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={categoryBusy || !newCategory.trim()}
-                  onClick={onCreateCategory}
-                >
-                  Add category
-                </Button>
-              </div>
-            </details>
-          )}
         </section>
         <section className="nano-form-section">
           <h3>Pricing</h3>

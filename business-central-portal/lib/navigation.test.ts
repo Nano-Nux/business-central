@@ -24,7 +24,7 @@ describe("navigation engine", () => {
       }
     }
   });
-  it("exposes exactly eight core Nano pages when AI is disabled", () => {
+  it("exposes exactly nine core Nano pages when AI is disabled", () => {
     const groups = getFilteredNavigationGroups({
       posComplexityLevel: "NANO",
       moduleCodes: [],
@@ -33,6 +33,7 @@ describe("navigation engine", () => {
     expect(groups.flatMap((group) => group.items.map((item) => item.href))).toEqual([
       "/pos",
       "/products-and-storage",
+      "/categories",
       "/promotions",
       "/transaction-history",
       "/reports",
@@ -56,6 +57,7 @@ describe("navigation engine", () => {
     }).flatMap((group) => group.items);
     expect(staff.map((item) => item.href)).toEqual([
       "/products-and-storage",
+      "/categories",
       "/transaction-history",
       "/customers-and-deliveries",
       "/settings",

@@ -189,12 +189,6 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
           <Loading />
         ) : resource.error ? (
           <EmptyState title="Storage could not load" message={resource.error} />
-        ) : resource.data.length === 0 ? (
-          <EmptyState
-            icon="package"
-            title="No stock records match"
-            message="Try clearing the search or column filters. Products and stock balances appear here automatically."
-          />
         ) : (
           <table className="data-table storage-table">
             <thead>
@@ -228,6 +222,18 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
               </tr>
             </thead>
             <tbody>
+              {!resource.data.length && (
+                // Stays inside the table so the column filters remain usable.
+                <tr>
+                  <td colSpan={visibleColumns.length + (isMerchant ? 2 : 1)}>
+                    <EmptyState
+                      icon="package"
+                      title="No stock records match"
+                      message="Try clearing the search or column filters. Products and stock balances appear here automatically."
+                    />
+                  </td>
+                </tr>
+              )}
               {items.map((item, index) => (
                 <tr key={item.id}>
                   <td className="storage-number-column">{pageIndex * pageSize + index + 1}</td>

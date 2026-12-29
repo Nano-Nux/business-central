@@ -200,6 +200,7 @@ function ProductStockRow({
 
 export function NanoProductsTable({
   products,
+  allProducts,
   loading,
   error,
   brandMap,
@@ -208,6 +209,7 @@ export function NanoProductsTable({
   ...actions
 }: Actions & {
   products: Product[];
+  allProducts: Product[];
   loading: boolean;
   error: string;
   brandMap: Map<string, string>;
@@ -284,7 +286,9 @@ export function NanoProductsTable({
   return (
     <>
       {currentShop &&
-        products.map((product) => (
+        // Every product keeps its stock loaded, so searching does not fetch it
+        // again and leave the stock filters briefly matching nothing.
+        allProducts.map((product) => (
           <ProductStockLoader
             key={`${currentShop.id}:${product.id}`}
             product={product}
