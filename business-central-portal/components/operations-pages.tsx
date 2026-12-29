@@ -1,5 +1,7 @@
 "use client";
 
+import { saveRecord } from "@/lib/offline-records";
+
 import { FormEvent, useMemo, useState } from "react";
 import Link from "next/link";
 import { Icon } from "./icons";
@@ -18,7 +20,7 @@ import {
   useListPagination,
 } from "./ui";
 import { useTranslation } from "@/lib/i18n";
-import { patch, post, remove } from "@/lib/api";
+import { patch, post } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useAuth } from "@/lib/auth";
 import { useShop } from "@/lib/shop";
@@ -31,6 +33,13 @@ import type { Location, Movement, Role, Shop, User, Variant, StockAsset } from "
 import { BarcodeScanner } from "./barcode-scanner";
 import { SerializedReceiptDialog } from "./serialized-receipt-dialog";
 
+// The asset list shows a barcode after the server has it.
+const barcodeRecords = {
+  entityType: "BARCODE" as const,
+  collection: "/catalog/barcodes",
+  lists: () => false,
+};
+
 export function StockAssetsPage() {
   const { currentShop } = useShop();
   if (!currentShop) return <Loading />;
@@ -39,6 +48,7 @@ export function StockAssetsPage() {
 }
 
 function ShopStockAssetsPage({ shop }: { shop: Shop }) {
+  const offline = useOffline();
   const { t } = useTranslation();
   const { isMerchant } = useAuth();
   const [receiving, setReceiving] = useState(false);
@@ -86,11 +96,15 @@ function ShopStockAssetsPage({ shop }: { shop: Shop }) {
     setError("");
     setMessage("");
     try {
-      await post("/catalog/barcodes", {
-        code: value.trim(),
-        target_type: "ASSET",
-        target_id: selected.id,
-        is_primary: true,
+      await saveRecord(offline.scope, {
+        ...barcodeRecords,
+        method: "POST",
+        body: {
+          code: value.trim(),
+          target_type: "ASSET",
+          target_id: selected.id,
+          is_primary: true,
+        },
       });
       setBarcode("");
       setMessage(t("inventory.barcode_assigned"));
@@ -107,7 +121,11 @@ function ShopStockAssetsPage({ shop }: { shop: Shop }) {
     setBusy(true);
     setError("");
     try {
-      await remove(`/catalog/barcodes/${selected.barcode_id}`);
+      await saveRecord(offline.scope, {
+        ...barcodeRecords,
+        method: "DELETE",
+        id: selected.barcode_id,
+      });
       setMessage(t("inventory.barcode_removed"));
       await assets.reload();
     } catch (reason) {

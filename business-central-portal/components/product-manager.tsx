@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useShopCodes } from "@/lib/use-shop-codes";
 import { NanoProductForm, saveNanoRetailPrices } from "./nano-product-form";
 import { shopStockLocation } from "@/lib/shop-stock-location";
 import { NanoProductsTable } from "./nano-products-table";
@@ -147,6 +148,7 @@ export function VariantManager({
   const [valueError, setValueError] = useState("");
   const [saving, setSaving] = useState(false);
   const defaultOption = defaultSellableOption(product.id, variants.data);
+  const codes = useShopCodes({ variantId: editing?.id });
   function openValueForm(definition: AttributeDefinition) {
     setValueError("");
     setValueDefinition(definition);
@@ -421,6 +423,7 @@ export function VariantManager({
             >
               <input
                 name="sku"
+                data-taken={codes.skus}
                 defaultValue={editing?.sku}
                 readOnly={editing?.sku === `STD-${product.id.replaceAll("-", "")}`}
               />
@@ -430,6 +433,7 @@ export function VariantManager({
                 value={variantBarcode}
                 onChange={setVariantBarcode}
                 placeholder="Variant barcode"
+                taken={codes.barcodes}
               />
             </Field>
             <ImageSourceField
@@ -715,6 +719,7 @@ export function ProductManager({
   );
   const canEditInlinePrice = !editing || hasManagedStandardVariant || stockProductReady;
   const [productBarcode, setProductBarcode] = useState("");
+  const productCodes = useShopCodes({ productId: editing?.id });
   const [selected, setSelected] = useState<Product | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [error, setError] = useState("");
@@ -752,8 +757,16 @@ export function ProductManager({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (savingProduct || brandBusy) return;
-    setSavingProduct(true);
     const values = new FormData(event.currentTarget);
+    const made = String(values.get("manufacture_date") || "");
+    const expires = String(values.get("expired_date") || "");
+    if (made && expires && expires < made) {
+      const input = event.currentTarget.elements.namedItem("expired_date") as HTMLInputElement;
+      input.setCustomValidity("Expiry date cannot be before the manufacture date.");
+      input.reportValidity();
+      return;
+    }
+    setSavingProduct(true);
     const originalPriceRaw = values.get("original_price");
     const sellPriceRaw = values.get("sell_price");
     const originalPrice =
@@ -1545,6 +1558,7 @@ export function ProductManager({
             key={formOpen ? "open-product" : "closed-product"}
             editing={editing}
             barcode={productBarcode}
+            takenBarcodes={productCodes.barcodes}
             onBarcode={setProductBarcode}
             categories={categories.data}
             brands={brands.data}
@@ -1576,6 +1590,7 @@ export function ProductManager({
                   value={productBarcode}
                   onChange={setProductBarcode}
                   placeholder="Optional product barcode"
+                  taken={productCodes.barcodes}
                 />
               </Field>
               {mini ? (
@@ -1632,6 +1647,13 @@ export function ProductManager({
               <Field label="Manufacture date (optional)">
                 <input
                   name="manufacture_date"
+                  onChange={(event) =>
+                    (
+                      event.currentTarget.form?.elements.namedItem(
+                        "expired_date",
+                      ) as HTMLInputElement | null
+                    )?.setCustomValidity("")
+                  }
                   type="date"
                   defaultValue={editing?.manufacture_date?.slice(0, 10)}
                 />
@@ -1639,6 +1661,8 @@ export function ProductManager({
               <Field label="Expired date (optional)">
                 <input
                   name="expired_date"
+                  data-not-before="manufacture_date"
+                  onChange={(event) => event.currentTarget.setCustomValidity("")}
                   type="date"
                   defaultValue={editing?.expired_date?.slice(0, 10)}
                 />

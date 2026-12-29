@@ -190,6 +190,7 @@ const routes = [
   "/settings/payment-types",
   "/settings/printer",
   "/settings/language",
+  "/settings/sync",
   "/settings/theme",
   "/settings/application",
   "/settings/repair-specs",

@@ -93,14 +93,14 @@ func (s *Service) SaveStockConversionRule(ctx context.Context, claims *authdto.C
 			activeValue = *request.IsActive
 		}
 		row := tx.QueryRow(ctx, `WITH changed AS (
-			INSERT INTO stock_conversion_rules(merchant_id,source_variant_id,destination_variant_id,destination_quantity,is_active)
-			VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5)
+			INSERT INTO stock_conversion_rules(id,merchant_id,source_variant_id,destination_variant_id,destination_quantity,is_active)
+			VALUES(COALESCE(NULLIF($6,'')::uuid,gen_random_uuid()),$1::uuid,$2::uuid,$3::uuid,$4,$5)
 			ON CONFLICT(merchant_id,source_variant_id,destination_variant_id) DO UPDATE
 			SET destination_quantity=EXCLUDED.destination_quantity,is_active=EXCLUDED.is_active,updated_at=now()
 			RETURNING *) SELECT `+stockConversionRuleColumns+` FROM changed r
 			JOIN product_variants source ON source.merchant_id=r.merchant_id AND source.id=r.source_variant_id
 			JOIN product_variants destination ON destination.merchant_id=r.merchant_id AND destination.id=r.destination_variant_id
-			JOIN products p ON p.merchant_id=source.merchant_id AND p.id=source.product_id`, claims.MerchantID, request.SourceVariantID, request.DestinationVariantID, request.DestinationQuantity, activeValue)
+			JOIN products p ON p.merchant_id=source.merchant_id AND p.id=source.product_id`, claims.MerchantID, request.SourceVariantID, request.DestinationVariantID, request.DestinationQuantity, activeValue, request.ID)
 		return scanStockConversionRule(row)
 	})
 }

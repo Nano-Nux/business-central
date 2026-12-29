@@ -605,9 +605,12 @@ extension LocalPortalSales on NativeDatabaseBridge {
     }
     if (path == '/inventory/stock-in' ||
         path == '/inventory/stock-reductions') {
-      _permission(user, 'tenant.write', ownerOnly: true);
-      if (method != 'POST') throw StateError('Unsupported stock action.');
       final receipt = path.endsWith('stock-in');
+      // Staff may receive stock. Removing it stays with the owner.
+      _permission(user, 'tenant.write', ownerOnly: !receipt);
+      if (method != 'POST') throw StateError('Unsupported stock action.');
+      // Only the owner may name what the goods cost; the latest cost applies.
+      if (!_owner(user)) body.remove('unit_cost');
       if (!receipt) _required(body, 'reason');
       final locationId = _required(
         body,

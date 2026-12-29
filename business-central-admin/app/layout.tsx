@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { FormRulesGuard } from "@/components/form-rules-guard";
 import { AppDialogHost } from "@/components/app-dialogs";
 
 const geistSans = Geist({
@@ -31,6 +32,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         {children}
         <AppDialogHost />
+        <FormRulesGuard />
       </body>
     </html>
   );

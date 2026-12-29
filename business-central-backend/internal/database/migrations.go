@@ -38,6 +38,12 @@ var saleRulesAndIndexes string
 //go:embed 0060_shop_product_lists.sql
 var shopProductLists string
 
+//go:embed 0061_finite_numbers.sql
+var finiteNumbers string
+
+//go:embed 0062_audit_events_insert.sql
+var auditEventsInsert string
+
 const userManagementPolicies = `
 CREATE OR REPLACE FUNCTION app_can_manage_memberships(p_merchant_id UUID) RETURNS BOOLEAN
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_catalog AS $$
@@ -1552,6 +1558,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		{version: "0058_tenant_rls_backups_and_integrity", sql: tenantRLSBackupsAndIntegrity},
 		{version: "0059_sale_rules_and_indexes", sql: saleRulesAndIndexes},
 		{version: "0060_shop_product_lists", sql: shopProductLists},
+		{version: "0061_finite_numbers", sql: finiteNumbers},
+		{version: "0062_audit_events_insert", sql: auditEventsInsert},
 	}
 	for _, migration := range migrations {
 		var applied bool

@@ -1,11 +1,16 @@
 "use client";
 
+import { cachedApi } from "@/lib/offline-resource";
+
+import { saveRecord } from "@/lib/offline-records";
+
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+import { takenValues } from "@/lib/form-rules";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, patch, post } from "@/lib/api";
+import { patch, post } from "@/lib/api";
 import { withAttemptKey } from "@/lib/attempt-key";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
@@ -73,11 +78,12 @@ function useRecord<T>(path: string, enabled: boolean) {
   const [record, setRecord] = useState<T | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");
+  const { scope } = useOffline();
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    api<T>(path)
-      .then((item) => {
+    cachedApi<T>(scope, path)
+      .then(({ data: item }) => {
         if (active) setRecord(item);
       })
       .catch((reason) => {
@@ -90,7 +96,7 @@ function useRecord<T>(path: string, enabled: boolean) {
     return () => {
       active = false;
     };
-  }, [enabled, path]);
+  }, [enabled, path, scope]);
   return { record, loading, error };
 }
 
@@ -116,24 +122,28 @@ export function CustomerEditPage({ id }: { id: string }) {
 
 function CustomerForm({ customer }: { customer: Customer }) {
   const router = useRouter();
+  const offline = useOffline();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!navigator.onLine && !usingFullyOfflineNativeDatabase()) {
-      setError("Customer editing requires an online connection.");
-      return;
-    }
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
     try {
-      await patch(`/customers/${encodeURIComponent(customer.id)}`, {
-        display_name: String(form.get("display_name")).trim(),
-        customer_type: String(form.get("customer_type")),
-        email: String(form.get("email") || "").trim() || undefined,
-        phone: String(form.get("phone") || "").trim() || undefined,
-        loyalty_identifier: String(form.get("loyalty_identifier") || "").trim() || undefined,
+      await saveRecord(offline.scope, {
+        entityType: "CUSTOMER",
+        collection: "/customers",
+        lists: (path) => path.startsWith("/customers?"),
+        method: "PATCH",
+        id: customer.id,
+        body: {
+          display_name: String(form.get("display_name")).trim(),
+          customer_type: String(form.get("customer_type")),
+          email: String(form.get("email") || "").trim() || undefined,
+          phone: String(form.get("phone") || "").trim() || undefined,
+          loyalty_identifier: String(form.get("loyalty_identifier") || "").trim() || undefined,
+        },
       });
       router.push("/customers-and-deliveries");
       router.refresh();
@@ -208,13 +218,13 @@ export function DeliveryEditPage({ id }: { id: string }) {
           message={resource.error || "The delivery option does not exist in the active shop."}
         />
       ) : (
-        <DeliveryForm delivery={delivery} />
+        <DeliveryForm delivery={delivery} siblings={resource.data} />
       )}
     </MerchantGate>
   );
 }
 
-function DeliveryForm({ delivery }: { delivery: Delivery }) {
+function DeliveryForm({ delivery, siblings }: { delivery: Delivery; siblings: Delivery[] }) {
   const router = useRouter();
   const offline = useOffline();
   const [error, setError] = useState("");
@@ -251,7 +261,12 @@ function DeliveryForm({ delivery }: { delivery: Delivery }) {
       />
       <Form className="card form-grid" onSubmit={save}>
         <Field label="Delivery name">
-          <input name="name" defaultValue={delivery.name} required />
+          <input
+            name="name"
+            defaultValue={delivery.name}
+            data-taken={takenValues(siblings, (item) => item.name, delivery.id)}
+            required
+          />
         </Field>
         <Field label="Contact info">
           <input name="contact_info" defaultValue={delivery.contact_info} required />
@@ -368,6 +383,10 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
   async function submitRefund(payment: RepairPayment) {
     if (!refundAmount || Number(refundAmount) <= 0) {
       setError("Enter a refund amount greater than zero.");
+      return;
+    }
+    if (Number(refundAmount) > Number(payment.amount)) {
+      setError("The refund cannot be more than the payment.");
       return;
     }
     if (temporarilyOffline) {
@@ -490,6 +509,9 @@ function RepairForm({ repair }: { repair: RepairOrder }) {
           throw new Error(
             "The requested deposit is below the captured balance. Refund the difference below first.",
           );
+        }
+        if (requestedDeposit > Number(billing.total_cost || 0) + 0.005) {
+          throw new Error("The deposit cannot be more than the repair total.");
         }
         if (requestedDeposit > currentPaid + 0.005) {
           if (!paymentType) throw new Error("Select an active payment type.");

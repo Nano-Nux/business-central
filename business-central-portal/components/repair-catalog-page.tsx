@@ -1,6 +1,7 @@
 "use client";
 
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+import { takenValues } from "@/lib/form-rules";
 
 import { FormEvent, useMemo, useState } from "react";
 import Link from "next/link";
@@ -115,7 +116,7 @@ export function RepairCatalogPage() {
     }
   }
   async function destroy(item: Service) {
-    if (!await confirmDialog(`Delete ${item.name}?`)) return;
+    if (!(await confirmDialog(`Delete ${item.name}?`))) return;
     try {
       if (temporarilyOffline && (!offline.scope || !offline.storageAvailable)) {
         throw new Error(
@@ -229,7 +230,8 @@ export function RepairCatalogPage() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button type="button"
+                      <button
+                        type="button"
                         disabled={temporarilyOffline && !offline.storageAvailable}
                         onClick={() => {
                           setEditing(item);
@@ -238,7 +240,8 @@ export function RepairCatalogPage() {
                       >
                         Edit
                       </button>
-                      <button type="button"
+                      <button
+                        type="button"
                         className="danger"
                         disabled={temporarilyOffline && !offline.storageAvailable}
                         onClick={() => destroy(item)}
@@ -270,7 +273,12 @@ export function RepairCatalogPage() {
         <Form onSubmit={save}>
           {!mini && (
             <Field label="Code">
-              <input name="code" defaultValue={editing?.code} placeholder="Optional service code" />
+              <input
+                name="code"
+                defaultValue={editing?.code}
+                data-taken={takenValues(services.data, (item) => item.code, editing?.id)}
+                placeholder="Optional service code"
+              />
             </Field>
           )}
           <Field label="Service name">

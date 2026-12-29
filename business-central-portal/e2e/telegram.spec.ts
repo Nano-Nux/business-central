@@ -127,7 +127,7 @@ async function mockTelegram(
     const method = route.request().method();
     let data: unknown = [];
     if (path === "/auth/me") data = mockUser;
-    else if (path === "/invoices")
+    else if (path === "/invoices" || path.startsWith("/invoices/"))
       data = orders
         .filter((order) => !["CANCELLED", "EXPIRED"].includes(order.status))
         .map((order) => ({
@@ -265,6 +265,8 @@ async function mockTelegram(
         }
       }
     }
+    if (path.startsWith("/invoices/"))
+      data = (data as { id: string }[]).find((item) => item.id === path.split("/")[2]);
     await route.fulfill({ json: { data } });
   });
   await page.addInitScript(

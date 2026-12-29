@@ -26,6 +26,17 @@ import {
 import { useTranslation } from "@/lib/i18n";
 import { confirmDialog } from "@/components/app-dialogs";
 
+/** A category cannot be moved under itself or one of its own subcategories. */
+function isSelfOrDescendant(all: Category[], id: string, editedId?: string) {
+  const seen = new Set<string>();
+  for (let next: string | undefined = id; editedId && next && !seen.has(next);) {
+    if (next === editedId) return true;
+    seen.add(next);
+    next = all.find((item) => item.id === next)?.parent_category_id ?? undefined;
+  }
+  return false;
+}
+
 export function CategoriesPage() {
   const offline = useOffline();
   const { t } = useTranslation();
@@ -320,7 +331,7 @@ export function CategoriesPage() {
               <select name="parent" defaultValue={editing?.parent_category_id ?? ""}>
                 <option value="">Top level</option>
                 {categories.data
-                  .filter((item) => item.id !== editing?.id)
+                  .filter((item) => !isSelfOrDescendant(categories.data, item.id, editing?.id))
                   .map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}

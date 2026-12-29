@@ -189,11 +189,32 @@ async function request<T>(
   return body;
 }
 
+const inFlightReads = new Map<string, Promise<ApiEnvelope<unknown>>>();
+
+// A save refreshes the same lists from more than one place. Identical reads that
+// are still waiting for an answer share one request.
+function read<T>(path: string): Promise<ApiEnvelope<T>> {
+  const key = `${token()}:${path}`;
+  const existing = inFlightReads.get(key);
+  if (existing) return existing as Promise<ApiEnvelope<T>>;
+  const pending = request<T>(path).finally(() => {
+    if (inFlightReads.get(key) === pending) inFlightReads.delete(key);
+  });
+  inFlightReads.set(key, pending);
+  return pending;
+}
+
 export async function api<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const method = (init.method ?? "GET").toUpperCase();
-  if (method === "GET" || method === "HEAD" || init.body instanceof FormData) {
+  if (method === "GET" && Object.keys(init).length === 0 && !retried) {
+    return (await read<T>(path)).data;
+  }
+  if (method === "GET" || method === "HEAD") {
     return (await request<T>(path, init, retried)).data;
   }
+  // A read that started before this change may answer with the old data.
+  inFlightReads.clear();
+  if (init.body instanceof FormData) return (await request<T>(path, init, retried)).data;
   const key = `${method}:${path}:${typeof init.body === "string" ? init.body : ""}`;
   const existing = inFlightMutations.get(key);
   if (existing) return (await existing).data as T;
@@ -207,7 +228,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
 }
 
 export function apiPage<T>(path: string) {
-  return request<T>(path);
+  return read<T>(path);
 }
 
 export function list<T>(path: string) {

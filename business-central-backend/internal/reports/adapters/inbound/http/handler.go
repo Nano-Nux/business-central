@@ -26,10 +26,11 @@ func (h *Handler) RegisterRoutes(r fiber.Router) {
 	r.Get("/reports/top-products", h.permitted(h.topProducts))
 }
 
-// permitted limits sales, cost and profit figures to users with reports.read.
+// permitted lets anyone who can read the shop see sales reports. Cost and profit
+// figures are removed for users without reports.read by the cost privacy filter.
 func (h *Handler) permitted(next fiber.Handler) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		allowed, err := h.Authorization.HasPermission(c.Context(), claims(c), "reports.read")
+		allowed, err := h.Authorization.HasPermission(c.Context(), claims(c), "tenant.read")
 		if err != nil {
 			return app.Internal(err)
 		}

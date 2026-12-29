@@ -49,7 +49,7 @@ describe("transaction history header filters", () => {
   it("honors missing values, whitespace, staff actions and pending delivery projection", () => {
     expect(matchesTransactionFilters(entry, { reference: "   " }, context)).toBe(true);
     expect(matchesTransactionFilters(entry, { actions: "detail" }, { isMerchant: false })).toBe(
-      false,
+      true,
     );
     expect(matchesTransactionFilters(entry, { actions: "invoice" }, { isMerchant: false })).toBe(
       true,

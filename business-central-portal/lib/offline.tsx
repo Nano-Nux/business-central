@@ -24,7 +24,12 @@ import {
   type OfflineScope,
 } from "./offline-db";
 import type { OfflineCheckoutReview } from "./offline-checkout";
-import { resolvePortalConflict, synchronizePortal, type SyncSummary } from "./portal-sync";
+import {
+  resolvePortalConflict,
+  hasPendingOperations,
+  synchronizePortal,
+  type SyncSummary,
+} from "./portal-sync";
 import { inspectOfflineStorage, type OfflineStorageStatus } from "./offline-storage";
 import { removeProjectedRepair } from "./offline-repairs";
 
@@ -87,6 +92,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "online",
   );
   const syncInFlight = useRef<Promise<SyncSummary | null> | null>(null);
+  const syncAgain = useRef(false);
   const [counts, setCounts] = useState({
     pending: 0,
     failed: 0,
@@ -129,7 +135,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   }, [scope, storageAvailable]);
 
   const syncNow = useCallback(async () => {
-    if (syncInFlight.current) return syncInFlight.current;
+    if (syncInFlight.current) {
+      // The running sync may have read the queue before this change was added.
+      syncAgain.current = true;
+      return syncInFlight.current;
+    }
     if (!scope || !storageAvailable || !navigator.onLine || usingFullyOfflineNativeDatabase()) {
       setStatus("offline");
       return null;
@@ -138,7 +148,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     setLastError("");
     const request = (async () => {
       try {
-        const summary = await synchronizePortal(scope);
+        let summary: SyncSummary;
+        do {
+          syncAgain.current = false;
+          summary = await synchronizePortal(scope);
+        } while (syncAgain.current && (await hasPendingOperations(scope)));
         setStatus("online");
         setConsecutiveSyncErrors(0);
         await refresh();

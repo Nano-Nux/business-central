@@ -132,6 +132,7 @@ export function NanoProductForm({
   allowInlineCatalogCreation,
   editing,
   barcode,
+  takenBarcodes,
   onBarcode,
   categories,
   brands,
@@ -155,6 +156,7 @@ export function NanoProductForm({
   allowInlineCatalogCreation: boolean;
   editing: Product | null;
   barcode: string;
+  takenBarcodes?: string;
   onBarcode: (value: string) => void;
   categories: Category[];
   brands: Brand[];
@@ -198,6 +200,7 @@ export function NanoProductForm({
                 value={barcode}
                 onChange={onBarcode}
                 placeholder="Optional product barcode"
+                taken={takenBarcodes}
               />
             </Field>
             <Field label="Category (optional)">
@@ -313,6 +316,7 @@ export function NanoProductForm({
             <Field label="Expiry date (optional)">
               <input
                 name="expired_date"
+                data-not-before="manufacture_date"
                 type="date"
                 defaultValue={editing?.expired_date?.slice(0, 10)}
               />

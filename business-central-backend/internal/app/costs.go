@@ -11,6 +11,7 @@ import (
 var costKeys = map[string]bool{
 	"original_price": true, "unit_cost": true, "original_unit_cost": true, "original_cost": true,
 	"total_cost": true, "gross_profit": true, "gross_margin": true, "cost_allocations": true,
+	"cost_of_goods_sold": true, "gross_margin_percent": true, "profit": true,
 }
 
 // WithoutCosts returns a JSON document without cost and profit fields, for

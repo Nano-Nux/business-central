@@ -35,11 +35,13 @@ import (
 	telegramhttp "business-central-backend/internal/telegram/adapters/inbound/http"
 	telegraminbound "business-central-backend/internal/telegram/ports/inbound"
 	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/compress"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/logger"
 	"github.com/gofiber/fiber/v3/middleware/static"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -125,7 +127,11 @@ func NewWithDocs(db *pgxpool.Pool, dependencies Dependencies, docsRoot string) *
 		AllowOrigins: strings.Split(origin, ","),
 		AllowMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders: []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Merchant-ID", "X-Request-ID", "X-Device-ID", "X-Backup-Checksum", "Idempotency-Key"},
+		// Without this the browser repeats its permission request before almost
+		// every call to a different origin, which doubles the waiting time.
+		MaxAge: 7200,
 	}))
+	api.app.Use(compress.New(compress.Config{Level: compress.LevelBestSpeed}))
 	api.app.Use(api.requestID)
 	api.app.Use(logger.New(logger.Config{
 		Format:        "[${time}] ${status} ${method} ${path} ${latency} ${error}\n",
@@ -265,6 +271,17 @@ func (api *API) errorHandler(c fiber.Ctx, err error) error {
 	} else if errors.As(err, &fiberErr) {
 		status = fiberErr.Code
 		response["error"] = map[string]any{"code": "HTTP_ERROR", "message": fiberErr.Message}
+	}
+	// Some handlers report every database error as internal. A value the
+	// database cannot parse, such as an empty or malformed id, is the caller's.
+	var pgErr *pgconn.PgError
+	if status == 500 && apiErr != nil && errors.As(apiErr.Internal, &pgErr) && pgErr.Code == "22P02" {
+		status = 400
+		message := "One or more identifiers are not valid."
+		if claims := api.claims(c); claims != nil && claims.PlatformAdmin && claims.MerchantID == "" {
+			message = "Select a merchant before using this page."
+		}
+		response["error"] = map[string]any{"code": "VALIDATION_ERROR", "message": message}
 	}
 	log.Printf("http error request_id=%v method=%s path=%s status=%d error=%v", c.Locals("request_id"), c.Method(), c.Path(), status, err)
 	return c.Status(status).JSON(response)

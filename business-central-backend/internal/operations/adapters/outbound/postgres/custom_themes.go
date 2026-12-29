@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"business-central-backend/internal/database"
@@ -55,7 +56,23 @@ func (s *Service) GetCustomTheme(ctx context.Context, c *authdto.Claims, id stri
 
 func (s *Service) CreateCustomTheme(ctx context.Context, c *authdto.Claims, r operationsdto.CustomThemeRequest) (operationsdto.CustomTheme, error) {
 	return writeOperation(ctx, s.pool, c, func(tx pgx.Tx) (operationsdto.CustomTheme, error) {
-		themeID := uuid.NewString()
+		themeID := r.ID
+		if themeID == "" {
+			themeID = uuid.NewString()
+		} else {
+			var item operationsdto.CustomTheme
+			err := tx.QueryRow(ctx, `SELECT id, merchant_id, name, description, badge,
+				primary_color, secondary_color, accent_color, border_color, canvas_color,
+				mode, is_active, created_at, updated_at FROM merchant_custom_themes WHERE merchant_id=$1 AND id=$2`, c.MerchantID, themeID).Scan(
+				&item.ID, &item.MerchantID, &item.Name, &item.Description, &item.Badge,
+				&item.PrimaryColor, &item.SecondaryColor, &item.AccentColor, &item.BorderColor, &item.CanvasColor,
+				&item.Mode, &item.IsActive, &item.CreatedAt, &item.UpdatedAt,
+			)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				item.Colors = []string{item.PrimaryColor, item.SecondaryColor, item.AccentColor, item.BorderColor, item.CanvasColor}
+				return item, err
+			}
+		}
 		badge := strings.TrimSpace(r.Badge)
 		if badge == "" {
 			badge = "Custom"

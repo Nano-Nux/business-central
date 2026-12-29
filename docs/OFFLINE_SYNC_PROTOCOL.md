@@ -2,11 +2,11 @@
 
 ## Storage receipts and reductions
 
-Only active system merchant/owner roles may queue and apply receipts; granting
-`stock_in` or `tenant.write` to staff/manager does not bypass this rule. Typed
-`STOCK_RECEIPT` push validates both membership scope and the operation shop
-against its destination location. Forbidden queued receipts become durable
-`MERCHANT_ONLY` rejections.
+Any active member with `tenant.write` may queue and apply receipts. The server
+ignores a `unit_cost` sent by anyone but the merchant owner and applies the
+latest cost. Typed `STOCK_RECEIPT` push validates both membership scope and the
+operation shop against its destination location. Forbidden queued receipts
+become durable `FORBIDDEN` rejections. Reductions stay owner only.
 
 Portal stock reductions use the existing deferred-request outbox policy and
 replay `POST /inventory/stock-reductions` with a permanent `event_key` plus the

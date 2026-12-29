@@ -1,5 +1,7 @@
 "use client";
 
+import { saveRecord } from "@/lib/offline-records";
+
 import { FormEvent, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { useShop } from "@/lib/shop";
@@ -8,7 +10,6 @@ import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { patch } from "@/lib/api";
 import { Badge, Button, Field, Form, Loading, PageHeader } from "./ui";
 import { Icon } from "./icons";
-import type { User } from "@/lib/types";
 
 export function UserProfilePage() {
   const { user, merchant, isMerchant, ready } = useAuth();
@@ -52,19 +53,24 @@ export function UserProfilePage() {
   async function handleUpdateProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!user) return;
-    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
-      setProfileError("Profile changes require an active internet connection.");
-      return;
-    }
     setProfileError("");
     setProfileSuccess("");
     setProfileSaving(true);
     try {
-      const updated = await patch<User>(`/users/${user.membership_id}`, {
-        display_name: displayName.trim(),
-        phone: phone.trim() || null,
+      const updated = { display_name: displayName.trim(), phone: phone.trim() || null };
+      const result = await saveRecord(offline.scope, {
+        entityType: "PROFILE",
+        collection: "/users",
+        lists: (path) => path.startsWith("/users?"),
+        method: "PATCH",
+        id: user.membership_id,
+        body: updated,
       });
-      setProfileSuccess("Personal profile updated successfully.");
+      setProfileSuccess(
+        result === "saved"
+          ? "Personal profile updated successfully."
+          : "Saved on this device. It is sent when you reconnect.",
+      );
       // If local session exists, update display_name in storage
       const saved = localStorage.getItem("bc.session");
       if (saved) {
@@ -309,15 +315,7 @@ export function UserProfilePage() {
                 </Field>
 
                 <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "4px" }}>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    disabled={
-                      profileSaving ||
-                      (offline.status === "offline" && !usingFullyOfflineNativeDatabase())
-                    }
-                    icon="check"
-                  >
+                  <Button type="submit" variant="primary" disabled={profileSaving} icon="check">
                     {profileSaving ? "Saving..." : "Save changes"}
                   </Button>
                 </div>

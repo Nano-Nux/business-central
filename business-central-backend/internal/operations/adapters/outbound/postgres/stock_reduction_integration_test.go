@@ -97,9 +97,6 @@ func TestConfiguredDatabaseStockReduction(t *testing.T) {
 	}
 	request := operationsdto.StockReductionRequest{VariantID: variant, SourceLocationID: location, Quantity: "6", Reason: "Physical count correction", EventKey: uuid.NewString()}
 	for _, claims := range []*authdto.Claims{staff, manager} {
-		if _, err = service.StockIn(ctx, claims, receipt); err == nil {
-			t.Fatal("nonmerchant received inventory")
-		}
 		if _, err = service.ReduceStock(ctx, claims, request); err == nil {
 			t.Fatal("nonmerchant reduced inventory")
 		}
@@ -231,7 +228,7 @@ func TestConfiguredDatabaseStockReduction(t *testing.T) {
 	if _, err = service.StockIn(ctx, owner, receipt); err != nil {
 		t.Fatal(err)
 	}
-	// A staff role with legacy stock_in and tenant.write cannot bypass the rule via sync.
+	// Staff may receive stock through sync, but cannot name its cost.
 	syncRepo := syncpostgres.NewRepository(pool)
 	handshake, err := syncRepo.RegisterDevice(ctx, staff, syncdto.RegisterDeviceRequest{DeviceIdentifier: uuid.NewString(), ClientSessionKey: uuid.NewString(), Scope: "merchant"})
 	if err != nil {
@@ -239,10 +236,23 @@ func TestConfiguredDatabaseStockReduction(t *testing.T) {
 	}
 	receipt.DestinationLocationID = location
 	receipt.EventKey = uuid.NewString()
+	receipt.UnitCost = "999"
 	payload, _ := json.Marshal(receipt)
 	pushed, err := syncRepo.Push(ctx, staff, syncdto.PushRequest{SessionID: handshake.Session.ID, Operations: []syncdto.Operation{{ClientOperationID: uuid.NewString(), EntityType: "STOCK_RECEIPT", EntityID: uuid.NewString(), ShopID: &shop, OperationType: "CREATE", Payload: payload}}})
-	if err != nil || len(pushed.Results) != 1 || pushed.Results[0].Code != "MERCHANT_ONLY" || pushed.Results[0].Status != "REJECTED" {
-		t.Fatalf("staff queued receipt bypassed role gate: %+v %v", pushed, err)
+	if err != nil || len(pushed.Results) != 1 || pushed.Results[0].Status != "APPLIED" {
+		t.Fatalf("staff queued receipt: %+v %v", pushed, err)
+	}
+	var received struct {
+		UnitCost string `json:"unit_cost"`
+	}
+	if err = json.Unmarshal(pushed.Results[0].ServerPayload, &received); err != nil || !strings.HasPrefix(received.UnitCost, "30") || strings.HasPrefix(received.UnitCost, "300") {
+		t.Fatalf("staff receipt must keep the latest cost: %+v %v", received, err)
+	}
+	// Take the staff receipt out again so the counts below stay as they were.
+	undo := request
+	undo.EventKey, undo.Quantity = uuid.NewString(), receipt.Quantity
+	if _, err = service.ReduceStock(ctx, owner, undo); err != nil {
+		t.Fatal(err)
 	}
 	// Reserving four of the six units leaves only two available for corrections.
 	order, line := uuid.NewString(), uuid.NewString()

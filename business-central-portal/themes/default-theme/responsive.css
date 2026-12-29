@@ -83,34 +83,16 @@ canvas {
     white-space: nowrap;
   }
   .topbar-context .live-dot,
-  .topbar-context .sync-now,
+  .topbar .sync-alert,
   .topbar .profile-wrap,
-  .topbar .sync-status-panel,
   .topbar .topbar-lang-button {
     flex-shrink: 0;
-  }
-  .sync-status-panel > summary {
-    max-width: 38vw;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .topbar-lang-button {
     height: 28px;
     padding: 0 8px;
     gap: 4px;
     font-size: 10px;
-  }
-  .sync-status-menu {
-    position: fixed;
-    top: 54px;
-    left: max(10px, env(safe-area-inset-left));
-    right: max(10px, env(safe-area-inset-right));
-    width: auto;
-    max-width: calc(100vw - 20px);
-    max-height: calc(100vh - 70px);
-    overflow-y: auto;
-    z-index: 100;
   }
   .profile-menu {
     position: fixed;
@@ -505,9 +487,6 @@ canvas {
   }
   .product-grid {
     grid-template-columns: 1fr;
-  }
-  .sync-status-panel > summary {
-    max-width: 92px;
   }
 }
 

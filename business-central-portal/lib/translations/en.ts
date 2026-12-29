@@ -49,7 +49,9 @@ export const en = {
     conflicts_count: "{{count}} conflicts",
     rejected_count: "{{count}} rejected",
     saved_at: "Saved {{time}}",
-    sync_now: "Sync now",
+    not_saved: "The server did not save your change",
+    dismiss: "Dismiss",
+    review_sync: "Review sync",
     open_menu: "Open menu",
     close_menu: "Close menu",
   },
@@ -165,6 +167,10 @@ export const en = {
       language: {
         title: "Language setting",
         description: "Choose workspace language: English, Myanmar, or Thai.",
+      },
+      sync: {
+        title: "Data sync",
+        description: "See changes waiting to be sent, fix problems, and sync now.",
       },
       application: {
         title: "Application",

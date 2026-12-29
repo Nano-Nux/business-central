@@ -1,6 +1,10 @@
 "use client";
 
+import { saveRecord } from "@/lib/offline-records";
+import { randomUuid } from "@/lib/random-uuid";
+
 import Link from "next/link";
+import { takenValues } from "@/lib/form-rules";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Icon } from "./icons";
 import { Badge, Button, EmptyState, Field, Form, Loading, PageHeader, StatusBadge } from "./ui";
@@ -18,7 +22,7 @@ import {
   usingNativePrinterBridge,
   type PrinterDevice,
 } from "@/lib/thermal-printer";
-import { list, patch, post, remove } from "@/lib/api";
+import { list, patch } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import type { CustomFieldDefinition, Merchant, Shop } from "@/lib/types";
 import { useShop } from "@/lib/shop";
@@ -185,6 +189,23 @@ export function SettingsPage() {
           </div>
           <Icon name="arrow" />
         </Link>
+        {!usingFullyOfflineNativeDatabase() && (
+          <Link href="/settings/sync" className="settings-card">
+            <span className="stat-icon blue">
+              <Icon name="settings" />
+            </span>
+            <div>
+              <h2>{t("settings.cards.sync.title", "Data sync")}</h2>
+              <p>
+                {t(
+                  "settings.cards.sync.description",
+                  "See changes waiting to be sent, fix problems, and sync now.",
+                )}
+              </p>
+            </div>
+            <Icon name="arrow" />
+          </Link>
+        )}
         {appUpdatesSupported() && (
           <Link href="/settings/app-update" className="settings-card">
             <span className="stat-icon mint">
@@ -578,6 +599,12 @@ export function OperationalSettingsPage({
   );
 }
 
+const formFieldRecords = {
+  entityType: "FORM_FIELD" as const,
+  collection: "/services/forms/definitions",
+  lists: (path: string) => path.startsWith("/services/forms/definitions?"),
+};
+
 function RepairFormSettingsPage() {
   const offline = useOffline();
   const { currentShop, shops, selectShop } = useShop();
@@ -661,10 +688,6 @@ function RepairFormSettingsPage() {
   }
   async function createDefinition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
-      setMessage("Connect to update the shared form definition.");
-      return;
-    }
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const scope = String(form.get("field_scope"));
@@ -673,23 +696,37 @@ function RepairFormSettingsPage() {
       .map((value) => value.trim())
       .filter(Boolean)
       .map((value) => ({ value, label: value }));
+    const code = String(form.get("field_code")).trim().toLowerCase();
+    const entity = scope === "TICKET" ? "REPAIR_TICKET" : "REPAIR_WORK_ITEM";
+    if (
+      definitions.data.some(
+        (item) => item.entity_type === entity && item.field_code.toLowerCase() === code,
+      )
+    ) {
+      setMessage("A field with this code already exists.");
+      return;
+    }
     try {
-      await post("/services/forms/definitions", {
-        entity_type: scope === "TICKET" ? "REPAIR_TICKET" : "REPAIR_WORK_ITEM",
-        module_code: "REPAIR",
-        service_type: "REPAIR",
-        field_scope: scope,
-        field_code: String(form.get("field_code")).trim(),
-        label: String(form.get("label")).trim(),
-        value_type: String(form.get("value_type")),
-        is_required: form.get("required") === "on",
-        printable: form.get("printable") === "on",
-        section: String(form.get("section") || "").trim() || undefined,
-        display_order: Number(form.get("display_order") || 0),
-        options,
-        validation_rules: {},
-        visibility_rules: {},
-        is_active: true,
+      await saveRecord(offline.scope, {
+        ...formFieldRecords,
+        method: "POST",
+        body: {
+          entity_type: scope === "TICKET" ? "REPAIR_TICKET" : "REPAIR_WORK_ITEM",
+          module_code: "REPAIR",
+          service_type: "REPAIR",
+          field_scope: scope,
+          field_code: String(form.get("field_code")).trim(),
+          label: String(form.get("label")).trim(),
+          value_type: String(form.get("value_type")),
+          is_required: form.get("required") === "on",
+          printable: form.get("printable") === "on",
+          section: String(form.get("section") || "").trim() || undefined,
+          display_order: Number(form.get("display_order") || 0),
+          options,
+          validation_rules: {},
+          visibility_rules: {},
+          is_active: true,
+        },
       });
       formElement.reset();
       setMessage("Form field created. New tickets will use the updated form version.");
@@ -699,12 +736,8 @@ function RepairFormSettingsPage() {
     }
   }
   async function deactivate(id: string) {
-    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
-      setMessage("Connect to update the shared form definition.");
-      return;
-    }
     try {
-      await remove(`/services/forms/definitions/${id}`);
+      await saveRecord(offline.scope, { ...formFieldRecords, method: "DELETE", id });
       setMessage("Field deactivated. Existing ticket values remain unchanged.");
       await definitions.reload();
     } catch (reason) {
@@ -874,7 +907,7 @@ function RepairFormSettingsPage() {
           <Field label="Field code">
             <input
               name="field_code"
-              pattern="[A-Za-z0-9_-]+"
+              pattern="[A-Za-z0-9_\-]+"
               required
               placeholder="battery_health"
             />
@@ -908,12 +941,7 @@ function RepairFormSettingsPage() {
             </span>
           </label>
         </div>
-        <Button
-          type="submit"
-          disabled={offline.status === "offline" && !usingFullyOfflineNativeDatabase()}
-        >
-          Add form field
-        </Button>
+        <Button type="submit">Add form field</Button>
         {message && <div className="notice">{message}</div>}
       </Form>
       <section className="card settings-stack">
@@ -1162,7 +1190,12 @@ export function MerchantSettingsPage() {
                   <input name="name" defaultValue={shop.name} required />
                 </Field>
                 <Field label="Shop code">
-                  <input name="code" defaultValue={shop.code} required />
+                  <input
+                    name="code"
+                    defaultValue={shop.code}
+                    required
+                    data-taken={takenValues(shops.data, (item) => item.code, shop.id)}
+                  />
                 </Field>
                 <Field label="Address">
                   <input name="address" defaultValue={shop.address?.line1} />
@@ -1487,7 +1520,8 @@ export function PrinterSettingsPage() {
               />
             ) : (
               devices.map((device) => (
-                <button type="button"
+                <button
+                  type="button"
                   className={connected === device.id ? "connected" : ""}
                   key={device.id}
                   onClick={() => connect(device)}
@@ -1563,7 +1597,9 @@ export function PrinterSettingsPage() {
                 onChange={(event) => changePrintMode(event.target.value as PrintMode)}
               >
                 <option value="standard">Standard — works with every printer</option>
-                <option value="buffered">Smooth — printer loads the receipt, then prints slowly and steadily</option>
+                <option value="buffered">
+                  Smooth — printer loads the receipt, then prints slowly and steadily
+                </option>
                 <option value="fast">Fast — less detail, for slow Bluetooth</option>
               </select>
               <small>
@@ -1675,6 +1711,13 @@ const SPECTRUM_PRESETS = [
   { name: "Matte Charcoal", hex: "#18181b", hue: "Black" },
 ];
 
+// The studio keeps its own copy of the theme list.
+const themeRecords = {
+  entityType: "CUSTOM_THEME" as const,
+  collection: "/custom-themes",
+  lists: () => false,
+};
+
 export function ThemeCustomizationStudio({
   onApply,
   currentTheme,
@@ -1684,6 +1727,7 @@ export function ThemeCustomizationStudio({
   currentTheme: string;
   isMerchant: boolean;
 }) {
+  const { scope: themeScope } = useOffline();
   const initialConfig = useMemo(() => getCustomThemeConfig(), []);
   const [color, setColor] = useState<string>(initialConfig.color || "#2563eb");
   const [mode, setMode] = useState<"light" | "dark">(initialConfig.mode || "light");
@@ -1766,7 +1810,15 @@ export function ThemeCustomizationStudio({
         border_color: fiveColors[3],
         canvas_color: fiveColors[4],
       };
-      const created = await post<MerchantCustomTheme>("/custom-themes", payload);
+      // The ID is chosen here so the theme can be listed before the server has it.
+      const id = randomUuid();
+      await saveRecord(themeScope, {
+        ...themeRecords,
+        method: "POST",
+        body: { ...payload, id },
+        id,
+      });
+      const created = { ...payload, id } as unknown as MerchantCustomTheme;
       const updated = [created, ...merchantThemes.filter((t) => t.id !== created.id)];
       setMerchantThemes(updated);
       setCachedMerchantCustomThemes(updated);
@@ -1782,9 +1834,9 @@ export function ThemeCustomizationStudio({
   };
 
   const handleDeleteTheme = async (id: string, name: string) => {
-    if (!await confirmDialog(`Delete custom theme "${name}"?`)) return;
+    if (!(await confirmDialog(`Delete custom theme "${name}"?`))) return;
     try {
-      await remove(`/custom-themes/${id}`);
+      await saveRecord(themeScope, { ...themeRecords, method: "DELETE", id });
       const updated = merchantThemes.filter((t) => t.id !== id);
       setMerchantThemes(updated);
       setCachedMerchantCustomThemes(updated);
@@ -2265,6 +2317,7 @@ export function ThemeCustomizationStudio({
                   type="text"
                   required
                   placeholder="e.g. Acme Corporate Navy"
+                  maxLength={100}
                   value={themeName}
                   onChange={(e) => setThemeName(e.target.value)}
                   autoFocus

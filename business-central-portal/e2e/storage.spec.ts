@@ -163,9 +163,7 @@ test("merchant can increase and reduce stock on the merged Storage page", async 
 });
 
 for (const role of ["staff", "manager", "custom"]) {
-  test(`${role} sees read-only stock and retail price despite write permissions`, async ({
-    page,
-  }) => {
+  test(`${role} can only add stock, without seeing or naming its cost`, async ({ page }) => {
     const calls = await setup(page, role);
     await page.goto("/storage");
     await expect(page.getByRole("cell", { name: "Tea", exact: true })).toBeVisible();
@@ -178,7 +176,6 @@ for (const role of ["staff", "manager", "custom"]) {
     for (const name of [
       "Original price",
       "Profit",
-      "Stock actions",
       "Catalog",
       "Brand",
       "Manufacture date",
@@ -190,8 +187,17 @@ for (const role of ["staff", "manager", "custom"]) {
     await expect(page.getByRole("button", { name: "Reduce", exact: true })).toHaveCount(0);
     await page.goto("/stock-in");
     await expect(page).toHaveURL(/\/storage$/);
-    await expect(page.getByRole("button", { name: "Increase", exact: true })).toHaveCount(0);
-    expect(calls).toHaveLength(0);
+    await page.getByRole("button", { name: "Stock in", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Stock in" });
+    await expect(dialog.getByLabel("Original price per unit", { exact: false })).toHaveCount(0);
+    await expect(dialog.getByLabel("Stock adjustment")).toHaveCount(0);
+    await dialog.getByLabel("Quantity to add (PCS)").fill("3");
+    await dialog.getByRole("button", { name: "Add to stock" }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0].path).toBe("/inventory/stock-in");
+    expect(calls[0].body).not.toHaveProperty("unit_cost");
+    await expect(page.getByRole("cell", { name: "13", exact: true })).toBeVisible();
   });
 }
 
@@ -288,3 +294,29 @@ test("stock pages follow the shop selected after login", async ({ page }) => {
   await expect.poll(() => requested).toContain("assets:other-shop");
   expect(requested.every((entry) => !entry.endsWith(":null"))).toBe(true);
 });
+
+for (const mode of ["NANO", "MINI", "SIMPLE", "COMPLEX"]) {
+  test(`${mode} staff can stock in`, async ({ page }) => {
+    const calls = await setup(page, "staff");
+    await page.route("**/api/v1/merchant", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: {
+            id: merchantID,
+            name: "Mode shop",
+            default_currency_code: "USD",
+            pos_complexity_level: mode,
+            is_active: true,
+          },
+        }),
+      }),
+    );
+    await page.goto("/storage");
+    await page.getByRole("button", { name: "Stock in", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Stock in" });
+    await dialog.getByLabel("Quantity to add (PCS)").fill("1");
+    await dialog.getByRole("button", { name: "Add to stock" }).click();
+    await expect.poll(() => calls.length).toBe(1);
+  });
+}

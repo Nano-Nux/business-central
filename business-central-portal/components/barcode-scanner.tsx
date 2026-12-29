@@ -17,11 +17,14 @@ export function BarcodeScanner({
   onChange,
   onScan,
   placeholder = "Enter barcode",
+  taken,
 }: {
   value: string;
   onChange: (value: string) => void;
   onScan?: (value: string) => void;
   placeholder?: string;
+  /** Barcodes already in use, as written by takenValues. */
+  taken?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -133,6 +136,7 @@ export function BarcodeScanner({
       <div className="barcode-input">
         <input
           ref={inputRef}
+          data-taken={taken}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onBlur={() => setHardwareReady(false)}

@@ -197,71 +197,39 @@
   background: var(--status-online);
   box-shadow: 0 0 0 4px rgb(var(--status-shadow-rgb) / 0.13);
 }
-.sync-now {
-  border: 0;
-  border-radius: 7px;
-  background: var(--green-soft);
-  color: var(--green);
-  cursor: pointer;
-  font-size: 10px;
-  font-weight: 750;
-  padding: 6px 9px;
-}
-.sync-now:disabled {
-  cursor: wait;
-  opacity: 0.6;
-}
-.sync-status-panel {
+.sync-alert {
   margin-left: auto;
-  position: relative;
-}
-.sync-status-panel > summary {
-  border: 1px solid var(--theme-gray-200);
+  border: 1px solid var(--status-danger-border);
   border-radius: 99px;
-  background: var(--theme-gray-50);
-  color: var(--theme-gray-600);
-  cursor: pointer;
-  font-size: 10px;
-  font-weight: 750;
-  list-style: none;
-  padding: 7px 10px;
-}
-.sync-status-panel > summary.sync-summary-success {
-  border-color: var(--status-success-border);
-  background: var(--status-success-soft);
-  color: var(--status-success);
-}
-.sync-status-panel > summary.sync-summary-warning {
-  border-color: var(--status-warning-border);
-  background: var(--status-warning-soft);
-  color: var(--status-warning);
-}
-.sync-status-panel > summary.sync-summary-danger {
-  border-color: var(--status-danger-border);
   background: var(--status-danger-soft);
   color: var(--status-danger);
+  font-size: 10px;
+  font-weight: 750;
+  padding: 7px 10px;
+  white-space: nowrap;
 }
-.sync-status-panel > summary.sync-summary-info {
-  border-color: var(--status-info-border);
-  background: var(--status-info-soft);
-  color: var(--status-info);
-}
-.sync-status-panel > summary::-webkit-details-marker {
-  display: none;
-}
-.sync-status-menu {
-  position: absolute;
-  right: 0;
-  top: 38px;
-  width: min(360px, calc(100vw - 32px));
-  max-height: min(520px, calc(100vh - 90px));
-  overflow: auto;
-  padding: 14px;
-  border: 1px solid var(--line);
+.sync-rejection-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--status-danger-border);
   border-radius: 12px;
-  background: var(--theme-white);
-  box-shadow: var(--shadow);
-  z-index: 60;
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 12px;
+}
+.sync-rejection-notice > div {
+  flex: 1 1 240px;
+}
+.sync-rejection-notice p {
+  margin: 4px 0 0;
+}
+.sync-status-panel {
+  max-width: 640px;
+  padding: 16px;
 }
 .topbar-lang-button {
   display: inline-flex;
@@ -706,4 +674,33 @@
 }
 .icon-button:hover {
   background: var(--theme-gray-50);
+}
+
+.offline-download {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.75rem;
+  opacity: 0.75;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.offline-download:disabled {
+  cursor: default;
+}
+.offline-download[data-ready="false"] {
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .offline-download {
+    white-space: normal;
+    text-align: right;
+  }
+}
+
+.held-orders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

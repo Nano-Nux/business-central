@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"business-central-backend/internal/database"
@@ -53,9 +54,16 @@ func (r *Repository) CreateRepairPreset(ctx context.Context, c *authdto.Claims, 
 	}
 	return write(ctx, r.pool, c, func(tx pgx.Tx) (dto.RepairPreset, error) {
 		var value dto.RepairPreset
-		err := tx.QueryRow(ctx, `INSERT INTO repair_presets(merchant_id,shop_id,preset_type,value)
-			SELECT $1::uuid,$2::uuid,$3,$4 WHERE EXISTS(SELECT 1 FROM shops WHERE merchant_id=$1::uuid AND id=$2::uuid)
-			RETURNING id,merchant_id,shop_id,preset_type,value,created_at,updated_at`, c.MerchantID, x.ShopID, x.PresetType, x.Value).
+		if request.ID != "" {
+			err := tx.QueryRow(ctx, `SELECT id,merchant_id,shop_id,preset_type,value,created_at,updated_at FROM repair_presets WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, request.ID).
+				Scan(&value.ID, &value.MerchantID, &value.ShopID, &value.PresetType, &value.Value, &value.CreatedAt, &value.UpdatedAt)
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return value, err
+			}
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO repair_presets(id,merchant_id,shop_id,preset_type,value)
+			SELECT COALESCE(NULLIF($5,'')::uuid,gen_random_uuid()),$1::uuid,$2::uuid,$3,$4 WHERE EXISTS(SELECT 1 FROM shops WHERE merchant_id=$1::uuid AND id=$2::uuid)
+			RETURNING id,merchant_id,shop_id,preset_type,value,created_at,updated_at`, c.MerchantID, x.ShopID, x.PresetType, x.Value, request.ID).
 			Scan(&value.ID, &value.MerchantID, &value.ShopID, &value.PresetType, &value.Value, &value.CreatedAt, &value.UpdatedAt)
 		return value, err
 	})
@@ -77,8 +85,7 @@ func (r *Repository) UpdateRepairPreset(ctx context.Context, c *authdto.Claims, 
 }
 
 func (r *Repository) DeleteRepairPreset(ctx context.Context, c *authdto.Claims, id string) error {
-	_, err := database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_presets x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid", c.IdentityID, c.MerchantID, id)
-	return err
+	return affected(database.Tenant(r.pool, c.IdentityID, c.MerchantID).Exec(ctx, contextPrefix()+"DELETE FROM repair_presets x USING ctx WHERE x.merchant_id=$2::uuid AND x.id=$3::uuid", c.IdentityID, c.MerchantID, id))
 }
 
 func extractUniquePresetValues(workItems []dto.RepairWorkItemRequest) ([]string, []string) {

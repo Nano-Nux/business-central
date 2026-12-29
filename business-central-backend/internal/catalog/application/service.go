@@ -42,6 +42,11 @@ func validateProductDates(request catalogdto.ProductRequest) error {
 			}
 		}
 	}
+	// ISO dates sort as text, and both were parsed above.
+	made, expires := request.ManufactureDate, request.ExpiredDate
+	if made != nil && expires != nil && *made != "" && *expires != "" && *expires < *made {
+		return invalid("expired_date cannot be before manufacture_date.")
+	}
 	return nil
 }
 

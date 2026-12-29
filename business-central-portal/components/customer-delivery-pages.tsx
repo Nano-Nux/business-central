@@ -1,6 +1,7 @@
 "use client";
 
 import { queueShopSettingsUpdate } from "@/lib/offline-settings";
+import { takenValues } from "@/lib/form-rules";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import { saveNativeDeliveryPreference } from "@/lib/native-delivery-settings";
 
@@ -312,6 +313,7 @@ export function DeliveriesPage() {
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder={t("deliveries.delivery_name")}
+            data-taken={takenValues(resource.data, (item) => item.name)}
           />
         </Field>
         <Field label={t("deliveries.delivery_contact")}>

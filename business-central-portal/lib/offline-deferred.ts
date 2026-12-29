@@ -65,7 +65,9 @@ export async function queueDeferredMutation<T>(
     ...request,
     headers: {
       ...request.headers,
-      "Idempotency-Key": `${input.entityType}:${input.entityId}:${keySeed.slice(0, 24)}`,
+      "Idempotency-Key":
+        request.headers?.["Idempotency-Key"] ??
+        `${input.entityType}:${input.entityId}:${keySeed.slice(0, 24)}`,
     },
   };
   const operation = await queueOperationWithEntity(scope, { ...input, payload }, localProjection);

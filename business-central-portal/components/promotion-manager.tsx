@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
+import { takenValues } from "@/lib/form-rules";
 import { Icon } from "./icons";
 import {
   Badge,
@@ -215,7 +216,12 @@ function PromotionConfiguration({
       <section className="configuration-section">
         <h3>Promotion codes</h3>
         <Form className="inline-form" onSubmit={addCode}>
-          <input name="code" required placeholder="SAVE10" />
+          <input
+            name="code"
+            required
+            placeholder="SAVE10"
+            data-taken={takenValues(codes.data, (item) => item.code)}
+          />
           <input name="limit" type="number" min="1" placeholder="Usage limit" />
           <Button
             type="submit"
@@ -495,6 +501,7 @@ export function PromotionManager() {
             <Field label="Value">
               <input
                 name="value"
+                data-percent-of="type"
                 type="number"
                 step="0.01"
                 min="0"
@@ -518,7 +525,7 @@ export function PromotionManager() {
               <input name="starts" type="datetime-local" />
             </Field>
             <Field label="Ends">
-              <input name="ends" type="datetime-local" />
+              <input name="ends" type="datetime-local" data-not-before="starts" />
             </Field>
             <label className="check-field wide">
               <input type="checkbox" name="active" defaultChecked={editing?.is_active ?? true} />

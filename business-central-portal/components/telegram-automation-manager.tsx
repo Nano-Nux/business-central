@@ -86,7 +86,8 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   const { t } = useTranslation();
   const [result, setResult] = useState("");
   return (
-    <button type="button"
+    <button
+      type="button"
       className="button button-secondary"
       onClick={async () => {
         try {
@@ -104,7 +105,17 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-function GroupUsers({ groupID, busy, action }: { groupID: string; busy: string; action: Action }) {
+function GroupUsers({
+  groupID,
+  busy,
+  action,
+  canManage,
+}: {
+  groupID: string;
+  busy: string;
+  action: Action;
+  canManage: boolean;
+}) {
   const { t, language } = useTranslation();
   const users = useResource<GroupUser>(`/telegram/groups/${groupID}/users`);
   const reloadUsers = users.reload;
@@ -157,8 +168,9 @@ function GroupUsers({ groupID, busy, action }: { groupID: string; busy: string; 
                 <Badge tone={u.can_create_orders ? "success" : "neutral"}>
                   {u.can_create_orders ? t("telegram.authorized") : t("telegram.revoked")}
                 </Badge>
-                {u.can_create_orders && (
-                  <button type="button"
+                {canManage && u.can_create_orders && (
+                  <button
+                    type="button"
                     className={styles.dangerLink}
                     disabled={!!busy}
                     onClick={() =>
@@ -302,7 +314,8 @@ function TelegramWorkspace({
     );
   }
   const connectButton = isMerchant ? (
-    <button type="button"
+    <button
+      type="button"
       className="button button-primary"
       onClick={createPairing}
       disabled={!shopID || !botName || !!busy}
@@ -437,7 +450,8 @@ function TelegramWorkspace({
               ["guide", t("telegram.setup_guide"), null],
             ] as const
           ).map(([id, label, count]) => (
-            <button type="button"
+            <button
+              type="button"
               key={id}
               aria-pressed={view === id}
               onClick={() => setView(id)}
@@ -493,7 +507,11 @@ function TelegramWorkspace({
               </div>
               <div className={styles.emptyActions}>
                 {connectButton}
-                <button type="button" className="button button-secondary" onClick={() => setView("guide")}>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  onClick={() => setView("guide")}
+                >
                   <Icon name="book" size={16} />
                   {t("telegram.read_setup_guide")}
                 </button>
@@ -507,7 +525,8 @@ function TelegramWorkspace({
                   <span>{groups.data.length}</span>
                 </div>
                 {groups.data.map((g) => (
-                  <button type="button"
+                  <button
+                    type="button"
                     key={g.id}
                     aria-pressed={selected?.id === g.id}
                     className={`${styles.groupCard} ${selected?.id === g.id ? styles.selectedGroup : ""}`}
@@ -630,7 +649,8 @@ function TelegramWorkspace({
                     </button>
                   </div>
                   <div className={styles.groupActions}>
-                    <button type="button"
+                    <button
+                      type="button"
                       className="button button-secondary"
                       disabled={!!busy}
                       onClick={() =>
@@ -644,23 +664,27 @@ function TelegramWorkspace({
                         ? t("telegram.refreshing")
                         : t("telegram.refresh_health")}
                     </button>
-                    <button type="button"
-                      className="button button-secondary"
-                      disabled={!!busy}
-                      onClick={() =>
-                        action(`status-${selected.id}`, () =>
-                          patch(`/telegram/groups/${selected.id}/status`, {
-                            status: selected.connection_status === "PAUSED" ? "ACTIVE" : "PAUSED",
-                          }),
-                        )
-                      }
-                    >
-                      {selected.connection_status === "PAUSED"
-                        ? t("telegram.resume")
-                        : t("telegram.pause")}
-                    </button>
                     {isMerchant && (
-                      <button type="button"
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        disabled={!!busy}
+                        onClick={() =>
+                          action(`status-${selected.id}`, () =>
+                            patch(`/telegram/groups/${selected.id}/status`, {
+                              status: selected.connection_status === "PAUSED" ? "ACTIVE" : "PAUSED",
+                            }),
+                          )
+                        }
+                      >
+                        {selected.connection_status === "PAUSED"
+                          ? t("telegram.resume")
+                          : t("telegram.pause")}
+                      </button>
+                    )}
+                    {isMerchant && (
+                      <button
+                        type="button"
                         className="button button-secondary"
                         disabled={!!busy || !botName}
                         onClick={() =>
@@ -677,24 +701,28 @@ function TelegramWorkspace({
                         {t("telegram.rotate_code")}
                       </button>
                     )}
-                    <button type="button"
-                      className={styles.dangerLink}
-                      disabled={!!busy}
-                      onClick={() =>
-                        action(`delete-${selected.id}`, () =>
-                          remove(`/telegram/groups/${selected.id}`),
-                        )
-                      }
-                    >
-                      <Icon name="trash" size={15} />
-                      {t("telegram.disconnect")}
-                    </button>
+                    {isMerchant && (
+                      <button
+                        type="button"
+                        className={styles.dangerLink}
+                        disabled={!!busy}
+                        onClick={() =>
+                          action(`delete-${selected.id}`, () =>
+                            remove(`/telegram/groups/${selected.id}`),
+                          )
+                        }
+                      >
+                        <Icon name="trash" size={15} />
+                        {t("telegram.disconnect")}
+                      </button>
+                    )}
                   </div>
                   <GroupUsers
                     key={`${selected.id}:${actionRevision}`}
                     groupID={selected.id}
                     busy={busy}
                     action={action}
+                    canManage={isMerchant}
                   />
                   <details className={styles.connectionDetails}>
                     <summary>
@@ -776,7 +804,8 @@ function TelegramWorkspace({
               ["CONFIRMED", t("telegram.confirmed")],
               ["CANCELLED", t("telegram.cancelled_expired")],
             ].map(([status, label]) => (
-              <button type="button"
+              <button
+                type="button"
                 key={status}
                 aria-pressed={orderStatus === status}
                 onClick={() => setOrderStatus(status)}
@@ -897,7 +926,8 @@ function TelegramWorkspace({
                       <span>{t("telegram.reserved_stock_awaiting_review")}</span>
                       {isMerchant && (
                         <div>
-                          <button type="button"
+                          <button
+                            type="button"
                             className="button button-secondary"
                             disabled={!!busy}
                             onClick={() =>
@@ -910,7 +940,8 @@ function TelegramWorkspace({
                               ? t("telegram.cancelling")
                               : t("common.cancel")}
                           </button>
-                          <button type="button"
+                          <button
+                            type="button"
                             className="button button-primary"
                             disabled={!!busy}
                             onClick={() =>

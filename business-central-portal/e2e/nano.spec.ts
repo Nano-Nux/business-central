@@ -549,14 +549,14 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("Nano staff cannot open merchant Reports", async ({ page }) => {
+test("Nano staff can open Reports", async ({ page }) => {
   await setup(page, { role: "staff" });
   await page.goto("/customers");
   await expect(
     page.locator("aside").getByRole("link", { name: "Reports", exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
   await page.goto("/reports");
-  await expect(page).toHaveURL(/\/pos$/);
+  await expect(page).toHaveURL(/\/reports$/);
 });
 
 for (const mode of ["MINI", "SIMPLE", "COMPLEX"]) {

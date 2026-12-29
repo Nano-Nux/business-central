@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
+import { takenValues } from "@/lib/form-rules";
 import { patch, post, remove } from "@/lib/api";
 import { useOffline } from "@/lib/offline";
 import { useAuth } from "@/lib/auth";
@@ -131,7 +132,8 @@ export function AttributeManager() {
   }
 
   async function deleteDefinition(item: AttributeDefinition) {
-    if (!await confirmDialog(`Delete ${item.name}? Remove its options and assignments first.`)) return;
+    if (!(await confirmDialog(`Delete ${item.name}? Remove its options and assignments first.`)))
+      return;
     if (item.options.length > 0) {
       setError("Remove this attribute's options before deleting the definition.");
       return;
@@ -149,7 +151,7 @@ export function AttributeManager() {
   }
 
   async function deleteOption(item: AttributeOption) {
-    if (!await confirmDialog(`Delete option ${item.label}?`)) return;
+    if (!(await confirmDialog(`Delete option ${item.label}?`))) return;
     try {
       ensureOfflineStorage();
       if (offline.scope && offline.storageAvailable) {
@@ -367,6 +369,9 @@ export function AttributeManager() {
                 name="code"
                 defaultValue={definition?.code}
                 readOnly={Boolean(definition)}
+                pattern="[A-Za-z][A-Za-z0-9_\-]*"
+                title="Start with a letter; use only letters, numbers, underscores or hyphens."
+                data-taken={takenValues(resource.data, (item) => item.code, definition?.id)}
                 required
               />
             </Field>

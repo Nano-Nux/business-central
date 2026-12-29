@@ -1,10 +1,11 @@
 "use client";
 
-import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
+import { saveRecord } from "@/lib/offline-records";
+
+import { takenValues } from "@/lib/form-rules";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { patch, post, remove } from "@/lib/api";
 import { useOffline } from "@/lib/offline";
 import { useResource } from "@/lib/use-resource";
 import { useShop } from "@/lib/shop";
@@ -32,12 +33,22 @@ import {
   useListPagination,
 } from "./ui";
 
+function presetRecords(shopID: string, type: string) {
+  return {
+    entityType: "REPAIR_PRESET" as const,
+    collection: "/repairs/presets",
+    lists: (path: string) =>
+      path.startsWith("/repairs/presets?") &&
+      path.includes(`shop_id=${encodeURIComponent(shopID)}`) &&
+      path.includes(`preset_type=${type}`),
+  };
+}
+
 export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
   const { currentShop } = useShop();
   const { merchant } = useAuth();
   const mini = merchant?.pos_complexity_level === "MINI";
   const offline = useOffline();
-  const temporarilyOffline = offline.status === "offline" && !usingFullyOfflineNativeDatabase();
 
   // Search, filter, and sorting
   const [searchQuery, setSearchQuery] = useState("");
@@ -113,11 +124,6 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
       return;
     }
 
-    if (temporarilyOffline) {
-      setFormError("Connect to the network to manage repair presets.");
-      return;
-    }
-
     const validation = validatePresetValue(presetValueInput, presets.data, editingPreset?.id);
 
     if (!validation.valid) {
@@ -136,10 +142,19 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
 
     try {
       if (editingPreset) {
-        await patch(`/repairs/presets/${editingPreset.id}`, body);
+        await saveRecord(offline.scope, {
+          ...presetRecords(currentShop.id, type),
+          method: "PATCH",
+          id: editingPreset.id,
+          body,
+        });
         setToastMessage({ text: `${label} preset updated successfully.` });
       } else {
-        await post("/repairs/presets", body);
+        await saveRecord(offline.scope, {
+          ...presetRecords(currentShop.id, type),
+          method: "POST",
+          body,
+        });
         setToastMessage({ text: `${label} preset added successfully.` });
       }
       closeModal();
@@ -156,18 +171,13 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
   // Delete Preset
   async function handleDelete() {
     if (!deleteConfirmPreset) return;
-    if (temporarilyOffline) {
-      setToastMessage({
-        text: "Connect to the network to delete repair presets.",
-        isError: true,
-      });
-      setDeleteConfirmPreset(null);
-      return;
-    }
-
     setIsDeleting(true);
     try {
-      await remove(`/repairs/presets/${deleteConfirmPreset.id}`);
+      await saveRecord(offline.scope, {
+        ...presetRecords(deleteConfirmPreset.shop_id, type),
+        method: "DELETE",
+        id: deleteConfirmPreset.id,
+      });
       setToastMessage({ text: `${label} preset deleted.` });
       setDeleteConfirmPreset(null);
       await presets.reload();
@@ -230,7 +240,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
             type="button"
             icon="plus"
             onClick={() => openCreateModal()}
-            disabled={temporarilyOffline || !currentShop}
+            disabled={!currentShop}
           >
             New {label.toLowerCase()} preset
           </Button>
@@ -336,7 +346,6 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                   type="button"
                   className="preset-chip-btn"
                   onClick={() => openCreateModal(template.value)}
-                  disabled={temporarilyOffline}
                   title={template.value}
                 >
                   <span className="chip-icon">{alreadyExists ? "✓" : "+"}</span>
@@ -377,7 +386,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                 type="button"
                 icon="plus"
                 onClick={() => openCreateModal()}
-                disabled={temporarilyOffline || !currentShop}
+                disabled={!currentShop}
               >
                 Create first {label.toLowerCase()} preset
               </Button>
@@ -439,7 +448,6 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                       className="preset-action-btn"
                       onClick={() => openEditModal(preset)}
                       title="Edit preset description"
-                      disabled={temporarilyOffline}
                     >
                       <Icon name="edit" size={13} />
                       <span>Edit</span>
@@ -449,7 +457,6 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
                       className="preset-action-btn danger"
                       onClick={() => setDeleteConfirmPreset(preset)}
                       title="Delete preset"
-                      disabled={temporarilyOffline}
                     >
                       <Icon name="trash" size={13} />
                       <span>Delete</span>
@@ -478,7 +485,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
           type="button"
           className="preset-mobile-fab"
           onClick={() => openCreateModal()}
-          disabled={temporarilyOffline || !currentShop}
+          disabled={!currentShop}
           aria-label={`Add new ${label.toLowerCase()} preset`}
         >
           <Icon name="plus" size={16} />
@@ -498,6 +505,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
             <textarea
               name="value"
               value={presetValueInput}
+              data-taken={takenValues(presets.data, (item) => item.value, editingPreset?.id)}
               onChange={(event) => {
                 setPresetValueInput(event.target.value);
                 if (formError) setFormError("");
@@ -549,10 +557,7 @@ export function RepairPresetsPage({ type }: { type: "ISSUE" | "CONDITION" }) {
             <Button type="button" variant="secondary" onClick={closeModal} disabled={isSubmitting}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={temporarilyOffline || isSubmitting || !presetValueInput.trim()}
-            >
+            <Button type="submit" disabled={isSubmitting || !presetValueInput.trim()}>
               {isSubmitting ? "Saving..." : editingPreset ? "Update preset" : "Save preset"}
             </Button>
           </div>

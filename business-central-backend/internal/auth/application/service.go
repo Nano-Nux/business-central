@@ -68,12 +68,38 @@ func (s *Service) Login(ctx context.Context, request dto.LoginRequest) (dto.Sess
 	return s.Repository.Login(ctx, request)
 }
 
+// validateCredentials checks a new or changed email and password. nil means the
+// value is not being set.
+func validateCredentials(email, password *string) error {
+	if email != nil {
+		if err := identityentities.ValidateEmail(*email); err != nil {
+			return app.Validation(err.Error(), map[string]any{"email": "invalid"})
+		}
+	}
+	if password != nil {
+		if err := identityentities.ValidatePassword(*password); err != nil {
+			return app.Validation(err.Error(), map[string]any{"password": "invalid"})
+		}
+	}
+	return nil
+}
+
+func (s *Service) UpdateUser(ctx context.Context, claims *dto.Claims, membershipID string, request dto.UpdateUserRequest) (dto.User, error) {
+	if err := validateCredentials(request.Email, request.Password); err != nil {
+		return dto.User{}, err
+	}
+	return s.Repository.UpdateUser(ctx, claims, membershipID, request)
+}
+
 func (s *Service) CreateUser(ctx context.Context, claims *dto.Claims, request dto.CreateUserRequest) (dto.User, error) {
 	if err := identityentities.ValidateUser(request.Email, request.Password, request.DisplayName); err != nil {
 		return dto.User{}, app.Validation("Email, password, and display_name are required.", map[string]any{"email": "required", "password": "required", "display_name": "required"})
 	}
 	request.Email = strings.ToLower(strings.TrimSpace(request.Email))
 	request.DisplayName = strings.TrimSpace(request.DisplayName)
+	if err := validateCredentials(&request.Email, &request.Password); err != nil {
+		return dto.User{}, err
+	}
 	return s.Repository.CreateUser(ctx, claims, request)
 }
 
@@ -88,6 +114,9 @@ func (s *Service) CreateMerchantUser(ctx context.Context, claims *dto.Claims, re
 	}
 	if err := identityentities.ValidateUser(request.Email, request.Password, request.DisplayName); err != nil {
 		return dto.MerchantUserProvisioning{}, app.Validation("Email, password, and display_name are required.", map[string]any{"email": "required", "password": "required", "display_name": "required"})
+	}
+	if err := validateCredentials(&request.Email, &request.Password); err != nil {
+		return dto.MerchantUserProvisioning{}, err
 	}
 	return s.Repository.CreateMerchantUser(ctx, claims, request)
 }

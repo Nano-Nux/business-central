@@ -594,7 +594,7 @@ func (h *Handler) receiveSerializedStock(c fiber.Ctx) error {
 }
 
 func (h *Handler) stockIn(c fiber.Ctx) error {
-	if err := h.requireMerchant(c); err != nil {
+	if err := h.requirePermission(c, "tenant.write"); err != nil {
 		return err
 	}
 	var r operationsdto.StockInRequest

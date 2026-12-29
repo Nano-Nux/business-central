@@ -36,6 +36,31 @@ func requireStockMerchant(ctx context.Context, q stockRoleQuerier, c *authdto.Cl
 	return nil
 }
 
+// stockReceiver allows the owner and any active member with tenant.write to
+// receive stock. It reports whether the member is the owner: only the owner
+// may name what the goods cost.
+func stockReceiver(ctx context.Context, q stockRoleQuerier, c *authdto.Claims) (bool, error) {
+	denied := app.NewError("FORBIDDEN", "You do not have permission to receive stock.", 403)
+	if c == nil || c.PlatformAdmin {
+		return false, denied
+	}
+	var owner, writer bool
+	err := q.QueryRow(ctx, `SELECT COALESCE(bool_or(r.code IN ('merchant','owner')),false),
+  COALESCE(bool_or(r.code IN ('merchant','owner','admin') OR EXISTS(SELECT 1 FROM role_permissions rp WHERE rp.role_id=r.id AND rp.permission_code='tenant.write')),false)
+  FROM user_memberships um
+  JOIN membership_roles mr ON mr.merchant_id=um.merchant_id AND mr.membership_id=um.id
+  JOIN roles r ON r.merchant_id=mr.merchant_id AND r.id=mr.role_id
+  WHERE um.merchant_id=$1::uuid AND um.id=$2::uuid AND um.identity_id=$3::uuid
+	  AND um.is_active AND (mr.valid_until IS NULL OR mr.valid_until>=now())`, c.MerchantID, c.MembershipID, c.IdentityID).Scan(&owner, &writer)
+	if err != nil {
+		return false, err
+	}
+	if !writer {
+		return false, denied
+	}
+	return owner, nil
+}
+
 func (s *Service) ReduceStock(ctx context.Context, c *authdto.Claims, r operationsdto.StockReductionRequest) (operationsdto.Movement, error) {
 	if c == nil || c.PlatformAdmin {
 		return operationsdto.Movement{}, app.NewError("FORBIDDEN", "Only the merchant owner can modify stock.", 403)
