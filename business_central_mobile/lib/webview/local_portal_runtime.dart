@@ -557,7 +557,71 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
     };
   }
 
+  /// What the merchant paid for goods, and the profit made on them. The server
+  /// keeps the same list in internal/app/costs.go.
+  static const _costKeys = {
+    'original_price',
+    'unit_cost',
+    'original_unit_cost',
+    'original_cost',
+    'total_cost',
+    'cost_of_goods_sold',
+    'gross_profit',
+    'gross_margin',
+    'gross_margin_percent',
+    'profit',
+    'cost_allocations',
+  };
+
+  /// Removes costs from answers to people who may not see them. Repairs and
+  /// services are left alone: their total_cost is the customer's price.
   Future<Map<String, dynamic>> _localRequest(
+    Map<String, dynamic> request,
+  ) async {
+    final response = await _routeLocalRequest(request);
+    final path = Uri.parse(_required(request, 'path')).path;
+    if (request['access_token'] == null ||
+        path.startsWith('/auth/') ||
+        path.startsWith('/repairs') ||
+        path.startsWith('/services')) {
+      return response;
+    }
+    // Most answers carry no costs; those need no second look at the session.
+    if (!_hasCosts(response)) return response;
+    final user = await _authenticateLocal(request);
+    final seesCosts =
+        _owner(user) ||
+        (user['roles'] as List).any(
+          (r) => (r['permission_codes'] as List).contains('reports.read'),
+        );
+    return seesCosts
+        ? response
+        : _withoutCosts(response) as Map<String, dynamic>;
+  }
+
+  bool _hasCosts(Object? value) {
+    if (value is List) return value.any(_hasCosts);
+    if (value is! Map) return false;
+    return value.entries.any(
+      (entry) => _costKeys.contains(entry.key) || _hasCosts(entry.value),
+    );
+  }
+
+  Object? _withoutCosts(Object? value) {
+    if (value is List) return [for (final item in value) _withoutCosts(item)];
+    if (value is! Map) return value;
+    final entity = value['entity_type']?.toString() ?? '';
+    if (entity.startsWith('REPAIR') || entity.startsWith('SERVICE')) {
+      return value;
+    }
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        if (!_costKeys.contains(entry.key))
+          entry.key.toString(): _withoutCosts(entry.value),
+    };
+  }
+
+  Future<Map<String, dynamic>> _routeLocalRequest(
     Map<String, dynamic> request,
   ) async {
     final uri = Uri.parse(_required(request, 'path'));
@@ -724,7 +788,10 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
         deliveryPayment != null ||
         correction != null) {
       if (shop == null) throw StateError('Select a shop.');
-      if (historyDetail != null ||
+      // Staff may read a sale. Changing it stays with the owner.
+      if (historyDetail != null && method == 'GET') {
+        _permission(user, 'tenant.read');
+      } else if (historyDetail != null ||
           deliveryPayment != null ||
           correction != null) {
         _permission(

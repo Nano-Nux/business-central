@@ -2,6 +2,26 @@
 
 This is the chronological record of meaningful repository and feature changes. Use project-level `IMPLEMENTATION_STATUS.md` for current state and this file for history.
 
+## 2026-12-29
+
+- **Staff can stock in, in all four modes.** Storage has a Stock in button for them, with no cost field; the latest cost applies. Removing stock, serialized receipts and naming costs stay with the owner.
+- **Staff can see Reports and transaction details.** They see selling prices and totals only; original prices, cost of goods, profit and margin are removed by the server and by the offline app, not just hidden on screen. Editing or deleting a sale stays with the owner.
+- **Mistakes show before saving, and server refusals show on screen.** Forms in the portal and admin check more rules before sending (see [SERVER_RULES.md](SERVER_RULES.md)), and a refused synced change now shows a red message with the reason.
+- Speed, and one payment fix:
+  - **Fixed:** after five deposits or final payments on one database connection, further ones were refused with "Payment exceeds the remaining repair balance".
+  - **Lists:** the repair list, repair detail, and invoice list read their details for all rows together.
+  - **Network:** the backend compresses responses and lets browsers cache CORS permission for two hours.
+  - **Portal saves:** identical reads in progress share one request, a change saved during a running sync is sent right after it, and offline change notices are grouped.
+
+- End-to-end check of the backend, portal, and admin, with fixes. Migrations `0061_finite_numbers` (numeric columns refuse NaN and Infinity) and `0062_audit_events_insert` (roles without write access can still record audit events) are new.
+  - **Accounts:** new users need a bare email address and a password of 8 to 72 bytes; merchant names cannot be blank.
+  - **Roles:** a user who is not the owner cannot edit a role above their own access, add permissions they do not have, or use the codes `merchant`, `owner`, and `admin`.
+  - **Orders:** only the owner can delete service and repair orders, and never one with recorded payments. Invalid deposits are refused. Deleting a missing record returns 404.
+  - **Input:** unknown shop modules are refused, an expiry date cannot be before the manufacture date, and a platform admin without a merchant gets a clear 400 instead of a server error.
+  - **Portal:** receipts and history show delivery payment only for deliveries, staff opening `/stock-in` land on Storage, long SKUs wrap on POS tiles, and the guide no longer crashes for Nano shops.
+  - **Telegram:** staff can open Automations to review groups and orders. Pausing, disconnecting, and revoking sellers are now owner-only, in the portal and the API.
+  - **Admin:** the account type that creates a new business is labelled as such.
+
 ## 2026-12-24
 
 - New switch "Share merchant products" for each shop, in the admin create and edit forms. On (the default) uses the merchant's shared products; off gives the shop its own product list. Migration `0060_shop_product_lists` is new, and rules are in `API_CONTRACT.md` ("Product list of a shop"). The mobile app must be built again with the current portal bundle.

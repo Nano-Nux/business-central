@@ -11,7 +11,7 @@ test("installs the complete shell and cold-launches a cached operational route o
   });
 
   const cached = await page.evaluate(async () => {
-    const cache = await caches.open("business-central-shell-v6");
+    const cache = await caches.open("business-central-shell-v8");
     const pages = [
       "/pos",
       "/products-and-storage",
@@ -60,7 +60,7 @@ test("activation removes obsolete Business Central shell caches", async ({ page 
     .not.toContain("business-central-shell-obsolete");
   await expect
     .poll(() => page.evaluate(() => caches.keys()))
-    .toContain("business-central-shell-v6");
+    .toContain("business-central-shell-v8");
 });
 
 test("offline checkout survives a 24-hour outage and page restart", async ({ context, page }) => {
@@ -198,7 +198,9 @@ test("offline checkout survives a 24-hour outage and page restart", async ({ con
 
   await context.setOffline(true);
   await page.goto("/pos", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "Point of sale" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Point of sale" })).toBeVisible({
+    timeout: 30_000,
+  });
   const product = page.getByRole("button", { name: "Add Offline widget · Standard to cart" });
   await product.click();
   await product.click();

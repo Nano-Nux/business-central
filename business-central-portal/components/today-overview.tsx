@@ -15,8 +15,8 @@ type Summary = {
   item_quantity: string;
   net_sales: string;
   refunds?: string;
-  gross_profit: string;
-  gross_margin_percent: string;
+  gross_profit?: string;
+  gross_margin_percent?: string;
 };
 type Day = { day: string; net_sales: string };
 
@@ -134,13 +134,15 @@ export function TodayOverview() {
             icon="receipt"
             tone="blue"
           />
-          <StatCard
-            label="Gross profit"
-            value={money(summary?.gross_profit)}
-            note={`${summary?.gross_margin_percent ?? "0"}% margin`}
-            icon="tag"
-            tone="amber"
-          />
+          {summary.gross_profit !== undefined && (
+            <StatCard
+              label="Gross profit"
+              value={money(summary?.gross_profit)}
+              note={`${summary?.gross_margin_percent ?? "0"}% margin`}
+              icon="tag"
+              tone="amber"
+            />
+          )}
           {currentShop?.module_codes?.includes("repair") && (
             <StatCard
               label="Repairs in progress"

@@ -1,10 +1,15 @@
 "use client";
 
+import { updateCachedLists } from "@/lib/offline-db";
+
+import { isServerUnreachable } from "@/lib/attempt-key";
+import { saveRecord } from "@/lib/offline-records";
+
 import { type FormEvent, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import styles from "./stock-conversions-page.module.css";
 import { VariantManager } from "./product-manager";
-import { api, post } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
@@ -53,9 +58,11 @@ type StockConversionPreview = {
 
 function PackSetup({
   product,
+  rules,
   onSaved,
 }: {
   product: Product;
+  rules: StockConversionRule[];
   onSaved: (rule: StockConversionRule) => Promise<void>;
 }) {
   const offline = useOffline();
@@ -82,17 +89,46 @@ function PackSetup({
   const ready = !!source && !!destination && validRatio && !variants.error && !variants.loading;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!ready || (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) || busy)
-      return;
+    if (!ready || busy) return;
     setError("");
     setBusy(true);
     try {
-      const rule = await post<StockConversionRule>("/inventory/stock-conversion-rules", {
+      const existing = rules.find(
+        (rule) =>
+          rule.source_variant_id === sourceId && rule.destination_variant_id === destinationId,
+      );
+      const rule: StockConversionRule = {
+        id: existing?.id ?? randomUuid(),
+        product_id: product.id,
+        product_name: product.name,
         source_variant_id: sourceId,
+        source_variant_name: source.name,
+        source_sku: source.sku,
         destination_variant_id: destinationId,
+        destination_variant_name: destination.name,
+        destination_sku: destination.sku,
         destination_quantity: Number(ratio),
         is_active: true,
+      };
+      const saved = await saveRecord(offline.scope, {
+        entityType: "PACK_SIZE",
+        collection: "/inventory/stock-conversion-rules",
+        lists: () => false,
+        method: "POST",
+        body: {
+          id: rule.id,
+          source_variant_id: sourceId,
+          destination_variant_id: destinationId,
+          destination_quantity: rule.destination_quantity,
+          is_active: true,
+        },
       });
+      if (saved === "queued" && offline.scope)
+        await updateCachedLists<StockConversionRule>(
+          offline.scope,
+          (path) => path.startsWith("/inventory/stock-conversion-rules"),
+          (rows) => [...rows.filter((row) => row.id !== rule.id), rule],
+        );
       await onSaved(rule);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Pack size could not be saved.");
@@ -211,14 +247,7 @@ function PackSetup({
               >
                 Add sellable option
               </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !ready ||
-                  busy ||
-                  (offline.status === "offline" && !usingFullyOfflineNativeDatabase())
-                }
-              >
+              <Button type="submit" disabled={!ready || busy}>
                 Save pack size
               </Button>
             </div>
@@ -314,26 +343,25 @@ export function StockConversionsPage() {
       setError("Choose an active pack size and a whole number of packs.");
       return;
     }
-    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
-      setError("Connect to convert stock. Offline stock conversion is not available yet.");
-      return;
-    }
     setBusy(true);
     try {
       const body = JSON.stringify({ rule_id: ruleId, location_id: selectedLocation.id, quantity });
       if (pendingRequest.current?.body !== body)
         pendingRequest.current = { body, key: randomUuid() };
-      const result = await api<StockConversion>("/inventory/stock-conversions", {
+      const saved = await saveRecord(offline.scope, {
+        entityType: "STOCK_CONVERSION",
+        collection: "/inventory/stock-conversions",
+        lists: () => false,
         method: "POST",
         headers: { "Idempotency-Key": pendingRequest.current.key },
-        body,
+        body: JSON.parse(body) as Record<string, unknown>,
       });
       pendingRequest.current = null;
       setPreview(null);
       setSuccess(
-        `Broke ${formatQuantity(result.source_quantity)} ${selectedRule.source_variant_name} into ${formatQuantity(result.destination_quantity)} ${selectedRule.destination_variant_name}.`,
+        `Broke ${formatQuantity(quantity)} ${selectedRule.source_variant_name} into ${formatQuantity(quantity * selectedRule.destination_quantity)} ${selectedRule.destination_variant_name}.${saved === "queued" ? " Saved on this device; stock changes after it is sent." : ""}`,
       );
-      await history.reload();
+      if (saved === "saved") await history.reload();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Stock could not be converted.");
     } finally {
@@ -343,10 +371,6 @@ export function StockConversionsPage() {
 
   async function loadPreview() {
     setError("");
-    if (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) {
-      setError("Connect to preview stock conversion.");
-      return;
-    }
     if (!selectedRule || !selectedLocation || !Number.isInteger(quantity) || quantity < 1) {
       setError("Choose a pack size and a whole number of packs first.");
       return;
@@ -363,6 +387,22 @@ export function StockConversionsPage() {
       );
       setPreview({ key: selectionKey, value });
     } catch (reason) {
+      if (isServerUnreachable(reason)) {
+        setPreview({
+          key: selectionKey,
+          value: {
+            rule_id: ruleId,
+            location_id: selectedLocation.id,
+            source_quantity: quantity,
+            destination_quantity: quantity * selectedRule.destination_quantity,
+            source_before: "",
+            source_after: "",
+            destination_before: "",
+            destination_after: "",
+          },
+        });
+        return;
+      }
       setPreview(null);
       setError(reason instanceof Error ? reason.message : "Stock conversion preview failed.");
     } finally {
@@ -389,7 +429,7 @@ export function StockConversionsPage() {
 
       {offline.status === "offline" && !usingFullyOfflineNativeDatabase() && (
         <p role="status">
-          Connect to set pack sizes or convert stock. Saved information can still be viewed.
+          You are offline. Pack sizes and conversions are sent when you reconnect.
         </p>
       )}
       <div className={styles.workspace}>
@@ -455,7 +495,12 @@ export function StockConversionsPage() {
                   </p>
                 )}
                 {product ? (
-                  <PackSetup key={product.id} product={product} onSaved={savedRule} />
+                  <PackSetup
+                    key={product.id}
+                    product={product}
+                    rules={rules.data}
+                    onSaved={savedRule}
+                  />
                 ) : (
                   <p className="muted">Choose a product to see its pack options.</p>
                 )}
@@ -559,22 +604,33 @@ export function StockConversionsPage() {
               {selectedRule && currentPreview && (
                 <div className={styles.preview} role="status">
                   <span className={styles.eyebrow}>Stock change at {currentShop?.name}</span>
-                  <div className={styles.balance}>
-                    <span>{selectedRule.source_variant_name}</span>
-                    <strong>
-                      {formatQuantity(currentPreview.source_before)}{" "}
-                      <span aria-label="to">&rarr;</span>{" "}
-                      {formatQuantity(currentPreview.source_after)}
-                    </strong>
-                  </div>
-                  <div className={styles.balance}>
-                    <span>{selectedRule.destination_variant_name}</span>
-                    <strong>
-                      {formatQuantity(currentPreview.destination_before)}{" "}
-                      <span aria-label="to">&rarr;</span>{" "}
-                      {formatQuantity(currentPreview.destination_after)}
-                    </strong>
-                  </div>
+                  {currentPreview.source_before === "" ? (
+                    <p>
+                      Offline: {formatQuantity(currentPreview.source_quantity)}{" "}
+                      {selectedRule.source_variant_name} into{" "}
+                      {formatQuantity(currentPreview.destination_quantity)}{" "}
+                      {selectedRule.destination_variant_name}. Stock is checked when this is sent.
+                    </p>
+                  ) : (
+                    <>
+                      <div className={styles.balance}>
+                        <span>{selectedRule.source_variant_name}</span>
+                        <strong>
+                          {formatQuantity(currentPreview.source_before)}{" "}
+                          <span aria-label="to">&rarr;</span>{" "}
+                          {formatQuantity(currentPreview.source_after)}
+                        </strong>
+                      </div>
+                      <div className={styles.balance}>
+                        <span>{selectedRule.destination_variant_name}</span>
+                        <strong>
+                          {formatQuantity(currentPreview.destination_before)}{" "}
+                          <span aria-label="to">&rarr;</span>{" "}
+                          {formatQuantity(currentPreview.destination_after)}
+                        </strong>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               <div className={styles.actions}>
@@ -585,7 +641,6 @@ export function StockConversionsPage() {
                   disabled={
                     busy ||
                     !canConvert ||
-                    (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) ||
                     !selectedRule ||
                     !selectedLocation ||
                     !!locations.error ||
@@ -599,7 +654,6 @@ export function StockConversionsPage() {
                   disabled={
                     busy ||
                     !canConvert ||
-                    (offline.status === "offline" && !usingFullyOfflineNativeDatabase()) ||
                     !currentPreview ||
                     !selectedLocation ||
                     !!locations.error ||

@@ -190,6 +190,11 @@ func (h *Handler) doStatus(c fiber.Ctx, a bool) error {
 	} else if err := h.permission(c, "tenant.write"); err != nil {
 		return err
 	}
+	if !a {
+		if err := h.merchantOnly(c); err != nil {
+			return err
+		}
+	}
 	var q tdto.StatusRequest
 	if err := c.Bind().JSON(&q); err != nil {
 		return app.NewError("VALIDATION_ERROR", "Request body must be valid JSON.", 400)
@@ -235,6 +240,11 @@ func (h *Handler) doDisconnect(c fiber.Ctx, a bool) error {
 	} else if err := h.permission(c, "tenant.write"); err != nil {
 		return err
 	}
+	if !a {
+		if err := h.merchantOnly(c); err != nil {
+			return err
+		}
+	}
 	ctx, x := timeout(c)
 	defer x()
 	if err := h.Telegram.DisconnectGroup(ctx, claims(c), c.Params("id"), a); err != nil {
@@ -269,6 +279,11 @@ func (h *Handler) doRevoke(c fiber.Ctx, a bool) error {
 		}
 	} else if err := h.permission(c, "tenant.write"); err != nil {
 		return err
+	}
+	if !a {
+		if err := h.merchantOnly(c); err != nil {
+			return err
+		}
 	}
 	id, err := strconv.ParseInt(c.Params("telegramUserId"), 10, 64)
 	if err != nil {

@@ -17,6 +17,7 @@ async function setup(
     packs = false,
     noLocation = false,
     aiEnabled = true,
+    permissions = ["tenant.read", "tenant.write", "membership.manage", "ai.chat"],
   } = {},
 ) {
   const user = {
@@ -32,7 +33,7 @@ async function setup(
         id: "role",
         code: role,
         name: role,
-        permission_codes: ["tenant.read", "tenant.write", "membership.manage", "ai.chat"],
+        permission_codes: permissions,
       },
     ],
   };
@@ -269,13 +270,7 @@ for (const width of [1280, 390]) {
     await dialog.getByLabel("Product name", { exact: true }).fill("Tea");
     await dialog.getByLabel("Original price (cost)", { exact: true }).fill("2");
     await dialog.getByLabel("Sell price (retail)", { exact: true }).fill("5");
-    await dialog.getByText("Add a category", { exact: true }).click();
-    await dialog.getByLabel("New category name").fill("Beverages");
-    await dialog.getByRole("button", { name: "Add category", exact: true }).click();
-    await expect(dialog.getByLabel("Category (optional)", { exact: true })).toHaveValue(
-      "new-category",
-    );
-    await dialog.getByLabel("Category (optional)", { exact: true }).selectOption("");
+    await expect(dialog.getByText("Add a category", { exact: true })).toHaveCount(0);
     await dialog.getByText("More details", { exact: false }).click();
     await dialog.getByText("Add a brand", { exact: true }).click();
     const addBrand = dialog.getByRole("button", { name: "Add brand", exact: true });
@@ -554,14 +549,14 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("Nano staff cannot open merchant Reports", async ({ page }) => {
+test("Nano staff can open Reports", async ({ page }) => {
   await setup(page, { role: "staff" });
   await page.goto("/customers");
   await expect(
     page.locator("aside").getByRole("link", { name: "Reports", exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
   await page.goto("/reports");
-  await expect(page).toHaveURL(/\/pos$/);
+  await expect(page).toHaveURL(/\/reports$/);
 });
 
 for (const mode of ["MINI", "SIMPLE", "COMPLEX"]) {
@@ -713,6 +708,16 @@ for (const mode of ["NANO", "MINI"]) {
         ]),
       );
       await page.goto("/products-and-storage");
+      const top = page.getByPlaceholder("Search products or barcode…").first();
+      await top.fill("beverages");
+      await expect(page.getByText("Item 12", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("Item 01", { exact: true })).toHaveCount(0);
+      await top.fill("");
+      const column = page.getByRole("textbox", { name: "Filter Classification" });
+      await column.click();
+      await page.evaluate(() => window.dispatchEvent(new Event("bc-resource-refresh")));
+      await page.waitForTimeout(500);
+      await expect(column).toBeFocused();
       const table = page.getByRole("table", { name: "Products and storage" });
       await expect(table.locator("tbody tr")).toHaveCount(10);
       await expect(page.getByRole("navigation", { name: "product rows pagination" })).toContainText(
@@ -742,13 +747,17 @@ for (const mode of ["NANO", "MINI"]) {
         ["Manufacture date", "2026-05"],
       ]) {
         await table.getByLabel(`Filter ${label}`, { exact: true }).fill(value);
-        await expect(table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ })).toBeVisible();
+        await expect(
+          table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ }),
+        ).toBeVisible();
       }
       await table.getByLabel("Filter Status", { exact: true }).selectOption("Active");
       await expect(table.getByText("No products found", { exact: true })).toBeVisible();
       await expect(table.getByLabel("Filter Brand", { exact: true })).toBeVisible();
       await table.getByLabel("Filter Status", { exact: true }).selectOption("Inactive");
-      await expect(table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ })).toBeVisible();
+      await expect(
+        table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ }),
+      ).toBeVisible();
       await page.screenshot({ path: `playwright-column-filter-results/${mode}-${width}.png` });
       await table.getByRole("button", { name: "Clear filters", exact: true }).click();
       await expect(table.locator("tbody tr")).toHaveCount(10);
@@ -759,3 +768,50 @@ for (const mode of ["NANO", "MINI"]) {
     });
   }
 }
+
+for (const [role, controls] of [
+  ["merchant", 1],
+  ["staff", 0],
+] as const) {
+  test(`Nano Categories page controls for ${role}`, async ({ page }) => {
+    // A real staff role can write sales but holds no management permission.
+    await setup(page, { role, permissions: ["tenant.read", "tenant.write"] });
+    await page.route("**/api/v1/catalog/categories?*", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          data: [{ id: "c1", name: "Beverages", sort_order: 0 }],
+          meta: { total: 1, total_pages: 1, page_size: 100 },
+        }),
+      }),
+    );
+    await page.goto("/categories");
+    await expect(page.getByText("Beverages", { exact: true })).toBeVisible();
+    await expect(page.locator(".page-header button")).toHaveCount(controls);
+    await expect(page.locator('button[title="Edit"]')).toHaveCount(controls);
+    await expect(page.locator('button[title="Delete"]')).toHaveCount(controls);
+  });
+}
+
+test("row actions survive a Safari tap, which blurs the menu without focusing the item", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.route("**/api/v1/catalog/products?*", (route) =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        data: [
+          { id: "p1", name: "Tea", product_type: "PHYSICAL", is_active: true, category_ids: [] },
+        ],
+        meta: { total: 1, total_pages: 1, page_size: 100 },
+      }),
+    }),
+  );
+  await page.goto("/catalog");
+  await page.getByRole("button", { name: "Actions for Tea" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});

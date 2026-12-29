@@ -164,6 +164,17 @@ func (h *Handler) merchant(c fiber.Ctx) error {
 	}
 	return nil
 }
+
+// removeOrder deletes a whole service or repair order, which only the business
+// owner or a platform administrator may do.
+func (h *Handler) removeOrder(c fiber.Ctx, fn func(context.Context) error) error {
+	if claims(c) == nil || !claims(c).PlatformAdmin {
+		if err := h.merchant(c); err != nil {
+			return err
+		}
+	}
+	return h.remove(c, fn)
+}
 func contextFor(c fiber.Ctx) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(c.Context(), 15*time.Second)
 }
@@ -334,7 +345,7 @@ func (h *Handler) updateServiceOrder(c fiber.Ctx) error {
 	}, 200)
 }
 func (h *Handler) deleteServiceOrder(c fiber.Ctx) error {
-	return h.remove(c, func(ctx context.Context) error { return h.Services.DeleteServiceOrder(ctx, claims(c), c.Params("id")) })
+	return h.removeOrder(c, func(ctx context.Context) error { return h.Services.DeleteServiceOrder(ctx, claims(c), c.Params("id")) })
 }
 
 func (h *Handler) listItems(c fiber.Ctx) error {
@@ -683,7 +694,7 @@ func (h *Handler) updateRepairTicketBilling(c fiber.Ctx) error {
 	return c.JSON(map[string]any{"data": v, "meta": map[string]any{}})
 }
 func (h *Handler) deleteRepairOrder(c fiber.Ctx) error {
-	return h.remove(c, func(ctx context.Context) error { return h.Services.DeleteRepairOrder(ctx, claims(c), c.Params("id")) })
+	return h.removeOrder(c, func(ctx context.Context) error { return h.Services.DeleteRepairOrder(ctx, claims(c), c.Params("id")) })
 }
 
 func (h *Handler) listRepairPayments(c fiber.Ctx) error {

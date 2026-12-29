@@ -12,8 +12,10 @@ export function GuidePage() {
   const { language, setLanguage, t } = useTranslation();
 
   // Active POS complexity level of current shop
-  const merchantMode = (merchant?.pos_complexity_level || "SIMPLE") as
-    "MINI" | "SIMPLE" | "COMPLEX";
+  // A Nano shop renders this once before it is redirected away, so it needs a
+  // known mode; Nano follows the Mini workflow.
+  const level = merchant?.pos_complexity_level || "SIMPLE";
+  const merchantMode = (level === "NANO" ? "MINI" : level) as "MINI" | "SIMPLE" | "COMPLEX";
   const [overriddenMode, setOverriddenMode] = useState<"MINI" | "SIMPLE" | "COMPLEX" | null>(null);
   const selectedMode = overriddenMode ?? merchantMode;
   const [searchQuery, setSearchQuery] = useState("");

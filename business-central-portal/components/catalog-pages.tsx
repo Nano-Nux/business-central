@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
+import { takenValues } from "@/lib/form-rules";
 import { Icon } from "./icons";
 import {
   Badge,
@@ -311,6 +312,7 @@ export function ProductsPage() {
               <input
                 type="date"
                 name="expired_date"
+                data-not-before="manufacture_date"
                 defaultValue={editing?.expired_date?.slice(0, 10)}
               />
             </Field>
@@ -597,7 +599,13 @@ export function UnitsPage() {
         <Form onSubmit={save}>
           <div className="form-grid">
             <Field label="Code">
-              <input name="code" defaultValue={editing?.code} required placeholder="PCS" />
+              <input
+                name="code"
+                defaultValue={editing?.code}
+                required
+                placeholder="PCS"
+                data-taken={takenValues(data, (unit) => unit.code, editing?.id)}
+              />
             </Field>
             <Field label="Name">
               <input name="name" defaultValue={editing?.name} required placeholder="Piece" />
@@ -704,6 +712,11 @@ export function ConversionsPage() {
       is_active: true,
     };
     try {
+      const from = units.data.find((unit) => unit.id === body.from_unit_id);
+      const to = units.data.find((unit) => unit.id === body.to_unit_id);
+      if (body.from_unit_id === body.to_unit_id) throw new Error("Choose two different units.");
+      if (from && to && from.dimension_code !== to.dimension_code)
+        throw new Error("Both units must measure the same kind of quantity.");
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to save conversions while disconnected.");
       }

@@ -1055,9 +1055,14 @@ void main() {
         (await request('/auth/me', accessToken: staffToken) as Map)['shop_id'],
         shop,
       );
-      await expectLater(
-        request('/reports/sales-summary', accessToken: staffToken),
-        throwsStateError,
+      // Staff see sales, never what the goods cost or earned.
+      final summary =
+          await request('/reports/sales-summary', accessToken: staffToken)
+              as Map;
+      expect(summary.keys, contains('net_sales'));
+      expect(
+        summary.keys.where((key) => RegExp('cost|profit|margin').hasMatch(key)),
+        isEmpty,
       );
       await expectLater(
         request('/pos/catalog?shop_id=foreign', accessToken: staffToken),
@@ -1068,6 +1073,36 @@ void main() {
           '/catalog/products',
           method: 'POST',
           body: {'name': 'Forbidden'},
+          accessToken: staffToken,
+        ),
+        throwsStateError,
+      );
+      // Staff may add stock at the latest cost, but not name one or remove stock.
+      final item = await product();
+      await receive(item, '1', 'owner-receipt', cost: '2.00');
+      final location = (await request('/inventory/locations') as List)
+          .cast<Map>()
+          .firstWhere((row) => row['shop_id'] == shop);
+      Map<String, dynamic> stock(String key) => {
+        'variant_id': item['id'],
+        'destination_location_id': location['id'],
+        'source_location_id': location['id'],
+        'quantity': '1',
+        'unit_cost': '999.00',
+        'reason': 'Count',
+        'event_key': key,
+      };
+      await request(
+        '/inventory/stock-in',
+        method: 'POST',
+        body: stock('staff-receipt'),
+        accessToken: staffToken,
+      );
+      await expectLater(
+        request(
+          '/inventory/stock-reductions',
+          method: 'POST',
+          body: stock('staff-reduction'),
           accessToken: staffToken,
         ),
         throwsStateError,

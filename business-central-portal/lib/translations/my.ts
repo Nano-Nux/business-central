@@ -49,7 +49,9 @@ export const my = {
     conflicts_count: "{{count}} ခု မကိုက်ညီပါ",
     rejected_count: "{{count}} ခု ငြင်းပယ်ခံရသည်",
     saved_at: "{{time}} တွင် သိမ်းဆည်းပြီး",
-    sync_now: "ယခု ချိန်ညှိမည်",
+    not_saved: "ဆာဗာက သင့်ပြောင်းလဲမှုကို မသိမ်းပါ",
+    dismiss: "ပိတ်မည်",
+    review_sync: "ချိန်ညှိမှုကို စစ်ဆေးပါ",
     open_menu: "မီနူးဖွင့်မည်",
     close_menu: "မီနူးပိတ်မည်",
   },
@@ -166,6 +168,11 @@ export const my = {
       language: {
         title: "Language setting",
         description: "လုပ်ငန်းခွင်သုံး ဘာသာစကား ရွေးချယ်ရန် - English, မြန်မာ သို့မဟုတ် ထိုင်း။",
+      },
+      sync: {
+        title: "ဒေတာ ချိန်ညှိခြင်း",
+        description:
+          "ပို့ရန်စောင့်ဆိုင်းနေသော ပြောင်းလဲမှုများကို ကြည့်ပါ၊ ပြဿနာများကို ဖြေရှင်းပြီး ယခု ချိန်ညှိပါ။",
       },
       application: {
         title: "အက်ပလီကေးရှင်း",

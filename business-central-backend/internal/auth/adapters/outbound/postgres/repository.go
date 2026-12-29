@@ -655,6 +655,13 @@ func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID
 
 // normalizeMerchantRequest checks and tidies the values of a merchant update.
 func normalizeMerchantRequest(request *UpdateMerchantRequest) error {
+	if request.Name != nil {
+		name := strings.TrimSpace(*request.Name)
+		if name == "" {
+			return app.NewError("VALIDATION_ERROR", "name cannot be empty.", 400)
+		}
+		request.Name = &name
+	}
 	if request.POSComplexityLevel != nil && *request.POSComplexityLevel != "SIMPLE" && *request.POSComplexityLevel != "COMPLEX" && *request.POSComplexityLevel != "MINI" && *request.POSComplexityLevel != "NANO" {
 		return app.NewError("VALIDATION_ERROR", "pos_complexity_level must be NANO, MINI, SIMPLE, or COMPLEX.", 400)
 	}
@@ -898,6 +905,11 @@ func (s *Service) UpdateRole(ctx context.Context, claims *Claims, merchantID, ro
 	}
 	if before.IsSystem && request.Code != nil && *request.Code != before.Code {
 		return Role{}, app.NewError("CONFLICT", "A system role code cannot be changed.", 409)
+	}
+	if !claims.PlatformAdmin {
+		if err := authorizeRoleEdit(ctx, tx, claims, merchantID, roleID, request); err != nil {
+			return Role{}, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE roles SET code = COALESCE($3, code), name = COALESCE($4, name) WHERE merchant_id = $1 AND id = $2`, merchantID, roleID, request.Code, request.Name); err != nil {
 		return Role{}, err
@@ -1696,6 +1708,35 @@ func authorizeRoleGrant(ctx context.Context, tx pgx.Tx, claims *Claims, merchant
 	}
 	if exceeds {
 		return app.NewError("FORBIDDEN", "You cannot give someone more access than you have.", 403)
+	}
+	return nil
+}
+
+// authorizeRoleEdit stops someone who is not an owner from widening their own
+// access by editing a role: they may not touch an owner role, turn a role into
+// one, or add a permission they do not hold.
+func authorizeRoleEdit(ctx context.Context, tx pgx.Tx, claims *Claims, merchantID, roleID string, request UpdateRoleRequest) error {
+	actorOwner, err := isOwnerMembership(ctx, tx, claims.MerchantID, claims.MembershipID)
+	if err != nil || actorOwner {
+		return err
+	}
+	if request.Code != nil {
+		switch strings.ToLower(strings.TrimSpace(*request.Code)) {
+		case "merchant", "owner", "admin":
+			return app.NewError("FORBIDDEN", "Only an owner can create an owner role.", 403)
+		}
+	}
+	if err := authorizeRoleGrant(ctx, tx, claims, merchantID, []string{roleID}); err != nil {
+		return err
+	}
+	if request.PermissionCodes != nil {
+		var exceeds bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM unnest($1::text[]) code WHERE NOT app_has_permission(code))`, *request.PermissionCodes).Scan(&exceeds); err != nil {
+			return err
+		}
+		if exceeds {
+			return app.NewError("FORBIDDEN", "You cannot give someone more access than you have.", 403)
+		}
 	}
 	return nil
 }

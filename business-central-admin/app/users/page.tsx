@@ -477,7 +477,7 @@ export default function UsersPage() {
                     setError("");
                   }}
                 >
-                  <option value="merchant">Merchant</option>
+                  <option value="merchant">New business (owner account)</option>
                   {roles.length > 0 ? (
                     roles.map((role) => (
                       <option key={role.id} value={role.id}>

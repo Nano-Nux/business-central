@@ -1,7 +1,9 @@
 "use client";
 
+import { useOffline } from "@/lib/offline";
+import { saveRecord } from "@/lib/offline-records";
+
 import { FormEvent, useMemo, useState } from "react";
-import { patch, post, remove } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { Brand } from "@/lib/types";
 import {
@@ -20,9 +22,16 @@ import { Icon } from "./icons";
 import { useTranslation } from "@/lib/i18n";
 import { confirmDialog } from "@/components/app-dialogs";
 
+const brandRecords = {
+  entityType: "BRAND" as const,
+  collection: "/catalog/brands",
+  lists: (path: string) => path.startsWith("/catalog/brands?"),
+};
+
 export function BrandsPage() {
   const { t } = useTranslation();
   const brands = useResource<Brand>("/catalog/brands?page_index=0&page_size=200");
+  const offline = useOffline();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("ALL");
   const [sort, setSort] = useState("NAME_ASC");
@@ -32,7 +41,9 @@ export function BrandsPage() {
       .filter(
         (brand) =>
           !needle ||
-          `${brand.name} ${brand.slug ?? ""} ${brand.description ?? ""}`.toLowerCase().includes(needle),
+          `${brand.name} ${brand.slug ?? ""} ${brand.description ?? ""}`
+            .toLowerCase()
+            .includes(needle),
       )
       .filter(
         (brand) =>
@@ -66,8 +77,12 @@ export function BrandsPage() {
       description: String(values.get("description") || "").trim() || undefined,
     };
     try {
-      if (editing) await patch(`/catalog/brands/${editing.id}`, body);
-      else await post("/catalog/brands", body);
+      await saveRecord(offline.scope, {
+        ...brandRecords,
+        method: editing ? "PATCH" : "POST",
+        id: editing?.id,
+        body,
+      });
       setOpen(false);
       setEditing(null);
       await brands.reload();
@@ -79,9 +94,9 @@ export function BrandsPage() {
   }
 
   async function destroy(brand: Brand) {
-    if (!await confirmDialog(`Delete ${brand.name}?`)) return;
+    if (!(await confirmDialog(`Delete ${brand.name}?`))) return;
     try {
-      await remove(`/catalog/brands/${brand.id}`);
+      await saveRecord(offline.scope, { ...brandRecords, method: "DELETE", id: brand.id });
       await brands.reload();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Brand could not be deleted.");
@@ -157,7 +172,8 @@ export function BrandsPage() {
                   <td>{brand.slug ? `/${brand.slug}` : "—"}</td>
                   <td>
                     <div className="row-actions">
-                      <button type="button"
+                      <button
+                        type="button"
                         title="Edit"
                         onClick={() => {
                           setEditing(brand);
@@ -167,7 +183,12 @@ export function BrandsPage() {
                       >
                         <Icon name="edit" size={15} />
                       </button>
-                      <button type="button" className="danger" title="Delete" onClick={() => destroy(brand)}>
+                      <button
+                        type="button"
+                        className="danger"
+                        title="Delete"
+                        onClick={() => destroy(brand)}
+                      >
                         <Icon name="trash" size={15} />
                       </button>
                     </div>

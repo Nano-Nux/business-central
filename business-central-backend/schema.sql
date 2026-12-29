@@ -9572,7 +9572,43 @@ DROP TRIGGER IF EXISTS trg_sync_change_catalog_scope ON sync_changes;
 CREATE TRIGGER trg_sync_change_catalog_scope BEFORE INSERT ON sync_changes
     FOR EACH ROW EXECUTE FUNCTION scope_catalog_sync_change();
 
--- This snapshot includes migrations through 0060. Recording the baseline is
+-- NUMERIC accepts 'NaN' and 'Infinity', and one such price or quantity spreads
+-- into every total that adds it up. Refuse them in every numeric column.
+-- NOT VALID checks new and changed rows only, so this never fails on old data.
+-- NaN sorts above Infinity, so the upper bound rejects it too.
+-- Safe to run more than once.
+DO $$
+DECLARE
+    item RECORD;
+BEGIN
+    FOR item IN
+        SELECT c.oid::regclass AS table_name, a.attname AS column_name,
+               left(c.relname || '_' || a.attname, 50) || '_finite' AS constraint_name
+          FROM pg_attribute a
+          JOIN pg_class c ON c.oid = a.attrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = current_schema()
+           AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+           AND a.attnum > 0 AND NOT a.attisdropped
+           AND a.atttypid = 'numeric'::regtype
+    LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = item.table_name AND conname = item.constraint_name) THEN
+            EXECUTE format('ALTER TABLE %s ADD CONSTRAINT %I CHECK (%I > ''-Infinity''::numeric AND %I < ''Infinity''::numeric) NOT VALID',
+                item.table_name, item.constraint_name, item.column_name, item.column_name);
+        END IF;
+    END LOOP;
+END $$;
+
+-- Every member whose change is allowed must be able to record it. The write
+-- policy asked for tenant.write, so a role holding only membership.manage or
+-- rbac.manage failed while saving its audit record. Safe to run more than once.
+DROP POLICY IF EXISTS tenant_insert ON audit_events;
+CREATE POLICY tenant_insert ON audit_events FOR INSERT WITH CHECK (
+    (SELECT app_is_trusted_service())
+    OR (merchant_id = (SELECT app_current_merchant_id())
+        AND (SELECT app_can_read_tenant(app_current_merchant_id()))));
+
+-- This snapshot includes migrations through 0062. Recording the baseline is
 -- safe only for a newly created schema; later migrations remain pending.
 CREATE TABLE schema_migrations (
     version VARCHAR(100) PRIMARY KEY,
@@ -9639,4 +9675,6 @@ INSERT INTO schema_migrations(version) VALUES
     ('0057_inventory_identity_trigger_scope'),
     ('0058_tenant_rls_backups_and_integrity'),
     ('0059_sale_rules_and_indexes'),
-    ('0060_shop_product_lists');
+    ('0060_shop_product_lists'),
+    ('0061_finite_numbers'),
+    ('0062_audit_events_insert');

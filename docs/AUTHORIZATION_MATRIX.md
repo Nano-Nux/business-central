@@ -65,16 +65,18 @@ The implemented codes are `tenant.read`, `tenant.write`, `membership.manage`, `r
 ## Enforcement rules
 
 - `merchant`, `owner`, and `admin` system roles hold every tenant permission without a separate grant. Only an owner may assign an owner role, and nobody may assign a role with permissions they do not hold themselves.
+- A user who is not an owner (and not a platform administrator) cannot edit a role that exceeds their own access, add permissions they do not hold, or give a role the code `merchant`, `owner`, or `admin`.
+- Deleting a service or repair order requires the system `merchant` or `owner` role (or platform administrator). An order with recorded payments cannot be deleted; cancel it instead.
 - Responses to users without `reports.read` never contain purchase cost, total cost, or profit. The backend removes these values from every route, including synchronization and the AI assistant.
 - The backend refuses product, unit, price, and promotion changes from staff, also when they arrive through synchronization (`FORBIDDEN`).
 - A user with a shop limit can only sell, quote, and manage deliveries in that shop. Other shops answer `403 SHOP_FORBIDDEN` or `404`. Staff always have a shop limit; the owner or a platform administrator can remove it from a manager by sending `shop_id: null`.
 - Managers sign in to the portal for daily work in every shop of the merchant. Owner-only screens stay hidden and the backend refuses their requests.
 - Settings changed through synchronization need the same `membership.manage` permission as the direct route.
 
-- Storage modification and direct stock receiving require an active system `merchant` or `owner` role. `tenant.write` or legacy `stock_in` alone never grants these actions. Receipt synchronization applies the same role and location/shop checks; nonmerchant Storage responses omit original price and profit. The portal has no staff stock-in permission switch.
+- Direct stock receiving requires `tenant.write`, in the assigned shop, in every POS mode. Only the system `merchant` or `owner` role may name the unit cost; for everyone else the latest cost applies, so an item with no cost yet must first be received by the owner. Stock reductions, serialized receipts and purchase-order receipts stay owner only. Nonmerchant Storage responses omit original price and profit.
 
 - Shared Telegram webhook status and registration (`GET/POST /api/v1/admin/telegram/webhook`) require `claims.PlatformAdmin`; merchant permissions do not grant access. Registration applies to the shared bot across all merchants, while group/order operations retain their existing tenant scope.
-- Tenant Telegram pairing-code creation and rotation, order Confirm/Cancel, and automatic-confirmation setting require both `tenant.write` and the system `merchant` or `owner` role. Staff with `tenant.write` may still review groups and orders but cannot perform those actions. Platform-admin Telegram routes retain their platform-admin authorization.
+- Tenant Telegram pairing-code creation and rotation, order Confirm/Cancel, automatic-confirmation setting, group pause/resume and disconnect, and seller revocation require both `tenant.write` and the system `merchant` or `owner` role. Staff with `tenant.write` may still review groups and orders but cannot perform those actions. Platform-admin Telegram routes retain their platform-admin authorization.
 
 - Every permission check must include merchant scope.
 - Module permissions are ineffective when the merchant module is disabled.
@@ -98,7 +100,12 @@ merchant or owner role plus `tenant.write`. Merchant and selected-shop scope,
 optimistic version and idempotency are enforced by the backend; permanent ledger
 purge additionally validates owner membership in PostgreSQL. The SQLite bridge
 checks active local membership, owner role, permission and assigned-shop scope.
-Staff do not receive transaction detail edit/delete controls.
+Staff do not receive transaction detail edit/delete or delivery payment controls.
+
+Staff with `tenant.read` may open sales reports and transaction details for their
+assigned shop. Without `reports.read` the server removes purchase costs, cost of
+goods sold, profit and margin from every answer, so they see selling prices and
+totals only.
 
 
 ## AI data-read policy

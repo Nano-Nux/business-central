@@ -83,7 +83,9 @@ export function StoragePage() {
 }
 
 function ShopStoragePage({ shop }: { shop: Shop }) {
-  const { isMerchant, merchant } = useAuth();
+  const { isMerchant, merchant, can } = useAuth();
+  // Staff may add stock; removing it and seeing its cost stays with the owner.
+  const canReceive = isMerchant || can("tenant.write");
   const offline = useOffline();
   const [editing, setEditing] = useState<{
     item: StorageItem;
@@ -146,7 +148,9 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
         description={
           isMerchant
             ? "Check stock and prices, receive inventory or record a stock reduction. Every change is recorded in stock history."
-            : "Check current stock and RETAIL sell prices."
+            : canReceive
+              ? "Check current stock and RETAIL sell prices, and receive new stock."
+              : "Check current stock and RETAIL sell prices."
         }
       />
       {notice && (
@@ -189,12 +193,6 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
           <Loading />
         ) : resource.error ? (
           <EmptyState title="Storage could not load" message={resource.error} />
-        ) : resource.data.length === 0 ? (
-          <EmptyState
-            icon="package"
-            title="No stock records match"
-            message="Try clearing the search or column filters. Products and stock balances appear here automatically."
-          />
         ) : (
           <table className="data-table storage-table">
             <thead>
@@ -224,10 +222,22 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
                     <span className="storage-column-label">{column.label}</span>
                   </th>
                 ))}
-                {isMerchant && <th>Stock actions</th>}
+                {canReceive && <th>Stock actions</th>}
               </tr>
             </thead>
             <tbody>
+              {!resource.data.length && (
+                // Stays inside the table so the column filters remain usable.
+                <tr>
+                  <td colSpan={visibleColumns.length + (canReceive ? 2 : 1)}>
+                    <EmptyState
+                      icon="package"
+                      title="No stock records match"
+                      message="Try clearing the search or column filters. Products and stock balances appear here automatically."
+                    />
+                  </td>
+                </tr>
+              )}
               {items.map((item, index) => (
                 <tr key={item.id}>
                   <td className="storage-number-column">{pageIndex * pageSize + index + 1}</td>
@@ -239,10 +249,18 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
                       )}
                     </td>
                   ))}
-                  {isMerchant && (
+                  {canReceive && (
                     <td>
                       <div className="table-actions">
-                        {merchant?.pos_complexity_level === "NANO" ? (
+                        {!isMerchant ? (
+                          <Button
+                            variant="secondary"
+                            disabled={item.is_stock_tracked === false}
+                            onClick={() => setEditing({ item, action: "increase" })}
+                          >
+                            Stock in
+                          </Button>
+                        ) : merchant?.pos_complexity_level === "NANO" ? (
                           <Button
                             variant="secondary"
                             disabled={item.is_stock_tracked === false}
@@ -285,7 +303,7 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
         itemLabel="stock records"
         onPageChange={setPageIndex}
       />
-      {isMerchant && editing && (
+      {canReceive && editing && (
         <StorageStockDialog
           item={editing.item}
           action={editing.action}

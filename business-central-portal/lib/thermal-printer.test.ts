@@ -149,11 +149,12 @@ describe("receipt raster encoding", () => {
 
   it("stores the receipt in the printer before printing it", () => {
     const isInk = (x: number, y: number) => x < 12 && y % 20 < 10;
-    const job = encodeReceipt(toBitmap(pixels(576, 100, isInk), 576, 100), "buffered");
+    const full = encodeReceipt(toBitmap(pixels(576, 100, isInk), 576, 100), "buffered");
+    // Reset, then the slowest print speed, before any image data.
+    expect([...full.subarray(0, 9)]).toEqual([0x1b, 0x40, 0x1d, 0x28, 0x4b, 2, 0, 50, 1]);
+    const job = full.subarray(9);
     const length = 10 + 2 * 100;
-    expect([...job.subarray(0, 17)]).toEqual([
-      0x1b,
-      0x40,
+    expect([...job.subarray(0, 15)]).toEqual([
       0x1d,
       0x28,
       0x4c,
@@ -170,8 +171,8 @@ describe("receipt raster encoding", () => {
       100,
       0,
     ]);
-    expect([...job.subarray(17, 19)]).toEqual([0xff, 0xf0]);
-    expect([...job.subarray(17 + 200)]).toEqual([
+    expect([...job.subarray(15, 17)]).toEqual([0xff, 0xf0]);
+    expect([...job.subarray(15 + 200)]).toEqual([
       0x1d, 0x28, 0x4c, 2, 0, 48, 50, 0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00,
     ]);
   });
@@ -180,7 +181,7 @@ describe("receipt raster encoding", () => {
     const height = 2000;
     const isInk = (_: number, y: number) => y % 20 < 12;
     const job = encodeReceipt(toBitmap(pixels(576, height, isInk), 576, height), "buffered");
-    let offset = 2;
+    let offset = 9;
     let y = 0;
     while (job[offset] === 0x1d) {
       const length = job[offset + 3] + job[offset + 4] * 256;

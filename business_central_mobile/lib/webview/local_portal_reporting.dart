@@ -173,7 +173,7 @@ extension LocalPortalReporting on NativeDatabaseBridge {
     Map<String, dynamic> user,
     String shop,
   ) async {
-    _permission(user, 'tenant.read', ownerOnly: true);
+    _permission(user, 'tenant.read');
     final merchant = user['merchant_id'] as String;
     final filters = _filters(uri);
     final from = uri.queryParameters['from'] ?? filters['from'];

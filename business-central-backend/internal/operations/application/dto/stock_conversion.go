@@ -20,6 +20,8 @@ type StockConversionRule struct {
 }
 
 type StockConversionRuleRequest struct {
+	// ID lets a device that was offline refer to the rule before the server has it.
+	ID                   string `json:"id,omitempty"`
 	SourceVariantID      string `json:"source_variant_id"`
 	DestinationVariantID string `json:"destination_variant_id"`
 	DestinationQuantity  int    `json:"destination_quantity"`

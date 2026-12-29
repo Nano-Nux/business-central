@@ -51,7 +51,7 @@ func (s *stockUseCases) ReceiveSerializedStock(context.Context, *authdto.Claims,
 	return operationsdto.SerializedReceipt{EventKey: "test"}, nil
 }
 
-func TestStockWritesRequireMerchantRoleEvenWithWritePermission(t *testing.T) {
+func TestOnlyReceivingStockIsOpenToStaff(t *testing.T) {
 	for _, role := range []string{"staff", "manager", "custom", "merchant", "owner"} {
 		for _, path := range []string{"/inventory/stock-in", "/inventory/stock-reductions", "/inventory/serialized-receipts"} {
 			t.Run(role+path, func(t *testing.T) {
@@ -72,7 +72,7 @@ func TestStockWritesRequireMerchantRoleEvenWithWritePermission(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer response.Body.Close()
-				if role == "merchant" || role == "owner" {
+				if role == "merchant" || role == "owner" || path == "/inventory/stock-in" {
 					if response.StatusCode != 201 || uses.calls != 1 {
 						t.Fatalf("merchant write rejected: %d calls=%d", response.StatusCode, uses.calls)
 					}

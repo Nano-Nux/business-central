@@ -280,7 +280,8 @@ function drawPosInvoice(painter: ReceiptPainter, invoice: Invoice, logo: HTMLIma
   if (invoice.deliveryFee)
     painter.row("Delivery fee", formatMoney(invoice.deliveryFee, invoice.currencyCode));
   painter.row("TOTAL", formatMoney(invoice.total, invoice.currencyCode), { bold: true, size: 18 });
-  if (invoice.deliveryPaymentStatus) {
+  // POS sales always store a delivery status, so print it only for real deliveries.
+  if (invoice.deliveryPaymentStatus && (invoice.deliveryName || invoice.deliveryFee)) {
     painter.row(
       "Delivery payment",
       invoice.deliveryPaymentStatus === "COMPLETE" ? "Complete" : "Un-paid",

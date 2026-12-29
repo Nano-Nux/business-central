@@ -1,7 +1,10 @@
 "use client";
 
+import { alertDialog } from "@/components/app-dialogs";
+import { useOffline } from "@/lib/offline";
+import { saveRecord } from "@/lib/offline-records";
+
 import { useRef, useState } from "react";
-import { api } from "@/lib/api";
 import { randomUuid } from "@/lib/random-uuid";
 import { useResource } from "@/lib/use-resource";
 import type { PaymentType, TransactionHistoryDetail } from "@/lib/types";
@@ -50,6 +53,7 @@ export function TransactionEditor({
   );
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const { scope } = useOffline();
   const [error, setError] = useState("");
   const key = useRef(randomUuid());
   const catalog = useResource<CatalogOption>(
@@ -84,9 +88,13 @@ export function TransactionEditor({
     setBusy(true);
     setError("");
     try {
-      await api(`/pos/orders/${order.id}`, {
+      const result = await saveRecord(scope, {
+        entityType: "TRANSACTION_CORRECTION",
+        collection: "/pos/orders",
+        lists: () => false,
         method: "PATCH",
-        body: JSON.stringify({
+        id: order.id,
+        body: {
           ...form,
           lines: lines.map(
             ({ variant_id, asset_id, quantity, unit_price, discount_amount, tax_amount }) => ({
@@ -101,9 +109,14 @@ export function TransactionEditor({
           shop_id: order.shop_id,
           expected_updated_at: order.updated_at,
           idempotency_key: key.current,
-        }),
+        },
       });
-      await onSaved();
+      // The saved copy is all there is to show until the change is sent.
+      if (result === "queued")
+        await alertDialog(
+          "The change is saved on this device. The sale updates after it is sent. If someone else changed it first, it appears under Data sync.",
+        );
+      else await onSaved();
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to save transaction.");

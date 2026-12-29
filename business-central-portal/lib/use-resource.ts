@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { apiPage, NetworkUnavailableError } from "./api";
 import { loadResourcePages, wantsWholeList } from "./resource-pages";
 import type { ApiEnvelope } from "./types";
@@ -34,6 +34,9 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
   const { user } = useAuth();
   const allPages = everyPage || (path !== "" && wantsWholeList(path));
   const instanceId = useId();
+  // The path whose rows are on screen. Reading it again must not swap them for a
+  // loading state, which would remove table filters while someone types in them.
+  const shownPath = useRef("");
   const [data, setData] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -53,10 +56,11 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (shownPath.current !== path) setLoading(true);
     setError("");
     try {
       const response = await loadResourcePages<T>(path, allPages, apiPage);
+      shownPath.current = path;
       setData(response.data);
       setMeta(response.meta);
       setCachedAt(null);
@@ -72,11 +76,13 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
           ? await getCachedResource<T[]>(scope, cacheKey).catch(() => null)
           : null;
       if (cached) {
+        shownPath.current = path;
         setData(cached.data);
         setMeta(cached.meta);
         setCachedAt(cached.cachedAt);
         reportCacheState(instanceId, path, cached.cachedAt);
       } else {
+        shownPath.current = "";
         reportCacheState(instanceId, path, null);
         setError(reason instanceof Error ? reason.message : "Could not load this page.");
       }
@@ -109,6 +115,7 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
     loadResourcePages<T>(path, allPages, apiPage)
       .then((response) => {
         if (current) {
+          shownPath.current = path;
           setData(response.data);
           setMeta(response.meta);
           setCachedAt(null);
@@ -128,6 +135,7 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
             : null;
         if (!current) return;
         if (cached) {
+          shownPath.current = path;
           setData(cached.data);
           setMeta(cached.meta);
           setCachedAt(cached.cachedAt);

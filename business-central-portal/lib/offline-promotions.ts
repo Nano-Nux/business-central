@@ -2,6 +2,7 @@ import {
   getCachedResource,
   listOperations,
   putCachedResource,
+  updateCachedLists,
   type OfflineScope,
 } from "./offline-db";
 import { queueDeferredMutation } from "./offline-deferred";
@@ -53,6 +54,27 @@ async function pendingChildCreate(
 async function updateResource<T>(scope: OfflineScope, path: string, update: (items: T[]) => T[]) {
   const cached = await getCachedResource<T[]>(scope, path).catch(() => null);
   if (cached) await putCachedResource(scope, path, update(cached.data), cached.meta);
+}
+
+type ProductLimit = { product_id: string; variant_id?: string };
+
+/**
+ * Checkout reads the products of a promotion from the promotion lists, so a
+ * limit changed offline has to be changed there too.
+ */
+async function updateLimits(
+  scope: OfflineScope,
+  promotionID: string,
+  update: (limits: ProductLimit[]) => ProductLimit[],
+) {
+  await updateCachedLists<Promotion>(
+    scope,
+    (path) => path.startsWith("/promotions?"),
+    (items) =>
+      items.map((item) =>
+        item.id === promotionID ? { ...item, products: update(item.products ?? []) } : item,
+      ),
+  );
 }
 
 export async function queuePromotionCreate(scope: OfflineScope, body: Record<string, unknown>) {
@@ -145,7 +167,15 @@ export async function queuePromotionScopeCreate(
   product?: Product,
 ) {
   const id = crypto.randomUUID();
-  const dependency = await pendingPromotion(scope, promotion.id);
+  // The promotion, or a product added offline, has to reach the server first.
+  const dependency =
+    (await listOperations(scope)).find(
+      (operation) =>
+        operation.entityType === "CATALOG_PRODUCT" &&
+        operation.entityId === body.product_id &&
+        operation.operationType === "CREATE" &&
+        ["PENDING", "FAILED", "BLOCKED"].includes(operation.status),
+    ) ?? (await pendingPromotion(scope, promotion.id));
   const projection: PromotionScope = {
     id,
     product_id: body.product_id,
@@ -172,6 +202,10 @@ export async function queuePromotionScopeCreate(
     `/promotions/${promotion.id}/products?page_index=0&page_size=100`,
     (items) => [...items.filter((item) => item.id !== id), projection],
   );
+  await updateLimits(scope, promotion.id, (limits) => [
+    ...limits,
+    { product_id: body.product_id, ...(body.variant_id ? { variant_id: body.variant_id } : {}) },
+  ]);
   return operation;
 }
 
@@ -196,6 +230,11 @@ export async function queuePromotionScopeDelete(
     scope,
     `/promotions/${promotion.id}/products?page_index=0&page_size=100`,
     (items) => items.filter((candidate) => candidate.id !== item.id),
+  );
+  await updateLimits(scope, promotion.id, (limits) =>
+    limits.filter(
+      (limit) => limit.product_id !== item.product_id || limit.variant_id !== item.variant_id,
+    ),
   );
   return operation;
 }

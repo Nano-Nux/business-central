@@ -376,6 +376,24 @@ func TestConfiguredStaffLimits(t *testing.T) {
 
 	// A member of the first shop cannot reach the second.
 	s.ok("POST", "/pos/orders", s.sale(variant, nil), s.staff)
+	// Staff receive stock into their own shop only, at the latest cost.
+	received := object{"variant_id": variant, "destination_location_id": s.location, "quantity": "1", "unit_cost": "999", "event_key": uuid.NewString()}
+	if movement := s.ok("POST", "/inventory/stock-in", received, s.staff); movement["unit_cost"] != nil {
+		s.t.Errorf("staff saw a cost: %v", movement)
+	}
+	if cost := s.value(`SELECT unit_cost::numeric(12,0)::text FROM inventory_movements WHERE event_key=$1`, received["event_key"]); cost == "999" {
+		s.t.Errorf("staff set the cost of their receipt: %s", cost)
+	}
+	received["destination_location_id"], received["event_key"] = s.remote, uuid.NewString()
+	s.refuse("POST", "/inventory/stock-in", received, s.staff, 400, "assigned shop")
+	// Staff read their shop's sales, never what the goods cost or earned.
+	for _, path := range []string{"/reports/sales-summary", "/reports/profit-summary", "/reports/sales-by-day", "/reports/top-products", "/transaction-history"} {
+		status, data := s.call("GET", path, nil, s.staff)
+		text := fmt.Sprint(data)
+		if status != http.StatusOK || strings.Contains(text, "profit") || strings.Contains(text, "cost") || strings.Contains(text, "margin") {
+			s.t.Errorf("staff GET %s: %d %s", path, status, text)
+		}
+	}
 	s.refuse("POST", "/pos/orders", s.sale(variant, object{"shop_id": s.other, "location_id": s.remote}), s.staff, 403, "")
 	s.refuse("POST", "/pos/orders", s.sale(variant, object{"shop_id": nil, "location_id": s.remote}), s.staff, 403, "")
 	delivery := s.ok("POST", "/deliveries", object{"shop_id": s.other, "name": "Rider", "contact_info": "1"}, s.owner)["id"].(string)

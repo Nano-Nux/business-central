@@ -188,18 +188,25 @@ func (s *Service) CreateBarcode(ctx context.Context, claims *authdto.Claims, r B
 		return Barcode{}, err
 	}
 	var item Barcode
+	if r.ID != "" {
+		err = tx.QueryRow(ctx, `SELECT id,code,is_primary,is_active FROM barcode_registry WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, r.ID).Scan(&item.ID, &item.Code, &item.IsPrimary, &item.IsActive)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			item.TargetType, item.TargetID = target, r.TargetID
+			return item, err
+		}
+	}
 	var query string
 	switch target {
 	case "PRODUCT":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,product_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(id,merchant_id,code,normalized_code,product_id,is_primary) VALUES(COALESCE(NULLIF($5,'')::uuid,gen_random_uuid()),$1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	case "VARIANT":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,variant_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(id,merchant_id,code,normalized_code,variant_id,is_primary) VALUES(COALESCE(NULLIF($5,'')::uuid,gen_random_uuid()),$1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	case "ASSET":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,asset_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(id,merchant_id,code,normalized_code,asset_id,is_primary) VALUES(COALESCE(NULLIF($5,'')::uuid,gen_random_uuid()),$1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	case "BATCH":
-		query = `INSERT INTO barcode_registry(merchant_id,code,normalized_code,batch_id,is_primary) VALUES($1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
+		query = `INSERT INTO barcode_registry(id,merchant_id,code,normalized_code,batch_id,is_primary) VALUES(COALESCE(NULLIF($5,'')::uuid,gen_random_uuid()),$1,$2::text,lower(btrim($2::text)),$3::uuid,COALESCE($4,true)) RETURNING id,code,is_primary,is_active`
 	}
-	if err = tx.QueryRow(ctx, query, claims.MerchantID, code, r.TargetID, r.IsPrimary).Scan(&item.ID, &item.Code, &item.IsPrimary, &item.IsActive); err != nil {
+	if err = tx.QueryRow(ctx, query, claims.MerchantID, code, r.TargetID, r.IsPrimary, r.ID).Scan(&item.ID, &item.Code, &item.IsPrimary, &item.IsActive); err != nil {
 		return Barcode{}, err
 	}
 	item.TargetType = target
@@ -1541,7 +1548,13 @@ func (s *Service) CreateBrand(ctx context.Context, c *authdto.Claims, r BrandReq
 		return Brand{}, pgx.ErrNoRows
 	}
 	var v Brand
-	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_brands(merchant_id,name,slug,description,image_url,is_active) SELECT $1::uuid,$2,$3,$4,$5,COALESCE($6,true) FROM x RETURNING id,merchant_id,name,slug,description,image_url,is_active,created_at,updated_at`, c.MerchantID, strings.TrimSpace(r.Name), nullSlug(r.Slug), r.Description, r.ImageURL, r.IsActive, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.Name, &v.Slug, &v.Description, &v.ImageURL, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+	if r.ID != "" {
+		err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$3,true),set_config('app.merchant_id',$1,true)) SELECT b.id,b.merchant_id,b.name,b.slug,b.description,b.image_url,b.is_active,b.created_at,b.updated_at FROM catalog_brands b CROSS JOIN x WHERE b.merchant_id=$1::uuid AND b.id=$2::uuid`, c.MerchantID, r.ID, c.IdentityID).Scan(&v.ID, &v.MerchantID, &v.Name, &v.Slug, &v.Description, &v.ImageURL, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return v, err
+		}
+	}
+	err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).QueryRow(ctx, `WITH x AS(SELECT set_config('app.user_id',$7,true),set_config('app.merchant_id',$1,true)) INSERT INTO catalog_brands(id,merchant_id,name,slug,description,image_url,is_active) SELECT COALESCE(NULLIF($8,'')::uuid,gen_random_uuid()),$1::uuid,$2,$3,$4,$5,COALESCE($6,true) FROM x RETURNING id,merchant_id,name,slug,description,image_url,is_active,created_at,updated_at`, c.MerchantID, strings.TrimSpace(r.Name), nullSlug(r.Slug), r.Description, r.ImageURL, r.IsActive, c.IdentityID, r.ID).Scan(&v.ID, &v.MerchantID, &v.Name, &v.Slug, &v.Description, &v.ImageURL, &v.IsActive, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 func (s *Service) UpdateBrand(ctx context.Context, c *authdto.Claims, id string, r BrandRequest) (Brand, error) {

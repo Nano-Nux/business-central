@@ -1,6 +1,8 @@
 "use client";
 
+import { OfflineDownload } from "./offline-download";
 import Link from "next/link";
+import { SyncRejectionNotice } from "./sync-rejection-notice";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PendingOfflineChangesError, useAuth } from "@/lib/auth";
@@ -9,7 +11,6 @@ import { BrandIcon } from "./brand-icon";
 import { Loading } from "./ui";
 import { useShop } from "@/lib/shop";
 import { useOffline } from "@/lib/offline";
-import { SyncStatusPanel } from "./sync-status-panel";
 import { formatShopAddress } from "@/lib/shop-address";
 import { resolveMediaURL } from "@/lib/media-url";
 
@@ -407,19 +408,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               </small>
             )}
-            {offline.status !== "offline" &&
-              (offline.pending > 0 || offline.status === "error") && (
-                <button
-                  type="button"
-                  className="sync-now"
-                  onClick={() => void offline.syncNow()}
-                  disabled={offline.status === "syncing"}
-                >
-                  {t("nav.sync_now", "Sync now")}
-                </button>
-              )}
           </div>
-          <SyncStatusPanel />
+          <OfflineDownload />
+          {(offline.conflicts > 0 ||
+            offline.rejected > 0 ||
+            offline.failed > 0 ||
+            offline.status === "error") && (
+            <Link href="/settings/sync" className="sync-alert">
+              {t("nav.review_sync", "Review sync")}
+            </Link>
+          )}
           <Link
             href="/settings/language"
             className="topbar-lang-button"
@@ -468,6 +466,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ref={contentRef}
           className={`content ${isPos ? "content-pos" : ""} ${isAi ? "content-ai" : ""}`}
         >
+          <SyncRejectionNotice />
           {children}
         </main>
       </section>

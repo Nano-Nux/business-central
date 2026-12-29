@@ -97,6 +97,10 @@ function SlotOptions({
   );
 }
 
+// One day of slack on the early side: the business may be in an earlier timezone.
+const dayFromNow = (days: number) =>
+  new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
 export default function ReceptionistWidget({
   isOpen,
   onClose,
@@ -264,6 +268,11 @@ export default function ReceptionistWidget({
     e.preventDefault();
     if (!session || !conversation || !message.trim() || busy) return;
     const content = message.trim();
+    // The server counts bytes, which run out sooner for Thai or Burmese text.
+    if (new TextEncoder().encode(content).length > 4000) {
+      setError("That message is too long. Please shorten it.");
+      return;
+    }
     const optimisticId = `pending-${crypto.randomUUID()}`;
     const previousUserCount = conversation.messages.filter(
       (item) => item.role === "user",
@@ -646,6 +655,8 @@ export default function ReceptionistWidget({
                           <input
                             required
                             type="date"
+                            min={dayFromNow(-1)}
+                            max={dayFromNow(60)}
                             value={date}
                             onChange={(e) => {
                               setDate(e.target.value);

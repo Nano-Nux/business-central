@@ -44,8 +44,8 @@ merchant-wide.
 - SKU and barcode are unique inside one product list, so a private list may repeat
   a code of the shared list.
 
-`POST /api/v1/inventory/stock-in` now requires merchant/owner role and
-`tenant.write`; the legacy `stock_in` permission cannot grant nonmerchant access.
+`POST /api/v1/inventory/stock-in` requires `tenant.write`. A `unit_cost` sent by
+anyone but the merchant owner is ignored, and purchase-order receipts stay owner only.
 Typed `STOCK_RECEIPT` synchronization enforces the same role and shop scope.
 
 `POST /api/v1/inventory/stock-reductions` accepts `variant_id`,
@@ -740,6 +740,21 @@ repair location, quantity one, and USED status. The canonical order line retains
 `asset_id`; stock movement derives both asset and serial traces. The response
 part includes optional `asset_id`. Existing clients without serialized parts
 retain their existing request/response behavior.
+
+## Rule changes of 2026-12-29
+
+- Creating a user or merchant requires a bare email address and a password of 8
+  to 72 bytes (`400 VALIDATION_ERROR`). Merchant names cannot be blank.
+- Shop create and update refuse unknown module codes. Products refuse an
+  `expired_date` before `manufacture_date`, also through synchronization.
+- Numeric values must be finite; invalid identifiers return `400`.
+- Repair tickets and orders refuse a negative or invalid deposit. A ticket
+  marked `UNPAID` cannot carry a deposit.
+- `DELETE` on a missing service or repair record returns `404`. Deleting a
+  service or repair order is owner-only and returns `409` when it has payments;
+  a used repair part also returns `409`.
+- Telegram group status (pause/resume), disconnect, and seller revocation now
+  require the `merchant` or `owner` role (`403` otherwise).
 
 ## Rule changes of 2026-12-24
 

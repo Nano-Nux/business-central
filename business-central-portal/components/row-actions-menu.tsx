@@ -108,7 +108,10 @@ export function RowActionsMenu({
             className="row-actions-menu"
             style={position}
             onBlur={(event) => {
+              // Safari does not focus a tapped button, so the blur has no target and
+              // closing here would drop the tap. Outside taps close on pointerdown.
               if (
+                event.relatedTarget &&
                 !event.currentTarget.contains(event.relatedTarget) &&
                 event.relatedTarget !== trigger.current
               )

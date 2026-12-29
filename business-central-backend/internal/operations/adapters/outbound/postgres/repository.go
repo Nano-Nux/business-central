@@ -946,8 +946,15 @@ func (s *Service) StockIn(ctx context.Context, c *authdto.Claims, r StockInReque
 	if e = set(ctx, tx, c); e != nil {
 		return Movement{}, e
 	}
-	if e = requireStockMerchant(ctx, tx, c); e != nil {
+	owner, e := stockReceiver(ctx, tx, c)
+	if e != nil {
 		return Movement{}, e
+	}
+	if !owner {
+		if hasPurchaseOrder {
+			return Movement{}, app.NewError("FORBIDDEN", "Only the merchant owner can receive a purchase order.", 403)
+		}
+		r.UnitCost = "" // The latest cost applies.
 	}
 	var existing Movement
 	var sameRequest bool

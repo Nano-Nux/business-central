@@ -418,6 +418,20 @@ async function runDeferredOperations(scope: OfflineScope, operations: OfflineOpe
         await postponeOperation(operation, message);
         throw error;
       }
+      // Already removed, by an earlier attempt or on another device.
+      if (
+        error instanceof ApiError &&
+        error.status === 404 &&
+        operation.operationType === "DELETE"
+      ) {
+        await updateOperation(operation.operationId, {
+          status: "SYNCED",
+          nextRetryAt: undefined,
+          lastError: undefined,
+        });
+        pushed += 1;
+        continue;
+      }
       if (!(error instanceof ApiError) || error.status >= 500) {
         // Only this change is failing. The others still get their turn.
         const reason = await countFailedAttempt(operation, message);
@@ -603,9 +617,37 @@ async function runSync(scope: OfflineScope): Promise<SyncSummary> {
     deferredReady = (await pendingOperations(scope)).filter(isDeferred).slice(0, 100);
   }
 
-  const ready = (await pendingOperations(scope))
-    .filter((operation) => !isDeferred(operation))
-    .slice(0, 100);
+  // A queued sale may name a promotion that was created offline. The server
+  // gave it a new ID, so wait for it and then use that ID.
+  const unsent = new Set(
+    (await listOperations(scope))
+      .filter(
+        (operation) =>
+          operation.entityType === "PROMOTION" &&
+          operation.operationType === "CREATE" &&
+          ["PENDING", "SYNCING", "FAILED"].includes(operation.status),
+      )
+      .map((operation) => operation.entityId),
+  );
+  const mappings = await deferredIdMappings(scope);
+  const ready: OfflineOperation[] = [];
+  for (const operation of (await pendingOperations(scope)).filter((item) => !isDeferred(item))) {
+    if (ready.length === 100) break;
+    const promotionID = operation.payload.promotion_id;
+    if (typeof promotionID !== "string") {
+      ready.push(operation);
+      continue;
+    }
+    if (unsent.has(promotionID)) continue;
+    const canonicalID = mappings.get(promotionID);
+    if (!canonicalID) {
+      ready.push(operation);
+      continue;
+    }
+    const payload = { ...operation.payload, promotion_id: canonicalID };
+    await updateOperation(operation.operationId, { payload });
+    ready.push({ ...operation, payload });
+  }
   const materializedReady: OfflineOperation[] = [];
   for (const operation of ready) {
     try {
@@ -721,6 +763,10 @@ async function runSync(scope: OfflineScope): Promise<SyncSummary> {
   await putMetadata(scope, "last-sync-at", new Date().toISOString());
   notifyOfflineChange();
   return { pushed, pulled, conflicts, rejected };
+}
+
+export async function hasPendingOperations(scope: OfflineScope) {
+  return (await pendingOperations(scope)).length > 0;
 }
 
 export function synchronizePortal(scope: OfflineScope) {

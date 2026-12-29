@@ -315,7 +315,7 @@ export function TransactionHistoryPage() {
                           />
                         </td>
                         <td>
-                          {item.delivery_payment_status ? (
+                          {item.delivery_payment_status && Number(item.delivery_fee) > 0 ? (
                             <div className="cell-main">
                               <strong>
                                 {formatMoney(item.delivery_fee, item.currency_code || currency)}
@@ -363,14 +363,10 @@ export function TransactionHistoryPage() {
                           <RowActionsMenu
                             label={item.reference}
                             actions={[
-                              ...(isMerchant
-                                ? [
-                                    {
-                                      label: "View detail",
-                                      onClick: () => router.push(`/transaction-history/${item.id}`),
-                                    },
-                                  ]
-                                : []),
+                              {
+                                label: "View detail",
+                                onClick: () => router.push(`/transaction-history/${item.id}`),
+                              },
                               { label: "View invoice", onClick: () => setManualInvoiceId(item.id) },
                             ]}
                           />

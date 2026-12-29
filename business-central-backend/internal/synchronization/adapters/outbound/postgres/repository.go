@@ -913,6 +913,12 @@ func validateCatalogProductPayload(payload catalogProductSyncPayload) error {
 			}
 		}
 	}
+	if payload.ManufactureDate != nil && payload.ExpiredDate != nil {
+		made, expires := strings.TrimSpace(*payload.ManufactureDate), strings.TrimSpace(*payload.ExpiredDate)
+		if made != "" && expires != "" && expires < made {
+			return errors.New("product expiry date cannot be before its manufacture date")
+		}
+	}
 	return nil
 }
 
@@ -1895,12 +1901,12 @@ func loadCatalogMeasurement(ctx context.Context, tx pgx.Tx, merchantID, entityID
 }
 
 func (r *Repository) applyStockReceiptOperation(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, deviceID, sessionID string, operation dto.Operation) (dto.OperationResult, error) {
-	var merchantRole bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_memberships um JOIN membership_roles mr ON mr.merchant_id=um.merchant_id AND mr.membership_id=um.id JOIN roles role ON role.merchant_id=mr.merchant_id AND role.id=mr.role_id WHERE um.merchant_id=$1::uuid AND um.id=$2::uuid AND um.identity_id=$3::uuid AND um.is_active AND (mr.valid_until IS NULL OR mr.valid_until>=now()) AND role.code IN ('merchant','owner'))`, claims.MerchantID, claims.MembershipID, claims.IdentityID).Scan(&merchantRole); err != nil {
+	var owner, writer bool
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(bool_or(role.code IN ('merchant','owner')),false),COALESCE(bool_or(role.code IN ('merchant','owner','admin') OR EXISTS(SELECT 1 FROM role_permissions rp WHERE rp.role_id=role.id AND rp.permission_code='tenant.write')),false) FROM user_memberships um JOIN membership_roles mr ON mr.merchant_id=um.merchant_id AND mr.membership_id=um.id JOIN roles role ON role.merchant_id=mr.merchant_id AND role.id=mr.role_id WHERE um.merchant_id=$1::uuid AND um.id=$2::uuid AND um.identity_id=$3::uuid AND um.is_active AND (mr.valid_until IS NULL OR mr.valid_until>=now())`, claims.MerchantID, claims.MembershipID, claims.IdentityID).Scan(&owner, &writer); err != nil {
 		return dto.OperationResult{}, err
 	}
-	if claims.PlatformAdmin || !merchantRole {
-		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "MERCHANT_ONLY", "Only the merchant owner can receive stock.")
+	if claims.PlatformAdmin || !writer {
+		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "FORBIDDEN", "You do not have permission to receive stock.")
 	}
 	if operation.ShopID == nil || operation.OperationType != "CREATE" {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "UNSUPPORTED_OPERATION", "Offline stock receiving supports shop-scoped direct receipts only.")
@@ -1908,6 +1914,9 @@ func (r *Repository) applyStockReceiptOperation(ctx context.Context, tx pgx.Tx, 
 	var payload stockReceiptSyncPayload
 	if err := json.Unmarshal(operation.Payload, &payload); err != nil || validateStockReceiptPayload(payload) != nil {
 		return insertRejected(ctx, tx, claims, deviceID, sessionID, operation, "INVALID_PAYLOAD", "Stock receipt payload is invalid.")
+	}
+	if !owner {
+		payload.UnitCost = "" // Only the owner may name what the goods cost.
 	}
 	var allowed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM user_memberships um JOIN locations l ON l.merchant_id=um.merchant_id AND l.id=$3::uuid WHERE um.merchant_id=$1::uuid AND um.id=$2::uuid AND um.is_active AND (um.shop_id IS NULL OR l.shop_id=um.shop_id) AND l.is_active AND l.shop_id=$4::uuid)`, claims.MerchantID, claims.MembershipID, payload.DestinationLocationID, *operation.ShopID).Scan(&allowed); err != nil {

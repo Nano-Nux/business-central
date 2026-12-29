@@ -451,10 +451,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
-  [data-layout="modern-executive-layout"] .connectivity-context .sync-now {
-    flex-shrink: 0;
-  }
 }
 
 [data-layout="modern-executive-layout"] .profile-button {

@@ -1,7 +1,9 @@
 "use client";
 
+import { saveRecord } from "@/lib/offline-records";
+
 import { FormEvent, useMemo, useState } from "react";
-import { patch, post, remove } from "@/lib/api";
+import { takenValues } from "@/lib/form-rules";
 import { useOffline } from "@/lib/offline";
 import { useResource } from "@/lib/use-resource";
 import type { PaymentType, PaymentTypeCategory } from "@/lib/types";
@@ -39,6 +41,14 @@ const CATEGORY_INFO: Record<
     note: "Automated wallet integrations (future improvement)",
     icon: "tag",
   },
+};
+
+const paymentTypeRecords = {
+  entityType: "PAYMENT_TYPE" as const,
+  collection: "/payment-types",
+  lists: (path: string) => path === "/payment-types" || path.startsWith("/payment-types?"),
+  shows: (path: string, row: Record<string, unknown>) =>
+    !path.includes("active_only=true") || row.is_active !== false,
 };
 
 export function PaymentTypesPage() {
@@ -121,16 +131,13 @@ export function PaymentTypesPage() {
   }
 
   async function toggleStatus(item: PaymentType) {
-    if (offline.status === "offline") {
-      setBannerMessage("Connect to update payment types.");
-      return;
-    }
     const nextState = !item.is_active;
     try {
-      await patch(`/payment-types/${item.id}`, {
-        name: item.name,
-        category_code: item.category_code,
-        is_active: nextState,
+      await saveRecord(offline.scope, {
+        ...paymentTypeRecords,
+        method: "PATCH",
+        id: item.id,
+        body: { name: item.name, category_code: item.category_code, is_active: nextState },
       });
       setBannerMessage(`Payment type "${item.name}" is now ${nextState ? "active" : "inactive"}.`);
       await paymentTypes.reload();
@@ -142,10 +149,6 @@ export function PaymentTypesPage() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    if (offline.status === "offline") {
-      setModalError("Connect to manage payment types.");
-      return;
-    }
 
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") || "").trim();
@@ -164,19 +167,22 @@ export function PaymentTypesPage() {
 
     try {
       if (editing) {
-        await patch(`/payment-types/${editing.id}`, body);
+        await saveRecord(offline.scope, {
+          ...paymentTypeRecords,
+          method: "PATCH",
+          id: editing.id,
+          body,
+        });
         setBannerMessage(`Payment type "${name}" was updated.`);
       } else {
-        await post("/payment-types", body);
+        await saveRecord(offline.scope, { ...paymentTypeRecords, method: "POST", body });
         setBannerMessage(`Payment type "${name}" was created successfully.`);
       }
       setModalOpen(false);
       setEditing(null);
       await paymentTypes.reload();
     } catch (reason) {
-      setModalError(
-        reason instanceof Error ? reason.message : "Payment type could not be saved.",
-      );
+      setModalError(reason instanceof Error ? reason.message : "Payment type could not be saved.");
     } finally {
       setBusy(false);
     }
@@ -184,16 +190,16 @@ export function PaymentTypesPage() {
 
   async function confirmDelete() {
     if (!deleting || deleteBusy) return;
-    if (offline.status === "offline") {
-      setDeleteError("Connect to delete payment types.");
-      return;
-    }
 
     setDeleteBusy(true);
     setDeleteError("");
 
     try {
-      await remove(`/payment-types/${deleting.id}`);
+      await saveRecord(offline.scope, {
+        ...paymentTypeRecords,
+        method: "DELETE",
+        id: deleting.id,
+      });
       setBannerMessage(`Payment type "${deleting.name}" was deleted.`);
       setDeleting(null);
       await paymentTypes.reload();
@@ -213,7 +219,7 @@ export function PaymentTypesPage() {
         title="Payment types"
         description="Configure merchant-wide payment methods used across POS checkout, invoices, and repair ticket settlement."
         action={
-          <Button icon="plus" onClick={openCreateModal} disabled={offline.status === "offline"}>
+          <Button icon="plus" onClick={openCreateModal}>
             New payment type
           </Button>
         }
@@ -243,9 +249,9 @@ export function PaymentTypesPage() {
       )}
 
       {offline.status === "offline" && (
-        <div className="form-error" style={{ marginBottom: "16px" }}>
-          You are currently offline. Payment type management requires an active connection.
-        </div>
+        <p className="notice" role="status">
+          You are offline. Changes are saved on this device and sent when you reconnect.
+        </p>
       )}
 
       <section className="stats-grid">
@@ -344,11 +350,7 @@ export function PaymentTypesPage() {
                   Clear filters
                 </Button>
               ) : (
-                <Button
-                  icon="plus"
-                  onClick={openCreateModal}
-                  disabled={offline.status === "offline"}
-                >
+                <Button icon="plus" onClick={openCreateModal}>
                   Add payment type
                 </Button>
               )
@@ -451,7 +453,6 @@ export function PaymentTypesPage() {
                           type="button"
                           variant="secondary"
                           onClick={() => openEditModal(item)}
-                          disabled={offline.status === "offline"}
                         >
                           Edit
                         </Button>
@@ -463,7 +464,6 @@ export function PaymentTypesPage() {
                             setDeleting(item);
                             setDeleteError("");
                           }}
-                          disabled={offline.status === "offline"}
                         >
                           <Icon name="trash" size={15} />
                         </button>
@@ -512,6 +512,7 @@ export function PaymentTypesPage() {
                 name="name"
                 maxLength={255}
                 defaultValue={editing?.name ?? ""}
+                data-taken={takenValues(paymentTypes.data, (item) => item.name, editing?.id)}
                 placeholder="e.g. Cash USD, Card Terminal, KBZPay QR"
                 required
                 autoFocus
@@ -522,11 +523,7 @@ export function PaymentTypesPage() {
               label="Category"
               hint="Controls how payments are classified in transaction history and reports."
             >
-              <select
-                name="category_code"
-                defaultValue={editing?.category_code ?? "CASH"}
-                required
-              >
+              <select name="category_code" defaultValue={editing?.category_code ?? "CASH"} required>
                 {categories.data.length > 0 ? (
                   categories.data.map((cat) => (
                     <option key={cat.code} value={cat.code}>
@@ -582,7 +579,7 @@ export function PaymentTypesPage() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy || offline.status === "offline"}>
+              <Button type="submit" disabled={busy}>
                 {busy ? "Saving…" : editing ? "Save changes" : "Create payment type"}
               </Button>
             </div>
@@ -649,4 +646,3 @@ export function PaymentTypesPage() {
     </>
   );
 }
-

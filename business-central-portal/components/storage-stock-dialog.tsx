@@ -25,11 +25,12 @@ export function StorageStockDialog({
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 }) {
-  const { isMerchant } = useAuth();
+  const { isMerchant, can } = useAuth();
+  const canReceive = isMerchant || can("tenant.write");
   const offline = useOffline();
   const { currentShop } = useShop();
   const locations = useResource<Location>(
-    isMerchant ? "/inventory/locations?page_index=0&page_size=100" : "",
+    canReceive ? "/inventory/locations?page_index=0&page_size=100" : "",
     undefined,
     true,
   );
@@ -37,13 +38,15 @@ export function StorageStockDialog({
   const pendingRequest = useRef<{ body: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [action, setAction] = useState<"increase" | "reduce">(initialAction ?? "increase");
+  const [action, setAction] = useState<"increase" | "reduce">(
+    isMerchant ? (initialAction ?? "increase") : "increase",
+  );
   const adjusting = initialAction === undefined;
   const increasing = action === "increase";
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!isMerchant || busy) return;
+    if (!canReceive || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -120,11 +123,19 @@ export function StorageStockDialog({
     }
   }
 
-  if (!isMerchant) return null;
+  if (!canReceive) return null;
   return (
     <Modal
       open
-      title={adjusting ? "Adjust stock" : increasing ? "Increase stock" : "Reduce stock"}
+      title={
+        !isMerchant
+          ? "Stock in"
+          : adjusting
+            ? "Adjust stock"
+            : increasing
+              ? "Increase stock"
+              : "Reduce stock"
+      }
       description={`${item.product_name} · ${item.variant_name}. Total stock: ${formatQuantity(item.stock_count)} ${item.unit}.`}
       onClose={() => {
         if (!busy) onClose();
@@ -132,7 +143,7 @@ export function StorageStockDialog({
     >
       <Form onSubmit={save}>
         <div className="form-grid">
-          {adjusting && (
+          {isMerchant && adjusting && (
             <div className="wide">
               <Field label="Stock adjustment">
                 <select
@@ -157,10 +168,16 @@ export function StorageStockDialog({
               required
               min={item.allows_decimal === false ? 1 : 0.000001}
               step={item.allows_decimal === false ? 1 : 0.000001}
+              max={increasing ? undefined : Number(item.stock_count)}
               autoFocus
             />
           </Field>
-          {increasing ? (
+          {!isMerchant ? (
+            <p className="muted-text wide">
+              The latest cost is used. An item that has never had a cost must be received by the
+              owner first.
+            </p>
+          ) : increasing ? (
             <Field
               label="Original price per unit"
               hint="Leave blank to reuse the latest receipt cost or product original price. Enter a cost for the first receipt when none is configured."
