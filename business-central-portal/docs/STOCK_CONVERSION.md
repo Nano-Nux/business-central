@@ -45,8 +45,9 @@ from main navigation and landing-page choices in Nano and Mini.
 
 The embedded mobile portal shares this UI. Native temporary-offline and
 FULLY_OFFLINE conversion remain pending; this refactor adds no backend API or
-schema changes and does not add native networking or synchronization. Pack-size
-saving and stock conversion require connectivity.
+schema changes and does not add native networking or synchronization. While offline the
+portal keeps pack-size changes and conversions on the device and sends them on
+reconnect; a new pack size carries an ID made on the device.
 
 Acceptance: `e2e/stock-conversions.spec.ts` exercises all four modes at desktop
 and mobile widths, option creation, same-product selections, later product pages,

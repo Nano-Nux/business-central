@@ -377,17 +377,19 @@ test.describe("phone interactions", () => {
     ]);
     await page.goto("/pos");
 
+    // A variant is sold under its product's name, so that two "Blue" options differ.
+    const name = "Phone cases · Blue phone case";
     const product = page.locator(".product-tile").filter({ hasText: "Blue phone case" });
-    const quantity = product.getByLabel("Blue phone case quantity in cart");
+    const quantity = product.getByLabel(`${name} quantity in cart`);
     await expect(quantity).toHaveText("0");
 
-    await product.getByRole("button", { name: "Add Blue phone case to cart" }).click();
-    await product.getByRole("button", { name: "Add Blue phone case to cart" }).click();
+    await product.getByRole("button", { name: `Add ${name} to cart` }).click();
+    await product.getByRole("button", { name: `Add ${name} to cart` }).click();
     await expect(quantity).toHaveText("2");
 
-    await product.getByRole("button", { name: "Decrease Blue phone case quantity" }).click();
+    await product.getByRole("button", { name: `Decrease ${name} quantity` }).click();
     await expect(quantity).toHaveText("1");
-    await product.getByRole("button", { name: "Increase Blue phone case quantity" }).click();
+    await product.getByRole("button", { name: `Increase ${name} quantity` }).click();
     await expect(quantity).toHaveText("2");
   });
 
@@ -584,6 +586,7 @@ test.describe("phone interactions", () => {
           (cell) => getComputedStyle(cell, "::before").content !== "none",
         ).length,
         metricCount: metricCells.length,
+        metaCount: cells.filter((cell) => cell.dataset.mobileKind === "meta").length,
         actionHeight: Math.max(
           0,
           ...Array.from(element.querySelectorAll("button")).map(
@@ -593,11 +596,15 @@ test.describe("phone interactions", () => {
         overflow: tableRow.closest("table")!.scrollWidth - tableRow.closest("table")!.clientWidth,
       };
     });
-    expect(storageLayout.primaryLabel).toBe("Product variant");
-    expect(storageLayout.visibleCaptions).toBe(storageLayout.metricCount);
-    expect(storageLayout.visibleCaptions).toBeLessThan(storageLayout.cellCount / 2);
+    expect(storageLayout.primaryLabel).toBe("Product item");
+    // Storage cards also name their text values, such as brand, unit and dates.
+    expect(storageLayout.visibleCaptions).toBe(
+      storageLayout.metricCount + storageLayout.metaCount,
+    );
+    expect(storageLayout.visibleCaptions).toBeLessThan(storageLayout.cellCount);
     // Storage now includes a separate row of touch-sized stock actions.
-    expect(storageLayout.height - storageLayout.actionHeight).toBeLessThan(300);
+    // The captions on those text values add about one line to the card.
+    expect(storageLayout.height - storageLayout.actionHeight).toBeLessThan(340);
     expect(storageLayout.overflow).toBe(0);
   });
 

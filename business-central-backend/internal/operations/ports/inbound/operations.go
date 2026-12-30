@@ -20,6 +20,7 @@ type Operations interface {
 	UpdatePriceList(context.Context, *authdto.Claims, string, operationsdto.PriceListRequest) (operationsdto.PriceList, error)
 	DeletePriceList(context.Context, *authdto.Claims, string) error
 	ListPrices(context.Context, *authdto.Claims, string, string) ([]operationsdto.ProductPrice, error)
+	ListPricesPage(context.Context, *authdto.Claims, string, string, app.ListQuery) ([]operationsdto.ProductPrice, int, error)
 	UpsertPrice(context.Context, *authdto.Claims, operationsdto.ProductPriceRequest) (operationsdto.ProductPrice, error)
 	DeletePrice(context.Context, *authdto.Claims, operationsdto.ProductPriceRequest) error
 	ListPromotions(context.Context, *authdto.Claims) ([]operationsdto.Promotion, error)
@@ -33,11 +34,15 @@ type Operations interface {
 	ListPromotionProducts(context.Context, *authdto.Claims, string) ([]operationsdto.PromotionProduct, error)
 	RemovePromotionProduct(context.Context, *authdto.Claims, string) error
 	ListMovements(ctx context.Context, actor *authdto.Claims, shopID string) ([]operationsdto.Movement, error)
+	ListMovementsPage(context.Context, *authdto.Claims, string, app.ListQuery) ([]operationsdto.Movement, int, error)
 	ListStockAssets(ctx context.Context, actor *authdto.Claims, shopID string) ([]operationsdto.StockAsset, error)
 	ListStorage(ctx context.Context, actor *authdto.Claims, shopID string) ([]operationsdto.StorageItem, error)
+	ListStoragePage(context.Context, *authdto.Claims, string, app.ListQuery) ([]operationsdto.StorageItem, int, error)
 	GetMovementDetail(context.Context, *authdto.Claims, string) (operationsdto.StockMovementDetail, error)
+	GetMovementDetails(context.Context, *authdto.Claims, []string) ([]operationsdto.StockMovementDetail, error)
 	ListTransactionHistory(context.Context, *authdto.Claims, app.ListQuery) ([]operationsdto.TransactionHistoryEntry, int, error)
 	GetTransactionHistoryDetail(context.Context, *authdto.Claims, string) (operationsdto.TransactionHistoryDetail, error)
+	GetTransactionHistoryDetails(context.Context, *authdto.Claims, []string) ([]operationsdto.TransactionHistoryDetail, error)
 	ListReceivableLines(context.Context, *authdto.Claims, string) ([]operationsdto.ReceivableLine, error)
 	StockIn(context.Context, *authdto.Claims, operationsdto.StockInRequest) (operationsdto.Movement, error)
 	StockOut(context.Context, *authdto.Claims, operationsdto.StockOutRequest) (operationsdto.Movement, error)

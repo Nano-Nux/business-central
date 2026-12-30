@@ -297,16 +297,22 @@ for (const mode of ["NANO", "MINI", "SIMPLE", "COMPLEX"]) {
       await page.getByLabel("Smaller units inside one larger pack", { exact: true }).fill("30");
       await expect(page.getByText("1 Large pack = 30 Small packet", { exact: true })).toBeVisible();
       await page.getByRole("button", { name: "Save pack size", exact: true }).click();
-      await expect(page.getByLabel("Pack size", { exact: true })).toHaveValue(rule.id);
-      expect(calls.find((call) => call.path === "/inventory/stock-conversion-rules")?.body).toEqual(
+      // The device names a new pack size, so that sending it twice cannot create it twice.
+      const savedPack = () =>
+        calls.find((call) => call.path === "/inventory/stock-conversion-rules")?.body;
+      await expect.poll(savedPack).toBeTruthy();
+      const packId = String(savedPack()?.id);
+      await expect(page.getByLabel("Pack size", { exact: true })).toHaveValue(packId);
+      expect(savedPack()).toEqual(
         {
+          id: expect.any(String),
           source_variant_id: sourceId,
           destination_variant_id: destinationId,
           destination_quantity: 30,
           is_active: true,
         },
       );
-      await expect(page.getByLabel("Pack size", { exact: true })).toHaveValue(rule.id);
+      await expect(page.getByLabel("Pack size", { exact: true })).toHaveValue(packId);
       await expect(page.getByLabel("Stock location", { exact: true })).toHaveCount(0);
       await page.getByLabel("Packs to break", { exact: true }).fill("2");
       const confirm = page.getByRole("button", { name: "Confirm stock conversion", exact: true });
@@ -439,7 +445,7 @@ test("read-only users cannot create options or convert", async ({ page }) => {
   ).toBeDisabled();
 });
 
-test("changing products clears pack options and offline disables mutations", async ({
+test("changing products clears pack options and offline changes wait on the device", async ({
   page,
   context,
 }) => {
@@ -463,16 +469,17 @@ test("changing products clears pack options and offline disables mutations", asy
   await context.setOffline(true);
   await expect(
     page.getByText(
-      "Connect to set pack sizes or convert stock. Saved information can still be viewed.",
+      "You are offline. Pack sizes and conversions are sent when you reconnect.",
       { exact: true },
     ),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Add sellable option", exact: true }),
   ).toBeDisabled();
+  await page.getByRole("button", { name: "Confirm stock conversion", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Confirm stock conversion", exact: true }),
-  ).toBeDisabled();
+    page.getByText("Saved on this device; stock changes after it is sent.", { exact: false }),
+  ).toBeVisible();
   expect(calls.filter((call) => call.path === "/inventory/stock-conversions")).toHaveLength(0);
 });
 

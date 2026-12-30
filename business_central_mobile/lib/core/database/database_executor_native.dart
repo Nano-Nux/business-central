@@ -20,6 +20,9 @@ QueryExecutor openDatabaseExecutor({String? encryptionKey}) {
           // A closing app can briefly still hold the file when it is reopened.
           rawDatabase.execute('PRAGMA busy_timeout = 10000;');
           rawDatabase.execute('PRAGMA foreign_keys = ON;');
+          // Saves need fewer disk writes and no longer block reads. The default
+          // synchronous mode stays, so a confirmed sale survives a power loss.
+          rawDatabase.execute('PRAGMA journal_mode = WAL;');
         },
       );
     }),

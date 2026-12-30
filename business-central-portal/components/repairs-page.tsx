@@ -1479,14 +1479,17 @@ export function RepairsPage() {
     10,
     `${repairQuery}|${repairFilter}|${repairSort}`,
   );
+  const [open, setOpen] = useState(false);
+  const [partOpen, setPartOpen] = useState(false);
   const repairDevices = useResource<RepairDevice>("/repairs/devices?page_index=0&page_size=200");
+  // Lists that only the forms show are read when a form opens.
   const issuePresets = useResource<RepairPreset>(
-    currentShop
+    open && currentShop
       ? `/repairs/presets?shop_id=${encodeURIComponent(currentShop.id)}&preset_type=ISSUE&page_index=0&page_size=200`
       : "",
   );
   const conditionPresets = useResource<RepairPreset>(
-    currentShop
+    open && currentShop
       ? `/repairs/presets?shop_id=${encodeURIComponent(currentShop.id)}&preset_type=CONDITION&page_index=0&page_size=200`
       : "",
   );
@@ -1525,9 +1528,12 @@ export function RepairsPage() {
       (location) => location.id === asset.location_id && location.shop_id === currentShop?.id,
     ),
   );
-  const brands = useResource<Brand>("/catalog/brands?page_index=0&page_size=200");
+  const brands = useResource<Brand>(
+    open ? "/catalog/brands?page_index=0&page_size=200" : "",
+  );
   const promotions = useResource<Promotion>(
-    "/promotions?page_index=0&page_size=100&filter=is_active:true",
+    // The stock item dialog offers promotions too.
+    open || partOpen ? "/promotions?page_index=0&page_size=100&filter=is_active:true" : "",
   );
   const paymentTypes = useResource<PaymentType>("/payment-types?active_only=true");
   const usablePaymentTypes = useMemo(() => {
@@ -1576,14 +1582,12 @@ export function RepairsPage() {
   const isSimple = posMode === "SIMPLE" || posMode === "NANO";
   const isComplex = posMode === "COMPLEX";
 
-  const [open, setOpen] = useState(false);
   const [details, setDetails] = useState<RepairOrder | null>(null);
   const [selected, setSelected] = useState<RepairOrder | null>(null);
   const [partWorkItemId, setPartWorkItemId] = useState("");
   const [partVariantId, setPartVariantId] = useState("");
   const [partCommandKey, setPartCommandKey] = useState("");
   const [partAssetIds, setPartAssetIds] = useState<Record<string, string>>({});
-  const [partOpen, setPartOpen] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState("UNPAID");
   const [depositAmount, setDepositAmount] = useState("0");
   const [partSource, setPartSource] = useState("NONE");

@@ -73,11 +73,21 @@ const SHELL_ASSETS = [
   "/nanonux_business_central_icon.png",
 ];
 
+// A few at a time, so the open screen keeps its share of a slow connection.
+async function inParallel(items, work) {
+  const queue = [...items];
+  await Promise.all(
+    Array.from({ length: 3 }, async () => {
+      while (queue.length > 0) await work(queue.shift());
+    }),
+  );
+}
+
 async function precacheShell() {
   const cache = await caches.open(CACHE);
   await cache.addAll(SHELL_ASSETS);
   const discoveredAssets = new Set();
-  for (const page of SHELL_PAGES) {
+  const savePage = async (page) => {
     const response = await fetch(page, { cache: "no-store" });
     if (!response.ok) throw new Error(`Could not precache ${page}.`);
     // A saved redirect has to stay a redirect, or the browser refuses it.
@@ -86,13 +96,15 @@ async function precacheShell() {
     for (const match of html.matchAll(/["'](\/_next\/static\/[^"']+)["']/g)) {
       discoveredAssets.add(match[1].replaceAll("&amp;", "&"));
     }
-  }
-  await Promise.all(
-    [...discoveredAssets].map(async (asset) => {
-      const response = await fetch(asset, { cache: "no-store" });
-      if (response.ok) await cache.put(asset, response);
-    }),
-  );
+  };
+  await inParallel(SHELL_PAGES, savePage);
+  // The name of these files changes with their content, so a copy that this
+  // browser already downloaded for the open page is always the right one.
+  await inParallel([...discoveredAssets], async (asset) => {
+    if (await cache.match(asset)) return;
+    const response = await fetch(asset);
+    if (response.ok) await cache.put(asset, response);
+  });
 }
 
 self.addEventListener("install", (event) => {

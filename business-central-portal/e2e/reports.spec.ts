@@ -90,7 +90,8 @@ async function setup(page: Page, mode = "NANO", repair = false, staff = false) {
           gross_margin_percent: "50",
         };
       if (path === "/reports/sales-by-day") {
-        const size = Number(url.searchParams.get("page_size"));
+        // The server may give fewer rows than asked for; every page must still be read.
+        const size = Math.min(100, Number(url.searchParams.get("page_size")));
         const index = Number(url.searchParams.get("page_index"));
         total = selected.length;
         totalPages = Math.ceil(total / size);

@@ -2,6 +2,22 @@
 
 This is the chronological record of meaningful repository and feature changes. Use project-level `IMPLEMENTATION_STATUS.md` for current state and this file for history.
 
+## 2026-12-30
+
+- One-call loading and changes from other devices. **Migration `0063_data_change_counters` is new**; release the backend first. Older apps keep working: no existing call or field changed.
+  - **Products and stock:** `GET /catalog/shared-list` answers products, variants, sale items, stock rows and serialized items of a shop together, with a fingerprint that returns "not modified". The portal keeps one copy for all screens, pages and searches it on the device, and shows it at once.
+  - **Change check:** `GET /changes` answers one version per data set. Database triggers count every write, so no write path is missed. The portal asks about every 20 seconds while visible, on return, after its own save and before payment, and reloads only what changed. Open sale and stock movement pages update too, without closing a form.
+  - **Small lists and repair tickets:** `GET /batch` runs up to 40 list reads in one call, each with its own permission check. Categories, brands, units, payment types and similar lists, the customer list, and the eight lists of a repair ticket use it. Lists that only the new-ticket form shows load when the form opens.
+  - **History:** `GET /transaction-history-details` and `GET /inventory/movement-details` read up to 50 records at once, with the same queries as the single reads. The offline download uses them, the invoice list and the customer list instead of one call per record. Searches on Storage and Transaction history wait 300 ms after typing stops.
+  - **Fewer database queries:** variant images, user roles and sale quote lines are read with one query instead of one per row.
+  - **Fixed:** on phones the top bar squeezed the sync status to nothing when "Review sync" and the offline button were both shown.
+
+- Speed of the backend, portal, and mobile app. No database migration is needed.
+  - **Backend:** statements that belong together travel to the database in one message, so a request waits for a remote database far less often. Product, customer, price, stock, and movement lists read only the requested page. `page_size` may be up to 500 (was 100).
+  - **Portal loading:** renewing a session or a synchronization without changes no longer reloads every list. The workspace opens with the saved merchant and shop settings while the current ones are requested.
+  - **Offline copy:** the download for offline use waits while a screen is loading and reads each list once. Details of a product, customer, sale, or repair are read again when its row in a list changed, and all of them every 4 hours (was every 15 minutes).
+  - **Mobile app:** it checks its packaged files only once per version, keeps compiled screens between launches, and loads the first screen before the others. The local database uses write-ahead logging. The app must be built again with the current portal bundle.
+
 ## 2026-12-29
 
 - **Staff can stock in, in all four modes.** Storage has a Stock in button for them, with no cost field; the latest cost applies. Removing stock, serialized receipts and naming costs stay with the owner.

@@ -10,6 +10,7 @@ import { Icon } from "./icons";
 import { Button, EmptyState, Loading, PageHeader, Pagination, StatusBadge } from "./ui";
 import { useAuth } from "@/lib/auth";
 import { useShop } from "@/lib/shop";
+import { useSettled } from "@/lib/use-settled";
 import { useResource } from "@/lib/use-resource";
 import { formatMoney } from "@/lib/currency";
 import { formatShopDateTime } from "@/lib/date-time";
@@ -85,13 +86,14 @@ export function TransactionHistoryPage() {
   const activeFilters = Object.values(columnFilters).filter((value) => value?.trim()).length;
   const pageSize = 10;
   const shopId = currentShop?.id;
+  const settledSearch = useSettled(search.trim());
   const path = useMemo(() => {
     if (!shopId) return "";
     const params = new URLSearchParams({
       page_index: "0",
       page_size: "100",
     });
-    if (search.trim()) params.set("query", search.trim());
+    if (settledSearch) params.set("query", settledSearch);
     const filters: string[] = ["event_type:TRANSACTION"];
     const date = filterDate(range);
     if (date) {
@@ -100,8 +102,8 @@ export function TransactionHistoryPage() {
     if (shopId) filters.push(`shop_id:${shopId}`);
     if (filters.length) params.set("filter", filters.join(","));
     return `/transaction-history?${params.toString()}`;
-  }, [range, search, shopId]);
-  const cacheKey = `transaction-history:orders:all:${shopId ?? "none"}:${range}:${search.trim()}`;
+  }, [range, settledSearch, shopId]);
+  const cacheKey = `transaction-history:orders:all:${shopId ?? "none"}:${range}:${settledSearch}`;
   const { data, loading, error } = useResource<TransactionHistoryEntry>(path, cacheKey, true);
   const filteredData = useMemo(
     () => data.filter((item) => item.event_type === "TRANSACTION"),

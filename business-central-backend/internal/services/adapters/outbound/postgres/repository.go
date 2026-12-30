@@ -81,22 +81,25 @@ func addFilter(where string, args []any, expr string, value any) (string, []any)
 	return where + fmt.Sprintf(" AND "+expr, len(args)), args
 }
 func listRows[T any](ctx context.Context, pool *pgxpool.Pool, prefix, countSQL, dataSQL string, args []any, q app.ListQuery, scan func(pgx.Rows) (T, error)) ([]T, int, error) {
-	tx, err := pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, pool, fmt.Sprint(args[0]), fmt.Sprint(args[1]))
 	if err != nil {
 		return nil, 0, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.auth_mode','',true),set_config('app.user_id',$1,true),set_config('app.merchant_id',$2,true)", args[0], args[1]); err != nil {
-		return nil, 0, err
-	}
-	var total int
-	if err := tx.QueryRow(ctx, prefix+countSQL, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
 	dataArgs := append([]any{}, args...)
 	dataSQL += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(dataArgs)+1, len(dataArgs)+2)
 	dataArgs = append(dataArgs, q.PageSize, q.PageIndex*q.PageSize)
-	rows, err := tx.Query(ctx, prefix+dataSQL, dataArgs...)
+	// The count and the rows are asked for together, in one round trip.
+	batch := &pgx.Batch{}
+	batch.Queue(prefix+countSQL, args...)
+	batch.Queue(prefix+dataSQL, dataArgs...)
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	var total int
+	if err := results.QueryRow().Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := results.Query()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -110,6 +113,9 @@ func listRows[T any](ctx context.Context, pool *pgxpool.Pool, prefix, countSQL, 
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := results.Close(); err != nil {
 		return nil, 0, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -164,14 +170,11 @@ func write[T any](ctx context.Context, pool *pgxpool.Pool, claims *authdto.Claim
 	if tx, ok := ctx.Value(transactionContextKey{}).(pgx.Tx); ok {
 		return fn(tx)
 	}
-	tx, err := pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT set_config('app.auth_mode','',true),set_config('app.user_id',$1,true),set_config('app.merchant_id',$2,true)", claims.IdentityID, claims.MerchantID); err != nil {
-		return zero, err
-	}
 	result, err := fn(tx)
 	if err != nil {
 		return zero, err
@@ -199,14 +202,11 @@ func writeIdempotent[T any](ctx context.Context, pool *pgxpool.Pool, claims *aut
 		return zero, err
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(body))
-	tx, err := pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT set_config('app.auth_mode','',true),set_config('app.user_id',$1,true),set_config('app.merchant_id',$2,true)", claims.IdentityID, claims.MerchantID); err != nil {
-		return zero, err
-	}
 	var inserted bool
 	err = tx.QueryRow(ctx, `INSERT INTO idempotency_keys(merchant_id,scope,idempotency_key,status,response_body,expires_at) VALUES($1,$2,$3,'PROCESSING',jsonb_build_object('request_hash',$4::text),now()+interval '24 hours') ON CONFLICT(merchant_id,scope,idempotency_key) DO NOTHING RETURNING true`, claims.MerchantID, scope, key, hash).Scan(&inserted)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

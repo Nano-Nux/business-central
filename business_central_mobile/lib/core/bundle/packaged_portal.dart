@@ -19,6 +19,29 @@ class PackagedPortal {
   /// In-app updates. Null in FULLY_OFFLINE, which never contacts a backend.
   static PortalUpdateService? get updates => _updates;
 
+  static const _parallelWrites = 8;
+
+  static Future<void> _installAsset(
+    String prefix,
+    String name,
+    Directory directory,
+  ) async {
+    if (name.startsWith('/') || name.contains('..') || name.contains('\\')) {
+      throw const FormatException('Invalid packaged portal asset path.');
+    }
+    final data = await rootBundle.load('$prefix$name');
+    final file = File('${directory.path}/$name');
+    // A file that was cut short when the app closed has to be written again.
+    if (await file.exists() && await file.length() == data.lengthInBytes) {
+      return;
+    }
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(
+      data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+      flush: true,
+    );
+  }
+
   static Future<String> start(AppConfiguration configuration) async {
     const prefix = 'assets/portal/';
     final manifestText = await rootBundle.loadString('${prefix}manifest.json');
@@ -26,19 +49,18 @@ class PackagedPortal {
     final support = await getApplicationSupportDirectory();
     final root = Directory('${support.path}/portal');
     final directory = Directory('${root.path}/${manifest['version']}');
-    await directory.create(recursive: true);
-    for (final name in (manifest['files'] as List).cast<String>()) {
-      if (name.startsWith('/') || name.contains('..') || name.contains('\\')) {
-        throw const FormatException('Invalid packaged portal asset path.');
+    // Written last, so later launches need not look at every file again.
+    final installed = File('${directory.path}/.installed');
+    if (!await installed.exists()) {
+      await directory.create(recursive: true);
+      final names = (manifest['files'] as List).cast<String>();
+      for (var start = 0; start < names.length; start += _parallelWrites) {
+        await Future.wait([
+          for (final name in names.skip(start).take(_parallelWrites))
+            _installAsset(prefix, name, directory),
+        ]);
       }
-      final file = File('${directory.path}/$name');
-      if (await file.exists()) continue;
-      final data = await rootBundle.load('$prefix$name');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        flush: true,
-      );
+      await installed.writeAsString('', flush: true);
     }
     final dio = Dio(
       BaseOptions(

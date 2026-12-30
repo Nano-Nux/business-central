@@ -183,6 +183,17 @@ void main() {
 
       final body = await response.transform(SystemEncoding().decoder).join();
       expect(body, contains('Offline Portal'));
+      // Pages are always checked again; hashed build files may be kept.
+      expect(response.headers.value('cache-control'), 'no-cache');
+      final script = await File(
+        '${tempDir.path}/assets/index-abc.js',
+      ).create(recursive: true);
+      await script.writeAsString('1');
+      final asset = await (await httpClient.getUrl(
+        Uri.parse('$serverUrl/assets/index-abc.js'),
+      )).close();
+      expect(asset.headers.value('cache-control'), contains('immutable'));
+      await asset.drain<void>();
       httpClient.close();
     } finally {
       await manager.stopLocalServer();

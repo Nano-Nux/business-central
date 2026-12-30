@@ -602,3 +602,21 @@ canvas {
     grid-template-columns: 1fr;
   }
 }
+
+/* On a phone the "Review sync" button leaves no room for the status words. Keep
+   the coloured dot, and keep the words for screen readers. */
+@media (max-width: 640px) {
+  .topbar:has(.sync-alert) .topbar-context {
+    position: relative;
+    flex: 1 0 auto;
+    min-width: 0;
+  }
+  .topbar:has(.sync-alert) .topbar-context > :not(.live-dot) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

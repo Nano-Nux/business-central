@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { formatMoney, formatQuantity } from "@/lib/currency";
 import { projectStorageStock } from "@/lib/offline-stock";
+import { stockByProduct } from "@/lib/product-stock";
 import { useShop } from "@/lib/shop";
 import { useResource } from "@/lib/use-resource";
-import type { Product, StorageItem, Variant } from "@/lib/types";
+import type { Product, StorageItem } from "@/lib/types";
 import { Badge, EmptyState, Loading, Pagination, useListPagination } from "./ui";
 import { RowActionsMenu } from "./row-actions-menu";
 import { StorageStockDialog } from "./storage-stock-dialog";
@@ -20,17 +21,10 @@ type Actions = {
 };
 
 type StockItem = ReturnType<typeof projectStorageStock>[number];
-type StockSnapshot = {
-  items: StockItem[];
-  loading: boolean;
-  error: string;
-  reload: () => Promise<void>;
-};
 type ColumnKey =
   | "product"
   | "brand"
   | "category"
-  | "variant"
   | "unit"
   | "stock"
   | "sell"
@@ -42,8 +36,7 @@ type ColumnKey =
 const columns: { key: ColumnKey; label: string; merchantOnly?: boolean }[] = [
   { key: "product", label: "Product" },
   { key: "brand", label: "Brand" },
-  { key: "category", label: "Classification" },
-  { key: "variant", label: "Product variant" },
+  { key: "category", label: "Category" },
   { key: "unit", label: "Unit" },
   { key: "stock", label: "Stock count" },
   { key: "sell", label: "RETAIL sell price" },
@@ -54,54 +47,7 @@ const columns: { key: ColumnKey; label: string; merchantOnly?: boolean }[] = [
   { key: "manufacture", label: "Manufacture date" },
 ];
 
-function ProductStockLoader({
-  product,
-  shopID,
-  onLoaded,
-}: {
-  product: Product;
-  shopID: string;
-  onLoaded: (id: string, snapshot: StockSnapshot) => void;
-}) {
-  const offline = useOffline();
-  const variants = useResource<Variant>(
-    `/catalog/products/${product.id}/variants?page_index=0&page_size=100`,
-    undefined,
-    true,
-  );
-  const params = new URLSearchParams({
-    page_index: "0",
-    page_size: "100",
-    filter: `product_name:${product.name}`,
-    shop_id: shopID,
-  });
-  const storage = useResource<StorageItem>(`/inventory/storage?${params}`, undefined, true);
-  const snapshot = useMemo<StockSnapshot>(() => {
-    const variantIDs = new Set(variants.data.map((variant) => variant.id));
-    return {
-      items: projectStorageStock(storage.data, offline.operations, shopID).filter((item) =>
-        variantIDs.has(item.id),
-      ),
-      loading: variants.loading || storage.loading,
-      error: variants.error || storage.error,
-      reload: storage.reload,
-    };
-  }, [
-    variants.data,
-    variants.loading,
-    variants.error,
-    storage.data,
-    storage.loading,
-    storage.error,
-    storage.reload,
-    offline.operations,
-    shopID,
-  ]);
-  useEffect(() => {
-    onLoaded(product.id, snapshot);
-  }, [onLoaded, product.id, snapshot]);
-  return null;
-}
+const UNCATEGORIZED = "uncategorized";
 
 function ProductStockRow({
   product,
@@ -149,7 +95,6 @@ function ProductStockRow({
           <span>{item?.catalog || category || "Uncategorized"}</span>
         </div>
       </td>
-      <td>{item?.variant_name || "—"}</td>
       <td>{item?.unit || "—"}</td>
       <td>
         {loading
@@ -206,6 +151,7 @@ export function NanoProductsTable({
   brandMap,
   categoryLabels,
   resetKey,
+  stockVersion,
   ...actions
 }: Actions & {
   products: Product[];
@@ -215,6 +161,8 @@ export function NanoProductsTable({
   brandMap: Map<string, string>;
   categoryLabels: Map<string, string>;
   resetKey: string;
+  /** Raised after a change that the stock list has to show. */
+  stockVersion: number;
 }) {
   const { isMerchant, merchant } = useAuth();
   const [filters, setFilters] = useState<Partial<Record<ColumnKey, string>>>({});
@@ -224,30 +172,53 @@ export function NanoProductsTable({
     setFilters((current) => ({ ...current, [key]: value }));
     setFilterRevision((current) => current + 1);
   }
-  const [snapshots, setSnapshots] = useState<Record<string, StockSnapshot>>({});
-  const [editing, setEditing] = useState<{ item: StockItem; reload: () => Promise<void> } | null>(
-    null,
-  );
+  const [editing, setEditing] = useState<StockItem | null>(null);
   const [notice, setNotice] = useState("");
-  const onLoaded = useCallback((id: string, snapshot: StockSnapshot) => {
-    setSnapshots((current) =>
-      current[id] === snapshot ? current : { ...current, [id]: snapshot },
-    );
-  }, []);
+  // One list holds the stock of every product. Searching and filtering then need
+  // no new request, and saving a product reads it again only once.
+  const storage = useResource<StorageItem>(
+    currentShop
+      ? `/inventory/storage?${new URLSearchParams({
+          page_index: "0",
+          page_size: "500",
+          shop_id: currentShop.id,
+        })}`
+      : "",
+  );
+  const reloadStock = storage.reload;
+  useEffect(() => {
+    if (stockVersion) void reloadStock();
+  }, [stockVersion, reloadStock]);
+  const offline = useOffline();
+  const stock = useMemo(
+    () =>
+      stockByProduct(
+        allProducts,
+        projectStorageStock(storage.data, offline.operations, currentShop?.id ?? ""),
+      ),
+    [allProducts, storage.data, offline.operations, currentShop?.id],
+  );
   const visibleColumns = columns.filter((column) => isMerchant || !column.merchantOnly);
+  const categoryOptions = [...categoryLabels].sort((a, b) => a[1].localeCompare(b[1]));
+  // A parent category also covers the products of its subcategories.
+  function inCategory(product: Product, selected?: string) {
+    if (!selected) return true;
+    if (selected === UNCATEGORIZED) return !product.category_ids.length;
+    const parent = categoryLabels.get(selected);
+    return product.category_ids.some(
+      (id) => id === selected || categoryLabels.get(id)?.startsWith(`${parent} / `),
+    );
+  }
   const rows = products
     .flatMap((product) => {
-      const snapshot = snapshots[product.id];
-      const items: (StockItem | null)[] =
-        !snapshot || snapshot.loading || snapshot.error || !snapshot.items.length
-          ? [null]
-          : snapshot.items;
+      const found = storage.loading || storage.error ? undefined : stock.get(product.id);
+      const items: (StockItem | null)[] = found ?? [null];
       const brand = product.brand_id ? brandMap.get(product.brand_id) : undefined;
       const category = product.category_ids
         .map((id) => categoryLabels.get(id))
         .filter(Boolean)
         .join(" / ");
-      return items.map((item) => ({ product, item, brand, category, snapshot }));
+      return items.map((item) => ({ product, item, brand, category }));
     })
     .filter(({ product, item, brand, category }) => {
       const money = (value?: string) =>
@@ -258,7 +229,6 @@ export function NanoProductsTable({
         product: `${product.name} ${product.barcode || ""} ${product.description || ""}`,
         brand: item?.brand || brand || "\u2014",
         category: item?.catalog || category || "Uncategorized",
-        variant: item?.variant_name || "\u2014",
         unit: item?.unit || "\u2014",
         stock: item
           ? item.is_stock_tracked === false
@@ -273,6 +243,7 @@ export function NanoProductsTable({
         manufacture: product.manufacture_date?.slice(0, 10) || "\u2014",
       };
       return visibleColumns.every(({ key }) => {
+        if (key === "category") return inCategory(product, filters.category);
         const filter = filters[key]?.trim().toLowerCase();
         return (
           !filter ||
@@ -285,17 +256,6 @@ export function NanoProductsTable({
   const pagination = useListPagination(rows, 10, `${resetKey}|${filterRevision}`);
   return (
     <>
-      {currentShop &&
-        // Every product keeps its stock loaded, so searching does not fetch it
-        // again and leave the stock filters briefly matching nothing.
-        allProducts.map((product) => (
-          <ProductStockLoader
-            key={`${currentShop.id}:${product.id}`}
-            product={product}
-            shopID={currentShop.id}
-            onLoaded={onLoaded}
-          />
-        ))}
       {currentShop && <p className="muted-text">Stock in {currentShop.name}</p>}
       {notice && (
         <p role="status" className="banner">
@@ -327,6 +287,20 @@ export function NanoProductsTable({
                           <option value="">All statuses</option>
                           <option value="Active">Active</option>
                           <option value="Inactive">Inactive</option>
+                        </select>
+                      ) : key === "category" ? (
+                        <select
+                          aria-label={`Filter ${label}`}
+                          value={filters[key] || ""}
+                          onChange={(event) => updateFilter(key, event.target.value)}
+                        >
+                          <option value="">All categories</option>
+                          {categoryOptions.map(([id, path]) => (
+                            <option key={id} value={id}>
+                              {path}
+                            </option>
+                          ))}
+                          <option value={UNCATEGORIZED}>Uncategorized</option>
                         </select>
                       ) : (
                         <input
@@ -360,17 +334,17 @@ export function NanoProductsTable({
               </tr>
             </thead>
             <tbody>
-              {pagination.pageItems.map(({ product, item, brand, category, snapshot }) => (
+              {pagination.pageItems.map(({ product, item, brand, category }) => (
                 <ProductStockRow
                   key={`${product.id}:${item?.id || "product"}`}
                   product={product}
                   item={item}
                   brand={brand}
                   category={category}
-                  loading={!snapshot || snapshot.loading}
-                  error={snapshot?.error || ""}
+                  loading={Boolean(currentShop) && storage.loading}
+                  error={storage.error}
                   {...actions}
-                  onStock={(item) => setEditing({ item, reload: snapshot!.reload })}
+                  onStock={setEditing}
                 />
               ))}
               {!rows.length && (
@@ -400,12 +374,12 @@ export function NanoProductsTable({
         editing &&
         createPortal(
           <StorageStockDialog
-            item={editing.item}
+            item={editing}
             onClose={() => setEditing(null)}
             onSaved={async (message) => {
               setNotice(message);
               setEditing(null);
-              await editing.reload();
+              await storage.reload();
             }}
           />,
           document.body,

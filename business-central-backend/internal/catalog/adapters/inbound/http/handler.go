@@ -141,6 +141,13 @@ func (h *Handler) listProducts(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if done, err := databasePage(c, listQuery(c), func(q app.ListQuery) ([]catalogdto.Product, int, error) {
+		return h.Catalog.ListProductsPage(ctx, claims(c), shopID, q)
+	}); err != nil {
+		return app.Internal(err)
+	} else if done {
+		return nil
+	}
 	v, err := h.Catalog.ListProducts(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { keepIfEqual } from "./keep-if-equal";
 import { useRouter } from "next/navigation";
 import { api, ApiError, NetworkUnavailableError, post } from "./api";
 import {
@@ -128,10 +129,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     let active = true;
+    let answered = false;
     const scopeKey = `${session.user.merchant_id}:${session.user.membership_id}`;
+    // The workspace opens with the saved settings while the server is asked for
+    // the current ones, so a slow connection does not leave an empty screen.
+    if (!usingFullyOfflineNativeDatabase()) {
+      void getCachedEntities<Merchant>(
+        {
+          merchantId: session.user.merchant_id,
+          membershipId: session.user.membership_id,
+        },
+        "MERCHANT",
+      )
+        .then((cached) => {
+          const saved = cached.find((entry) => entry.entityId === session.user.merchant_id);
+          // A synchronized change may hold only some of the settings.
+          if (!active || answered || saved?.payload.ai_assistant_enabled === undefined) return;
+          if (!saved.payload.pos_complexity_level) return;
+          setMerchant(saved.payload);
+          setMerchantLoadedFor(scopeKey);
+        })
+        .catch(() => undefined);
+    }
     api<Merchant>("/merchant")
       .then((next) => {
-        if (active) setMerchant(next);
+        answered = true;
+        if (active) setMerchant((current) => keepIfEqual(current, next));
         if (session.user.membership_id) {
           void putCachedEntity(
             {
@@ -145,7 +168,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       })
       .catch(async (error) => {
-        if (!(error instanceof NetworkUnavailableError)) return;
+        answered = true;
+        if (!(error instanceof NetworkUnavailableError)) {
+          // The server answered that this workspace is not available.
+          if (active) setMerchant(null);
+          return;
+        }
         const cached = await getCachedEntities<Merchant>(
           {
             merchantId: session.user.merchant_id,
@@ -179,7 +207,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 membershipId: saved.user.membership_id,
               }).catch(() => undefined);
             }
-            setSession((current) => (current ? { ...current, user } : current));
+            setSession((current) =>
+              current ? { ...current, user: keepIfEqual(current.user, user) } : current,
+            );
           })
           .catch((error) => {
             if (error instanceof NetworkUnavailableError) {
@@ -200,7 +230,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const sync = (event: Event) => {
       const next = (event as CustomEvent<Session | null>).detail;
       setMerchant((current) => (next && current?.id === next.user.merchant_id ? current : null));
-      setSession(next);
+      // Renewing the access token must not make every screen load again.
+      setSession((current) =>
+        next && current ? { ...next, user: keepIfEqual(current.user, next.user) } : next,
+      );
       if (!next) {
         if (usesDeviceAccess()) void forgetDeviceAccess().catch(() => undefined);
         router.replace("/login");

@@ -475,6 +475,9 @@ async function applyPushResults(
   let pushed = 0;
   let conflicts = 0;
   let rejected = 0;
+  const earlierRejections = (await listOperations(scope)).filter(
+    (candidate) => candidate.status === "REJECTED",
+  );
   for (const operation of operations) {
     const result = byId.get(operation.operationId);
     if (!result) {
@@ -495,13 +498,12 @@ async function applyPushResults(
         nextRetryAt: undefined,
         lastError: undefined,
       });
-      const supersededRejections = (await listOperations(scope)).filter(
+      const supersededRejections = earlierRejections.filter(
         (candidate) =>
           candidate.operationId !== operation.operationId &&
           candidate.entityType === operation.entityType &&
           candidate.entityId === operation.entityId &&
-          candidate.operationType === operation.operationType &&
-          candidate.status === "REJECTED",
+          candidate.operationType === operation.operationType,
       );
       await Promise.all(
         supersededRejections.map((candidate) =>
@@ -559,6 +561,7 @@ async function applyPushResults(
       continue;
     }
     rejected += 1;
+    earlierRejections.push(operation);
     await updateOperation(operation.operationId, {
       status: "REJECTED",
       nextRetryAt: undefined,
@@ -737,7 +740,7 @@ async function runSync(scope: OfflineScope): Promise<SyncSummary> {
       session_id: handshake.session.id,
       scope: SCOPE,
       after_sequence: checkpoint,
-      limit: 100,
+      limit: 500,
     });
     const changes = page.changes.map((change) => ({
       entityType: change.entity_type,
@@ -748,15 +751,15 @@ async function runSync(scope: OfflineScope): Promise<SyncSummary> {
     }));
     checkpoint = page.next_sequence;
     await applySyncPage(scope, changes, checkpoint);
-    await Promise.all(
-      changes.map((change) =>
-        applyAttributeSyncChange(scope, {
-          entityType: change.entityType,
-          operationType: change.operationType,
-          payload: change.payload,
-        }),
-      ),
-    );
+    // Each change edits the same saved list, so they must not overlap.
+    for (const change of changes) {
+      if (!change.entityType.startsWith("CATALOG_ATTRIBUTE_")) continue;
+      await applyAttributeSyncChange(scope, {
+        entityType: change.entityType,
+        operationType: change.operationType,
+        payload: change.payload,
+      });
+    }
     pulled += changes.length;
     hasMore = page.has_more;
   }

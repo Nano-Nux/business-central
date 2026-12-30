@@ -4,6 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { list, NetworkUnavailableError } from "./api";
 import { useAuth } from "./auth";
 import type { Shop } from "./types";
+import { keepIfEqual } from "./keep-if-equal";
+import { usingFullyOfflineNativeDatabase } from "./native-database";
 import { applyNativeDeliverySettings } from "./native-delivery-settings";
 import {
   getCachedEntities,
@@ -40,9 +42,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState("");
   const [cachedAt, setCachedAt] = useState<string | null>(null);
 
+  const merchantId = user?.merchant_id;
+  const membershipId = user?.membership_id;
+  const assignedShopId = user?.shop_id;
   const scope = useMemo<OfflineScope | null>(
-    () => (user ? { merchantId: user.merchant_id, membershipId: user.membership_id } : null),
-    [user],
+    () => (merchantId && membershipId ? { merchantId, membershipId } : null),
+    [merchantId, membershipId],
   );
   const path = "/shops?page_index=0&page_size=100";
 
@@ -109,42 +114,60 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }, [normalize, scope]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!scope) return;
+    const loadedKey = `${scope.merchantId}:${scope.membershipId}`;
     let active = true;
+    let answered = false;
+    let slowTimer: number | undefined;
+    const show = (items: Shop[]) => {
+      setShops((current) => keepIfEqual(current, items));
+      const next = preferredShopId(items, assignedShopId);
+      setSelectedId(next);
+      setLoadedFor(loadedKey);
+      if (next) localStorage.setItem(SHOP_KEY, next);
+    };
+    // Open with the saved shops while the server is asked for the current ones.
+    if (!usingFullyOfflineNativeDatabase()) {
+      void loadCached()
+        .then((cached) => {
+          if (!active || answered || !cached?.shops.length) return;
+          show(cached.shops);
+          slowTimer = window.setTimeout(() => {
+            if (active && !answered) setCachedAt(cached.cachedAt);
+          }, 3_000);
+        })
+        .catch(() => undefined);
+    }
     list<Shop>(path)
       .then(async (loadedItems) => {
-        const items = await applyNativeDeliverySettings(user.merchant_id, loadedItems);
+        const items = await applyNativeDeliverySettings(scope.merchantId, loadedItems);
         if (!active) return;
+        answered = true;
         setError("");
         setCachedAt(null);
-        setShops(normalize(items));
-        if (scope) void putCachedResource(scope, path, items);
-        const next = preferredShopId(items, user.shop_id);
-        setSelectedId(next);
-        setLoadedFor(`${user.merchant_id}:${user.membership_id}`);
-        if (next) localStorage.setItem(SHOP_KEY, next);
+        show(normalize(items));
+        void putCachedResource(scope, path, items);
       })
       .catch(async (reason) => {
+        answered = true;
         if (active) {
           const cached =
             reason instanceof NetworkUnavailableError ? await loadCached().catch(() => null) : null;
           if (cached) {
-            setShops(cached.shops);
+            show(cached.shops);
             setCachedAt(cached.cachedAt);
             setError("");
-            const next = preferredShopId(cached.shops, user.shop_id);
-            setSelectedId(next);
-            if (next) localStorage.setItem(SHOP_KEY, next);
           } else {
             setError(reason instanceof Error ? reason.message : "Unable to load shops.");
           }
-          setLoadedFor(`${user.merchant_id}:${user.membership_id}`);
+          setLoadedFor(loadedKey);
         }
       });
     return () => {
       active = false;
+      window.clearTimeout(slowTimer);
     };
-  }, [loadCached, normalize, scope, user]);
+  }, [assignedShopId, loadCached, normalize, scope]);
 
   useEffect(() => {
     const updateDeliveryPreference = (event: Event) => {
@@ -163,7 +186,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const refreshCached = () => {
       void loadCached().then((cached) => {
         if (!cached) return;
-        setShops(cached.shops);
+        setShops((current) => keepIfEqual(current, cached.shops));
         setCachedAt(cached.cachedAt);
       });
     };

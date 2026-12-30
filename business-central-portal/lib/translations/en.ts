@@ -266,6 +266,7 @@ export const en = {
     },
   },
   pos: {
+    filter_category: "Filter by category",
     title: "Point of sale",
     new_sale: "New sale",
     description: "Ring up sales, scan barcodes, and process customer checkouts",

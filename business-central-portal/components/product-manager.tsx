@@ -680,6 +680,7 @@ export function ProductManager({
   const [stockQuantity, setStockQuantity] = useState("0");
   const [stockProductReady, setStockProductReady] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [stockVersion, setStockVersion] = useState(0);
   const products = useResource<Product>(
     forShop("/catalog/products?page_index=0&page_size=100", currentShop?.id),
     undefined,
@@ -926,6 +927,7 @@ export function ProductManager({
       setEditing(null);
       stockRequest.current = null;
       await products.reload();
+      setStockVersion((version) => version + 1);
       onSaved?.();
     } catch (reason) {
       if (!editing && saved) setEditing(saved);
@@ -1158,6 +1160,7 @@ export function ProductManager({
         <NanoProductsTable
           products={visible}
           allProducts={products.data}
+          stockVersion={stockVersion}
           resetKey={`${query}|${filter}|${sort}`}
           loading={products.loading}
           error={products.error}
@@ -1775,7 +1778,10 @@ export function ProductManager({
           product={selected}
           onClose={() => {
             setSelected(null);
-            if (nano) void products.reload();
+            if (nano) {
+              void products.reload();
+              setStockVersion((version) => version + 1);
+            }
           }}
         />
       )}

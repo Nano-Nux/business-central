@@ -128,6 +128,13 @@ func (h *Handler) listCustomers(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
+	if done, err := databasePage(c, listQuery(c), func(q app.ListQuery) ([]posdto.Customer, int, error) {
+		return h.POS.ListCustomersPage(ctx, claims(c), q)
+	}); err != nil {
+		return databaseError(err)
+	} else if done {
+		return nil
+	}
 	items, err := h.POS.ListCustomers(ctx, claims(c))
 	if err != nil {
 		return databaseError(err)
@@ -254,6 +261,13 @@ func (h *Handler) listCatalog(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
+	if done, err := databasePage(c, listQuery(c), func(q app.ListQuery) ([]posdto.CatalogItem, int, error) {
+		return h.POS.ListCatalogPage(ctx, claims(c), c.Query("shop_id"), q)
+	}); err != nil {
+		return databaseError(err)
+	} else if done {
+		return nil
+	}
 	items, err := h.POS.ListCatalog(ctx, claims(c), c.Query("shop_id"))
 	if err != nil {
 		return databaseError(err)

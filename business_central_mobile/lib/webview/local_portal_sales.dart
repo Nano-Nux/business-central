@@ -527,6 +527,7 @@ extension LocalPortalSales on NativeDatabaseBridge {
           ...variant,
           'product_name': product['name'],
           'category_ids': product['category_ids'],
+          'category_names': product['category_names'],
           'quantity_on_hand': stock,
           'stock_count': stock,
           'catalog': (product['category_names'] as List).join(', '),

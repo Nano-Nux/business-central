@@ -32,14 +32,11 @@ const deferredChecks = `trg_order_totals_validate,trg_order_line_totals_validate
 // operation gets its own REJECTED result and never blocks the others; only a
 // temporary problem, such as a lost connection, makes the device retry the batch.
 func (r *Repository) Push(ctx context.Context, claims *authdto.Claims, request dto.PushRequest) (dto.PushResponse, error) {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, r.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return dto.PushResponse{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return dto.PushResponse{}, err
-	}
 	deviceID, err := sessionDevice(ctx, tx, claims, request.SessionID)
 	if err != nil {
 		return dto.PushResponse{}, err

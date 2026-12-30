@@ -3,6 +3,7 @@ package postgres
 import (
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
+	"business-central-backend/internal/database"
 	posdto "business-central-backend/internal/pos/application/dto"
 	"context"
 	"crypto/sha256"
@@ -17,14 +18,11 @@ import (
 
 // Corrections lock the complete aggregate and commit stock/history changes together.
 func (s *Service) correctTransaction(ctx context.Context, c *authdto.Claims, id, key, shop, expected string, edit *posdto.TransactionEditRequest) (posdto.SaleOrder, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return posdto.SaleOrder{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return posdto.SaleOrder{}, err
-	}
 	scope := "pos.transaction.delete"
 	if edit != nil {
 		scope = "pos.transaction.edit"

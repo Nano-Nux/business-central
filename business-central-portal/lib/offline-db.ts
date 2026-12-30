@@ -247,6 +247,22 @@ export async function listCachedResources<T>(scope: OfflineScope) {
   }));
 }
 
+/** The names of everything saved, without reading the saved data. */
+export async function cachedResourcePaths(scope: OfflineScope) {
+  const database = await openDatabase();
+  const transaction = database.transaction(STORES.resources, "readonly");
+  const keys = (await requestResult(
+    transaction
+      .objectStore(STORES.resources)
+      .index("byScope")
+      .getAllKeys(IDBKeyRange.only(offlineScopeKey(scope))),
+  )) as string[];
+  await transactionDone(transaction);
+  database.close();
+  const prefix = resourceKey(scope, "");
+  return new Set(keys.map((key) => key.slice(prefix.length)));
+}
+
 /** Applies one change to every cached list whose path is accepted. */
 export async function updateCachedLists<T>(
   scope: OfflineScope,
@@ -538,14 +554,13 @@ export async function applySyncPage(
   } satisfies MetadataRecord<number>);
   await transactionDone(transaction);
   database.close();
-  for (const change of changes) {
-    if (
-      change.entityType === "ORDER" &&
-      ["UPDATE", "DELETE"].includes(change.operationType ?? "")
-    ) {
-      await invalidateTransactionResources(scope, change.entityId);
-    }
-  }
+  const changedOrders = changes
+    .filter(
+      (change) =>
+        change.entityType === "ORDER" && ["UPDATE", "DELETE"].includes(change.operationType ?? ""),
+    )
+    .map((change) => change.entityId);
+  if (changedOrders.length > 0) await invalidateTransactionResources(scope, ...changedOrders);
   notifyOfflineChange();
 }
 
@@ -637,25 +652,27 @@ export function requestBackgroundSync() {
     .catch(() => undefined);
 }
 
-export async function invalidateTransactionResources(scope: OfflineScope, id: string) {
+export async function invalidateTransactionResources(scope: OfflineScope, ...ids: string[]) {
   const database = await openDatabase();
   const transaction = database.transaction([STORES.resources, STORES.entities], "readwrite");
   const resources = transaction.objectStore(STORES.resources);
-  const rows = (await requestResult(
-    resources.index("byScope").getAll(IDBKeyRange.only(offlineScopeKey(scope))),
-  )) as Array<CachedResource<unknown>>;
-  for (const row of rows)
+  // The key holds the path, so the saved lists themselves need not be read.
+  const prefix = resourceKey(scope, "");
+  const keys = (await requestResult(
+    resources.index("byScope").getAllKeys(IDBKeyRange.only(offlineScopeKey(scope))),
+  )) as string[];
+  for (const key of keys)
     if (
       /transaction-history|invoices|report|dashboard|pos.catalog|catalog|stock|storage/.test(
-        row.path,
+        key.slice(prefix.length),
       )
     )
-      resources.delete(row.key);
+      resources.delete(key);
   const entities = transaction.objectStore(STORES.entities);
-  const entityRows = (await requestResult(
-    entities.index("byScope").getAll(IDBKeyRange.only(offlineScopeKey(scope))),
-  )) as Array<{ key: string; entityId: string }>;
-  for (const row of entityRows) if (row.entityId === id) entities.delete(row.key);
+  const entityKeys = (await requestResult(
+    entities.index("byScope").getAllKeys(IDBKeyRange.only(offlineScopeKey(scope))),
+  )) as string[];
+  for (const key of entityKeys) if (ids.some((id) => key.endsWith(`:${id}`))) entities.delete(key);
   await transactionDone(transaction);
   database.close();
 }

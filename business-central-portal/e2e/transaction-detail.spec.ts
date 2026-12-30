@@ -415,6 +415,8 @@ for (const width of [390, 1280]) {
     await expect(
       rows.nth(0).getByRole("cell", { name: "Phone, Charger", exact: true }),
     ).toBeVisible();
+    // Phones keep the column filters behind a button.
+    if (width <= 640) await page.getByRole("button", { name: "Column filters" }).click();
     await expect(page.getByRole("columnheader", { name: "Products", exact: true })).toBeVisible();
     await expect(rows.nth(1)).toContainText("75.00");
     await expect(
@@ -552,4 +554,27 @@ test("invoice popup does not expose another shop's invoice", async ({ page }) =>
   const invoice = page.getByRole("dialog", { name: "Invoice details" });
   await expect(invoice).toContainText("Invoice unavailable");
   await expect(invoice).not.toContainText("OTHER-SHOP");
+});
+
+test("a sale changed on another device is updated while its page is open", async ({ page }) => {
+  const options = { fee: "7.00" };
+  await setup(page, "SIMPLE", options);
+  let version = "1";
+  await page.route("**/api/v1/changes", (route) =>
+    route.fulfill({ json: { data: { versions: { sales: version } }, meta: {} } }),
+  );
+  const checked = () =>
+    page.waitForResponse((response) => response.url().endsWith("/api/v1/changes"));
+  const first = checked();
+  await page.goto(`/transaction-history/${orderID}`);
+  await first;
+  const content = page.locator(".content");
+  await expect(content).toContainText("7.00");
+  await expect(content).not.toContainText("12.34");
+
+  options.fee = "12.34";
+  version = "2";
+  // Returning to the app asks at once instead of after 20 seconds.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(content).toContainText("12.34");
 });
