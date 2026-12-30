@@ -365,14 +365,11 @@ func acceptedSale(payload offlineCheckoutSyncPayload) (*posdto.AcceptedSale, err
 var taxRatePattern = regexp.MustCompile(`^\d+(\.\d{1,4})?$`)
 
 func (r *Repository) RegisterDevice(ctx context.Context, claims *authdto.Claims, request dto.RegisterDeviceRequest) (dto.Handshake, error) {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, r.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return dto.Handshake{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return dto.Handshake{}, err
-	}
 
 	var device dto.Device
 	var deviceName *string
@@ -402,14 +399,22 @@ func (r *Repository) RegisterDevice(ctx context.Context, claims *authdto.Claims,
 		return dto.Handshake{}, err
 	}
 	session.Scope = request.Scope
-	if _, err := tx.Exec(ctx, `
+	batch := &pgx.Batch{}
+	batch.Queue(`
 		INSERT INTO sync_checkpoints(merchant_id,device_id,scope,server_sequence)
 		VALUES($1::uuid,$2::uuid,$3,0)
-		ON CONFLICT (merchant_id,device_id,scope) DO NOTHING`, claims.MerchantID, device.ID, request.Scope); err != nil {
+		ON CONFLICT (merchant_id,device_id,scope) DO NOTHING`, claims.MerchantID, device.ID, request.Scope)
+	batch.Queue(`SELECT COALESCE(MAX(server_sequence),0) FROM sync_changes WHERE merchant_id=$1::uuid`, claims.MerchantID)
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	if _, err := results.Exec(); err != nil {
 		return dto.Handshake{}, err
 	}
 	var serverSequence int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(server_sequence),0) FROM sync_changes WHERE merchant_id=$1::uuid`, claims.MerchantID).Scan(&serverSequence); err != nil {
+	if err := results.QueryRow().Scan(&serverSequence); err != nil {
+		return dto.Handshake{}, err
+	}
+	if err := results.Close(); err != nil {
 		return dto.Handshake{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -3286,14 +3291,11 @@ func insertConflict(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, devi
 }
 
 func (r *Repository) ResolveConflict(ctx context.Context, claims *authdto.Claims, operationID string, request dto.ResolveConflictRequest) (dto.ConflictResolution, error) {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, r.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return dto.ConflictResolution{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return dto.ConflictResolution{}, err
-	}
 
 	var entityType, entityID, conflictStatus, operationStatus string
 	var clientPayload, resultPayload []byte
@@ -3636,31 +3638,36 @@ func nilIfEmpty(value string) any {
 }
 
 func (r *Repository) Pull(ctx context.Context, claims *authdto.Claims, request dto.PullRequest) (dto.PullResponse, error) {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, r.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return dto.PullResponse{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return dto.PullResponse{}, err
-	}
-	deviceID, err := sessionDevice(ctx, tx, claims, request.SessionID)
-	if err != nil {
-		return dto.PullResponse{}, err
-	}
-	var current int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(server_sequence),0) FROM sync_changes WHERE merchant_id=$1::uuid`, claims.MerchantID).Scan(&current); err != nil {
-		return dto.PullResponse{}, err
-	}
-	rows, err := tx.Query(ctx, `
+	// The three reads travel together. The newest number is read before the
+	// changes, so a change saved in between is left for the next page.
+	batch := &pgx.Batch{}
+	queueSessionDevice(batch, claims, request.SessionID)
+	batch.Queue(`SELECT COALESCE(MAX(server_sequence),0) FROM sync_changes WHERE merchant_id=$1::uuid`, claims.MerchantID)
+	batch.Queue(`
 		SELECT c.server_sequence,c.entity_type,c.entity_id,c.entity_version,c.operation_type,c.operation_id,c.payload,c.created_at
 		FROM sync_changes c LEFT JOIN sync_operations o ON o.merchant_id=c.merchant_id AND o.id=c.operation_id
-		WHERE c.merchant_id=$1::uuid AND c.server_sequence>$2 AND c.server_sequence<=$5
+		WHERE c.merchant_id=$1::uuid AND c.server_sequence>$2
 		  AND ((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($4,'')::uuid) IS NULL
 		       OR c.shop_id IS NULL
 		       OR c.shop_id=(SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($4,'')::uuid))
 		ORDER BY c.server_sequence
-		LIMIT $3`, claims.MerchantID, request.AfterSequence, request.Limit+1, claims.MembershipID, current)
+		LIMIT $3`, claims.MerchantID, request.AfterSequence, request.Limit+1, claims.MembershipID)
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	deviceID, err := scanSessionDevice(results.QueryRow())
+	if err != nil {
+		return dto.PullResponse{}, err
+	}
+	var current int64
+	if err := results.QueryRow().Scan(&current); err != nil {
+		return dto.PullResponse{}, err
+	}
+	rows, err := results.Query()
 	if err != nil {
 		return dto.PullResponse{}, err
 	}
@@ -3671,9 +3678,15 @@ func (r *Repository) Pull(ctx context.Context, claims *authdto.Claims, request d
 		if err := rows.Scan(&change.ServerSequence, &change.EntityType, &change.EntityID, &change.EntityVersion, &change.OperationType, &change.OperationID, &change.Payload, &change.CreatedAt); err != nil {
 			return dto.PullResponse{}, err
 		}
+		if change.ServerSequence > current {
+			continue
+		}
 		changes = append(changes, change)
 	}
 	if err := rows.Err(); err != nil {
+		return dto.PullResponse{}, err
+	}
+	if err := results.Close(); err != nil {
 		return dto.PullResponse{}, err
 	}
 	hasMore := len(changes) > request.Limit
@@ -3690,10 +3703,10 @@ func (r *Repository) Pull(ctx context.Context, claims *authdto.Claims, request d
 		// rescan another shop's sequence range forever.
 		next = current
 	}
-	if _, err := tx.Exec(ctx, `UPDATE sync_checkpoints SET server_sequence=GREATEST(server_sequence,$4),updated_at=now() WHERE merchant_id=$1::uuid AND device_id=$2::uuid AND scope=$3`, claims.MerchantID, deviceID, request.Scope, next); err != nil {
-		return dto.PullResponse{}, err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE sync_sessions SET last_server_sequence=GREATEST(COALESCE(last_server_sequence,0),$3) WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, request.SessionID, next); err != nil {
+	progress := &pgx.Batch{}
+	progress.Queue(`UPDATE sync_checkpoints SET server_sequence=GREATEST(server_sequence,$4),updated_at=now() WHERE merchant_id=$1::uuid AND device_id=$2::uuid AND scope=$3`, claims.MerchantID, deviceID, request.Scope, next)
+	progress.Queue(`UPDATE sync_sessions SET last_server_sequence=GREATEST(COALESCE(last_server_sequence,0),$3) WHERE merchant_id=$1::uuid AND id=$2::uuid`, claims.MerchantID, request.SessionID, next)
+	if err := tx.SendBatch(ctx, progress).Close(); err != nil {
 		return dto.PullResponse{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -3707,14 +3720,24 @@ func setContext(ctx context.Context, tx pgx.Tx, claims *authdto.Claims) error {
 	return err
 }
 
-func sessionDevice(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, sessionID string) (string, error) {
-	var deviceID string
-	err := tx.QueryRow(ctx, `
+const sessionDeviceQuery = `
 		SELECT d.id
 		FROM sync_sessions s JOIN sync_devices d ON d.merchant_id=s.merchant_id AND d.id=s.device_id
 		WHERE s.merchant_id=$1::uuid AND s.id=$2::uuid AND s.status='OPEN' AND d.is_active
 		  AND ($3::boolean OR d.membership_id=NULLIF($4,'')::uuid)
-		FOR UPDATE OF s`, claims.MerchantID, sessionID, claims.PlatformAdmin, claims.MembershipID).Scan(&deviceID)
+		FOR UPDATE OF s`
+
+func queueSessionDevice(batch *pgx.Batch, claims *authdto.Claims, sessionID string) {
+	batch.Queue(sessionDeviceQuery, claims.MerchantID, sessionID, claims.PlatformAdmin, claims.MembershipID)
+}
+
+func sessionDevice(ctx context.Context, tx pgx.Tx, claims *authdto.Claims, sessionID string) (string, error) {
+	return scanSessionDevice(tx.QueryRow(ctx, sessionDeviceQuery, claims.MerchantID, sessionID, claims.PlatformAdmin, claims.MembershipID))
+}
+
+func scanSessionDevice(row pgx.Row) (string, error) {
+	var deviceID string
+	err := row.Scan(&deviceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", app.NewError("SYNC_SESSION_NOT_FOUND", "The synchronization session is not active for this account.", 404)
 	}

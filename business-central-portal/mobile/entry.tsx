@@ -1,23 +1,24 @@
 import { createRoot } from "react-dom/client";
-import { Suspense, useMemo, type ComponentType } from "react";
+import { lazy, Suspense, useMemo, type ComponentType } from "react";
 import { AuthProvider } from "../lib/auth";
 import { ShopProvider } from "../lib/shop";
 import { OfflineProvider } from "../lib/offline";
 import { I18nProvider } from "../lib/i18n";
 import { ThemeSync } from "../components/theme-sync";
 import { AppShell } from "../components/app-shell";
+import { Loading } from "../components/ui";
 import { AppDialogHost } from "../components/app-dialogs";
 import { AppUpdateHost } from "../components/app-update";
 import { lockAfterAppClosed } from "../lib/device-access";
 import { Redirect, usePathname } from "./navigation";
 import "../app/globals.css";
 
-const pages = import.meta.glob("../app/**/page.tsx", { eager: true }) as unknown as Record<
+const pages = import.meta.glob("../app/**/page.tsx") as unknown as Record<
   string,
-  { default: ComponentType<{ params: Promise<Record<string, string>> }> }
+  () => Promise<{ default: ComponentType<{ params: Promise<Record<string, string>> }> }>
 >;
 const routes = Object.entries(pages)
-  .map(([file, module]) => {
+  .map(([file, load]) => {
     const parts = file
       .replace("../app", "")
       .replace("/page.tsx", "")
@@ -36,7 +37,7 @@ const routes = Object.entries(pages)
     return {
       regex: new RegExp(`^/${pattern}/?$`),
       keys,
-      Component: module.default,
+      Component: lazy(load),
       workspace: file.includes("(workspace)"),
       score: keys.length,
     };
@@ -55,7 +56,11 @@ function Application() {
     );
   }, [path, route]);
   if (!route) return <Redirect href="/login" />;
-  const content = <route.Component key={path} params={params} />;
+  const content = (
+    <Suspense fallback={<Loading />}>
+      <route.Component key={path} params={params} />
+    </Suspense>
+  );
   return route.workspace ? <AppShell>{content}</AppShell> : content;
 }
 
@@ -87,3 +92,9 @@ createRoot(document.getElementById("root")!).render(
     </I18nProvider>
   </>,
 );
+
+// The first screen opens without waiting for the others. They are read right
+// after it, so moving between screens never waits for a file.
+window.setTimeout(async () => {
+  for (const load of Object.values(pages)) await load().catch(() => undefined);
+}, 1_500);

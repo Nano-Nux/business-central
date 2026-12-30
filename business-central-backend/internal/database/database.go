@@ -6,7 +6,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -17,13 +16,16 @@ func Open(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	}
 	poolConfig.MaxConns = 10
 	poolConfig.MinConns = 1
-	poolConfig.MaxConnIdleTime = 5 * time.Minute
+	// Opening a connection to a remote database takes many round trips, and a new
+	// one has to prepare every statement again. Keep a few ready between requests.
+	poolConfig.MinIdleConns = 2
+	poolConfig.MaxConnIdleTime = 30 * time.Minute
+	poolConfig.ShouldPing = func(_ context.Context, params pgxpool.ShouldPingParams) bool {
+		return params.IdleDuration > 30*time.Second
+	}
 	// PostgreSQL stores timestamptz as an absolute instant, but renders it
 	// using the connection timezone. Keep all backend reads and writes in UTC.
-	poolConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, `SET TIME ZONE 'UTC'`)
-		return err
-	}
+	poolConfig.ConnConfig.RuntimeParams["timezone"] = "UTC"
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {

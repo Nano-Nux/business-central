@@ -200,5 +200,8 @@ type Claims struct {
 	MembershipID  string `json:"membership_id"`
 	PlatformAdmin bool   `json:"platform_admin"`
 	SuperAdmin    bool   `json:"super_admin"`
+	// Permissions holds the answers that were read with the session of this
+	// request. It is never part of the token; a missing code is simply unknown.
+	Permissions map[string]bool `json:"-"`
 	jwt.RegisteredClaims
 }

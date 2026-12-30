@@ -161,6 +161,14 @@ class PortalBundleManager {
             _ => ContentType.binary,
           };
           request.response.headers.contentType = contentType;
+          // The build puts a content hash into these names, so the WebView may
+          // keep them, and its compiled code, across launches and updates.
+          if (safePath.startsWith('/assets/')) {
+            request.response.headers.set(
+              'Cache-Control',
+              'public, max-age=31536000, immutable',
+            );
+          }
           await request.response.addStream(targetFile.openRead());
         } else {
           request.response.statusCode = HttpStatus.notFound;

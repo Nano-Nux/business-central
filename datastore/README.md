@@ -30,15 +30,19 @@ under `/data/business-central-datastore`:
 
 ## Important memory warning
 
-The Compose file sets a hard RAM limit of 80 MB for PostgreSQL. That is
-extremely small. PostgreSQL can be
-OOM-killed during startup, migrations, backups, large uploads, or concurrent
-requests. The services use conservative settings and allow an additional
-amount of swap, but this is suitable only for a very small initial workload.
+The Compose file is sized for a server with 1 GB of RAM: PostgreSQL may use
+640 MB, plus 320 MB of host swap. Docker, Nginx, `cloudflared` and the system
+share the rest. On a smaller server, lower `mem_limit`, `memswap_limit` and the
+PostgreSQL memory settings together.
 
-The host also runs Docker, Nginx, and `cloudflared`. A 512 MB VPS would be a
-safer minimum for production. Keep off-host backups even if this deployment
-appears healthy.
+An earlier limit of 80 MB made Linux kill PostgreSQL processes under normal use,
+which dropped every connection. `oom_kill` above 0 means that it happened again:
+
+```sh
+docker exec business-central-postgres cat /sys/fs/cgroup/memory.events
+```
+
+Keep off-host backups even if this deployment appears healthy.
 
 ## 1. Confirm the VPS and disk
 

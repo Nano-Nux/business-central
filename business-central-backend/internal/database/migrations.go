@@ -41,6 +41,9 @@ var shopProductLists string
 //go:embed 0061_finite_numbers.sql
 var finiteNumbers string
 
+//go:embed 0063_data_change_counters.sql
+var dataChangeCounters string
+
 //go:embed 0062_audit_events_insert.sql
 var auditEventsInsert string
 
@@ -1560,6 +1563,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		{version: "0060_shop_product_lists", sql: shopProductLists},
 		{version: "0061_finite_numbers", sql: finiteNumbers},
 		{version: "0062_audit_events_insert", sql: auditEventsInsert},
+		{version: "0063_data_change_counters", sql: dataChangeCounters},
 	}
 	for _, migration := range migrations {
 		var applied bool

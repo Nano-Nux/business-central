@@ -59,6 +59,18 @@ func (q ListQuery) Filter(name string) string {
 	return strings.TrimSpace(q.Filters[strings.ToLower(name)])
 }
 
+// Everything reports whether the list is wanted as it is, so that the database
+// can cut out the page. Searches and filters are applied to the loaded rows.
+func (q ListQuery) Everything() bool { return q.Search == "" && len(q.Filters) == 0 }
+
+// PageOf describes a page that the database already cut out of the list.
+func PageOf[T any](items []T, total int, q ListQuery) PageResult[T] {
+	return PageResult[T]{
+		Data: items,
+		Meta: PageMeta{PageIndex: q.PageIndex, PageSize: q.PageSize, Total: total, TotalPages: (total + q.PageSize - 1) / q.PageSize},
+	}
+}
+
 func Paginate[T any](items []T, q ListQuery, matches func(T, ListQuery) bool) PageResult[T] {
 	filtered := make([]T, 0, len(items))
 	for _, item := range items {
@@ -103,13 +115,16 @@ func ParsePageSize(value string) int {
 	return clampPageSize(parsed)
 }
 
+// maxPageSize lets a screen that shows a complete list read it in few requests.
+const maxPageSize = 500
+
 // clampPageSize serves the largest page when more is requested; falling back to
 // the default size would silently hide most of the list.
 func clampPageSize(size int) int {
 	if size < 1 {
 		return 10
 	}
-	return min(size, 100)
+	return min(size, maxPageSize)
 }
 
 func parseFilters(raw string) map[string]string {

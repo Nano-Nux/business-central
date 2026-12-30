@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -396,6 +397,9 @@ func (s *Service) HasPermission(ctx context.Context, claims *Claims, permission 
 	if claims.PlatformAdmin {
 		return true, nil
 	}
+	if allowed, known := claims.Permissions[permission]; known {
+		return allowed, nil
+	}
 	var allowed bool
 	err := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID).QueryRow(ctx, `SELECT app_has_permission($1)`, permission).Scan(&allowed)
 	return allowed, err
@@ -520,35 +524,39 @@ func (s *Service) ValidateMerchantStatusSession(ctx context.Context, claims *Cla
 	return s.validateSession(ctx, claims, true)
 }
 
+// requestPermissions are the permissions that routes ask for. They are read
+// together with the session, so checking them costs no further database trip.
+var requestPermissions = []string{"tenant.read", "tenant.write", "membership.manage", "reports.read", "orders.refund", "rbac.manage", "stock_in", "ai.chat"}
+
 func (s *Service) validateSession(ctx context.Context, claims *Claims, allowInactiveMerchant bool) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return err
-	}
+	tenant := database.Tenant(s.pool, claims.IdentityID, claims.MerchantID)
 	var active bool
-	query := `SELECT EXISTS (
+	if claims.PlatformAdmin {
+		if err := tenant.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identities i JOIN platform_admin_identities pai ON pai.identity_id = i.id WHERE i.id = $1 AND i.is_active)`, claims.IdentityID).Scan(&active); err != nil {
+			return err
+		}
+	} else {
+		var granted []string
+		if err := tenant.QueryRow(ctx, `SELECT EXISTS (
         SELECT 1
           FROM user_identities i
           JOIN user_memberships um ON um.identity_id = i.id
 		WHERE i.id = $1 AND i.is_active AND um.id = $2 AND um.merchant_id = $3 AND um.is_active
 		   AND EXISTS (SELECT 1 FROM merchants m WHERE m.id = um.merchant_id AND (m.is_active OR $4::boolean))
-	)`
-	args := []any{claims.IdentityID, claims.MembershipID, claims.MerchantID, allowInactiveMerchant}
-	if claims.PlatformAdmin {
-		query = `SELECT EXISTS (SELECT 1 FROM user_identities i JOIN platform_admin_identities pai ON pai.identity_id = i.id WHERE i.id = $1 AND i.is_active)`
-		args = []any{claims.IdentityID}
-	}
-	if err := tx.QueryRow(ctx, query, args...).Scan(&active); err != nil {
-		return err
+	), ARRAY(SELECT code FROM unnest($5::text[]) code WHERE app_has_permission(code))`, claims.IdentityID, claims.MembershipID, claims.MerchantID, allowInactiveMerchant, requestPermissions).Scan(&active, &granted); err != nil {
+			return err
+		}
+		// The claims belong to this request only, so a changed role applies to
+		// the next request.
+		claims.Permissions = make(map[string]bool, len(requestPermissions))
+		for _, code := range requestPermissions {
+			claims.Permissions[code] = slices.Contains(granted, code)
+		}
 	}
 	if !active {
 		return app.NewError("UNAUTHENTICATED", "Authentication is required.", 401)
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 func (s *Service) GetUser(ctx context.Context, claims *Claims, membershipID string) (User, error) {
@@ -562,14 +570,11 @@ func (s *Service) ListMerchants(ctx context.Context, claims *Claims, query app.L
 	if !claims.PlatformAdmin {
 		return nil, 0, app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return nil, 0, err
-	}
 	where := "1=1"
 	args := []any{}
 	if query.Search != "" {
@@ -610,14 +615,11 @@ func (s *Service) ListMerchants(ctx context.Context, claims *Claims, query app.L
 
 func (s *Service) GetMerchant(ctx context.Context, claims *Claims) (Merchant, error) {
 	var merchant Merchant
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return merchant, err
 	}
 	defer tx.Rollback(ctx)
-	if err = setContext(ctx, tx, claims); err != nil {
-		return merchant, err
-	}
 	err = tx.QueryRow(ctx, `SELECT m.id,m.name,m.slug,m.legal_name,m.default_currency_code,m.country_code,m.pos_complexity_level,m.business_central_pricing_model,COALESCE(m.ai_assistant_enabled,false),COALESCE(m.ai_usage_limit,50),COALESCE(m.ai_usage_count,0),m.is_active,m.created_at,m.updated_at FROM merchants m WHERE m.id=$1::uuid`, claims.MerchantID).Scan(&merchant.ID, &merchant.Name, &merchant.Slug, &merchant.LegalName, &merchant.DefaultCurrencyCode, &merchant.CountryCode, &merchant.POSComplexityLevel, &merchant.BusinessCentralPricingModel, &merchant.AIAssistantEnabled, &merchant.AIUsageLimit, &merchant.AIUsageCount, &merchant.IsActive, &merchant.CreatedAt, &merchant.UpdatedAt)
 	if err != nil {
 		return merchant, err
@@ -635,14 +637,11 @@ func (s *Service) UpdateMerchant(ctx context.Context, claims *Claims, merchantID
 	if !claims.PlatformAdmin && claims.MerchantID != merchantID {
 		return Merchant{}, app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return Merchant{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return Merchant{}, err
-	}
 	merchant, err := saveMerchant(ctx, tx, claims, merchantID, app.IdempotencyKey(ctx), request)
 	if err != nil {
 		return Merchant{}, err
@@ -794,14 +793,11 @@ func (s *Service) ListRoles(ctx context.Context, claims *Claims, merchantID stri
 	if claims == nil || (!claims.PlatformAdmin && claims.MerchantID != merchantID) {
 		return nil, app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return nil, err
-	}
 	rows, err := tx.Query(ctx, `
 		SELECT r.id, r.code, r.name, r.is_system,
 		       COALESCE(array_agg(rp.permission_code ORDER BY rp.permission_code)
@@ -836,14 +832,11 @@ func (s *Service) GetRole(ctx context.Context, claims *Claims, merchantID, roleI
 	if claims == nil || !claims.PlatformAdmin {
 		return Role{}, app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return Role{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return Role{}, err
-	}
 	role, err := getRoleTx(ctx, tx, merchantID, roleID)
 	if err != nil {
 		return Role{}, err
@@ -858,14 +851,11 @@ func (s *Service) CreateRole(ctx context.Context, claims *Claims, merchantID str
 	if claims == nil || !claims.PlatformAdmin {
 		return Role{}, app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return Role{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return Role{}, err
-	}
 	var roleID string
 	if err := tx.QueryRow(ctx, `INSERT INTO roles(merchant_id, code, name, is_system) VALUES ($1, $2, $3, false) RETURNING id`, merchantID, request.Code, request.Name).Scan(&roleID); err != nil {
 		return Role{}, err
@@ -891,14 +881,11 @@ func (s *Service) UpdateRole(ctx context.Context, claims *Claims, merchantID, ro
 	if claims == nil || (!claims.PlatformAdmin && !isTenantAdmin) {
 		return Role{}, app.NewError("FORBIDDEN", "Administrative access is required.", 403)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return Role{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return Role{}, err
-	}
 	before, err := getRoleTx(ctx, tx, merchantID, roleID)
 	if err != nil {
 		return Role{}, err
@@ -936,14 +923,11 @@ func (s *Service) DeleteRole(ctx context.Context, claims *Claims, merchantID, ro
 	if claims == nil || !claims.PlatformAdmin {
 		return app.NewError("FORBIDDEN", "Platform administrator access is required.", 403)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return err
-	}
 	role, err := getRoleTx(ctx, tx, merchantID, roleID)
 	if err != nil {
 		return err
@@ -1001,14 +985,11 @@ func auditRole(ctx context.Context, tx pgx.Tx, merchantID string, claims *Claims
 }
 
 func (s *Service) ListUsers(ctx context.Context, claims *Claims, query app.ListQuery) ([]User, int, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return nil, 0, err
-	}
 	where := "um.merchant_id=$1::uuid"
 	args := []any{claims.MerchantID}
 	if query.Search != "" {
@@ -1043,11 +1024,8 @@ func (s *Service) ListUsers(ctx context.Context, claims *Claims, query app.ListQ
 	if rowsErr != nil {
 		return nil, 0, rowsErr
 	}
-	for i := range users {
-		users[i].Roles, err = s.rolesForMembershipTx(ctx, tx, claims.MerchantID, users[i].MembershipID)
-		if err != nil {
-			return nil, 0, err
-		}
+	if err := s.addRoles(ctx, tx, claims.MerchantID, users); err != nil {
+		return nil, 0, err
 	}
 	var total int
 	if err := tx.QueryRow(ctx, "SELECT count(*) FROM user_memberships um JOIN user_identities i ON i.id=um.identity_id WHERE "+where, args...).Scan(&total); err != nil {
@@ -1068,14 +1046,11 @@ func (s *Service) CreateUser(ctx context.Context, claims *Claims, request Create
 	if err != nil {
 		return User{}, err
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return User{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return User{}, err
-	}
 	// The new identity becomes visible to a merchant only through its membership,
 	// so the insert must not read the row back.
 	identityID := uuid.NewString()
@@ -1161,14 +1136,11 @@ func (s *Service) CreateMerchantAccount(ctx context.Context, claims *Claims, req
 		return MerchantProvisioning{}, err
 	}
 	request.BusinessCentralPricingModel = pricingModel
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return MerchantProvisioning{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return MerchantProvisioning{}, err
-	}
 	var currencyExists bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM currencies WHERE code = $1)`, currency).Scan(&currencyExists); err != nil {
 		return MerchantProvisioning{}, err
@@ -1235,14 +1207,11 @@ func (s *Service) CreateMerchantUser(ctx context.Context, claims *Claims, reques
 	if err != nil {
 		return MerchantUserProvisioning{}, err
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return MerchantUserProvisioning{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return MerchantUserProvisioning{}, err
-	}
 	var merchant Merchant
 	err = tx.QueryRow(ctx, `INSERT INTO merchants(name, slug, legal_name, default_currency_code, country_code, pos_complexity_level, business_central_pricing_model, ai_assistant_enabled, ai_usage_limit)
         VALUES ($1::varchar, $2::varchar, $3::varchar, $4::char(3), $5::char(2), COALESCE(NULLIF(upper($6),''),'NANO'), COALESCE(NULLIF(lower($7),''),'starter'), COALESCE($8, false), COALESCE($9, 50))
@@ -1307,14 +1276,11 @@ func (s *Service) UpdateUser(ctx context.Context, claims *Claims, membershipID s
 	if membershipID == claims.MembershipID && request.IsActive != nil && !*request.IsActive {
 		return User{}, app.NewError("VALIDATION_ERROR", "You cannot deactivate your own membership.", 400)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return User{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return User{}, err
-	}
 	var identityID string
 	var targetMerchantID = claims.MerchantID
 	if claims.PlatformAdmin && membershipID == "" {
@@ -1479,14 +1445,11 @@ func (s *Service) DeleteUser(ctx context.Context, claims *Claims, membershipID s
 	if membershipID == claims.MembershipID {
 		return app.NewError("VALIDATION_ERROR", "You cannot deactivate your own membership.", 400)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, claims.IdentityID, claims.MerchantID)
 	if err != nil {
 		return app.Internal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := setContext(ctx, tx, claims); err != nil {
-		return app.Internal(err)
-	}
 	inactive := false
 	if err := authorizeMembershipChange(ctx, tx, claims, claims.MerchantID, membershipID, UpdateUserRequest{IsActive: &inactive}); err != nil {
 		var apiErr *app.Error
@@ -1588,6 +1551,36 @@ func (s *Service) rolesForMembershipTx(ctx context.Context, tx pgx.Tx, merchantI
 		roles = append(roles, role)
 	}
 	return roles, rows.Err()
+}
+
+// addRoles reads the roles of all listed users with one query.
+func (s *Service) addRoles(ctx context.Context, tx pgx.Tx, merchantID string, users []User) error {
+	ids := make([]string, len(users))
+	position := make(map[string]int, len(users))
+	for i := range users {
+		users[i].Roles = make([]Role, 0)
+		ids[i] = users[i].MembershipID
+		position[users[i].MembershipID] = i
+	}
+	if len(users) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT mr.membership_id::text, r.id, r.code, r.name, r.is_system, ARRAY(SELECT rp.permission_code FROM role_permissions rp WHERE rp.role_id = r.id ORDER BY rp.permission_code) FROM membership_roles mr JOIN roles r ON r.merchant_id = mr.merchant_id AND r.id = mr.role_id WHERE mr.merchant_id = $1 AND mr.membership_id = ANY($2::uuid[]) AND (mr.valid_until IS NULL OR mr.valid_until >= now()) ORDER BY r.code`, merchantID, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var member string
+		var role Role
+		if err := rows.Scan(&member, &role.ID, &role.Code, &role.Name, &role.IsSystem, &role.PermissionCodes); err != nil {
+			return err
+		}
+		if i, ok := position[member]; ok {
+			users[i].Roles = append(users[i].Roles, role)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Service) getUser(ctx context.Context, identityID, merchantID, membershipID string) (User, error) {

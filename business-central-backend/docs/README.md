@@ -130,7 +130,7 @@ All collection endpoints accept the same query contract:
   `filter=status:OPEN,is_active:true`.
 - `page_index`: zero-based page index; `page` remains accepted as a legacy
   one-based alias.
-- `page_size`: number of records per page, from 1 to 100, defaulting to 10.
+- `page_size`: number of records per page, from 1 to 500, defaulting to 10.
 
 Collection responses return `meta.page_index`, `meta.page_size`,
 `meta.total`, and `meta.total_pages`.

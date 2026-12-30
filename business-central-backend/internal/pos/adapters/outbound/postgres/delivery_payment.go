@@ -3,6 +3,7 @@ package postgres
 import (
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
+	"business-central-backend/internal/database"
 	posdto "business-central-backend/internal/pos/application/dto"
 	"context"
 	"encoding/json"
@@ -14,14 +15,11 @@ import (
 // collections never capture the same fee twice. Reopening collection appends a
 // refund, preserving the captured receipt and the commercial totals.
 func (s *Service) UpdateDeliveryPayment(ctx context.Context, c *authdto.Claims, id string, r posdto.DeliveryPaymentRequest) (posdto.DeliveryPaymentResult, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return posdto.DeliveryPaymentResult{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return posdto.DeliveryPaymentResult{}, err
-	}
 	var old, shopID, fee, orderStatus string
 	var paymentTypeID *string
 	var method string

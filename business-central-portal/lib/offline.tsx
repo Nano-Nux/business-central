@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { useAuth } from "./auth";
+import { watchChanges } from "./change-watch";
 import { usingFullyOfflineNativeDatabase } from "./native-database";
 import {
   discardOfflineOperation,
@@ -77,15 +78,11 @@ function operationCounts(operations: OfflineOperation[]) {
 
 export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const { user, ready } = useAuth();
+  const merchantId = user?.merchant_id;
+  const membershipId = user?.membership_id;
   const scope = useMemo<OfflineScope | null>(
-    () =>
-      user?.merchant_id && user.membership_id
-        ? {
-            merchantId: user.merchant_id,
-            membershipId: user.membership_id,
-          }
-        : null,
-    [user],
+    () => (merchantId && membershipId ? { merchantId, membershipId } : null),
+    [merchantId, membershipId],
   );
   const storageAvailable = isIndexedDbAvailable();
   const [status, setStatus] = useState<ConnectivityStatus>(() =>
@@ -93,6 +90,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   );
   const syncInFlight = useRef<Promise<SyncSummary | null> | null>(null);
   const syncAgain = useRef(false);
+  // Set while the screens may show old data, so the next sync reloads them.
+  const reloadDue = useRef(false);
   const [counts, setCounts] = useState({
     pending: 0,
     failed: 0,
@@ -140,6 +139,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       syncAgain.current = true;
       return syncInFlight.current;
     }
+    const reloadWanted = reloadDue.current;
     if (!scope || !storageAvailable || !navigator.onLine || usingFullyOfflineNativeDatabase()) {
       setStatus("offline");
       return null;
@@ -149,14 +149,20 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     const request = (async () => {
       try {
         let summary: SyncSummary;
+        let changed = false;
         do {
           syncAgain.current = false;
           summary = await synchronizePortal(scope);
+          changed ||= Object.values(summary).some((count) => count > 0);
         } while (syncAgain.current && (await hasPendingOperations(scope)));
         setStatus("online");
         setConsecutiveSyncErrors(0);
         await refresh();
-        window.dispatchEvent(new Event("bc-resource-refresh"));
+        // Loading every list again is only needed when something can differ.
+        if (changed || reloadWanted || reloadDue.current) {
+          reloadDue.current = false;
+          window.dispatchEvent(new Event("bc-resource-refresh"));
+        }
         return summary;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Synchronization failed.";
@@ -264,6 +270,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       ).detail;
       if (!detail?.id) return;
       if (detail.cachedAt) {
+        reloadDue.current = true;
         cachedResources.set(detail.id, {
           path: detail.path,
           cachedAt: detail.cachedAt,
@@ -290,7 +297,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   }, [scope]);
 
   useEffect(() => {
+    if (status === "offline" || status === "error") reloadDue.current = true;
+  }, [status]);
+
+  useEffect(() => {
     const browserOnline = () => {
+      reloadDue.current = true;
       setStatus("reconnecting");
       void syncNow();
     };
@@ -332,6 +344,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [ready, refresh, scope, syncNow]);
+
+  useEffect(() => {
+    if (!ready || !scope || usingFullyOfflineNativeDatabase()) return;
+    return watchChanges(`${scope.merchantId}:${scope.membershipId}`);
+  }, [ready, scope]);
 
   useEffect(() => {
     if (!ready || !scope || !storageAvailable || !navigator.onLine) return;

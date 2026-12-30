@@ -207,6 +207,7 @@ async function setup(
             {
               id: variantID,
               base_unit_id: unitID,
+              product_id: productID,
               product_name: product.name,
               variant_name: product.name,
               catalog: "",
@@ -220,6 +221,7 @@ async function setup(
             },
             {
               id: "other-product-variant",
+              product_id: "another-product",
               product_name: product.name,
               variant_name: product.name,
               catalog: "",
@@ -660,17 +662,11 @@ for (const mode of ["NANO", "MINI"]) {
       await page.route("**/api/v1/catalog/categories?*", (route) =>
         fulfill(route, [{ id: "filter-category", name: "Beverages", sort_order: 0 }]),
       );
-      await page.route("**/api/v1/catalog/products/*/variants?*", (route) => {
-        const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
-        return fulfill(
-          route,
-          id === "filter-product-11"
-            ? []
-            : [
-                { id: `variant-${id}`, product_id: id },
-                ...(id === "filter-product-12" ? [{ id: "filter-pack", product_id: id }] : []),
-              ],
-        );
+      // The table needs no request for each product, however many it lists.
+      let perProduct = 0;
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname.endsWith("/variants") || url.searchParams.has("filter")) perProduct++;
       });
       await page.route("**/api/v1/inventory/storage?*", (route) =>
         fulfill(route, [
@@ -678,6 +674,7 @@ for (const mode of ["NANO", "MINI"]) {
             .filter((product) => product.id !== "filter-product-11")
             .map((product, index) => ({
               id: `variant-${product.id}`,
+              product_id: product.id,
               product_name: product.name,
               variant_name: `${product.name} piece`,
               unit: "PCS",
@@ -689,6 +686,7 @@ for (const mode of ["NANO", "MINI"]) {
             })),
           {
             id: "filter-pack",
+            product_id: "filter-product-12",
             product_name: "Item 12",
             variant_name: "Box of 6",
             unit: "BOX",
@@ -700,6 +698,7 @@ for (const mode of ["NANO", "MINI"]) {
           },
           {
             id: "unrelated-variant",
+            product_id: "another-product",
             product_name: "Item 12",
             variant_name: "Unrelated",
             unit: "PCS",
@@ -713,11 +712,12 @@ for (const mode of ["NANO", "MINI"]) {
       await expect(page.getByText("Item 12", { exact: true }).first()).toBeVisible();
       await expect(page.getByText("Item 01", { exact: true })).toHaveCount(0);
       await top.fill("");
-      const column = page.getByRole("textbox", { name: "Filter Classification" });
+      const column = page.getByRole("textbox", { name: "Filter Brand" });
       await column.click();
       await page.evaluate(() => window.dispatchEvent(new Event("bc-resource-refresh")));
       await page.waitForTimeout(500);
       await expect(column).toBeFocused();
+      expect(perProduct).toBe(0);
       const table = page.getByRole("table", { name: "Products and storage" });
       await expect(table.locator("tbody tr")).toHaveCount(10);
       await expect(page.getByRole("navigation", { name: "product rows pagination" })).toContainText(
@@ -733,11 +733,10 @@ for (const mode of ["NANO", "MINI"]) {
       await expect(page.getByRole("navigation", { name: "product rows pagination" })).toContainText(
         "1\u20132",
       );
-      await table.getByLabel("Filter Product variant", { exact: true }).fill("Box");
+      await table.getByLabel("Filter Unit", { exact: true }).fill("BOX");
       await expect(table.locator("tbody tr")).toHaveCount(1);
       for (const [label, value] of [
         ["Brand", "tea house"],
-        ["Classification", "BEVERAGES"],
         ["Unit", "BOX"],
         ["Stock count", "12"],
         ["RETAIL sell price", "30"],
@@ -747,17 +746,15 @@ for (const mode of ["NANO", "MINI"]) {
         ["Manufacture date", "2026-05"],
       ]) {
         await table.getByLabel(`Filter ${label}`, { exact: true }).fill(value);
-        await expect(
-          table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ }),
-        ).toBeVisible();
+        await expect(table.getByRole("cell", { name: /^(Unit )?BOX$/ })).toBeVisible();
       }
+      await table.getByLabel("Filter Category", { exact: true }).selectOption("filter-category");
+      await expect(table.getByRole("cell", { name: /^(Unit )?BOX$/ })).toBeVisible();
       await table.getByLabel("Filter Status", { exact: true }).selectOption("Active");
       await expect(table.getByText("No products found", { exact: true })).toBeVisible();
       await expect(table.getByLabel("Filter Brand", { exact: true })).toBeVisible();
       await table.getByLabel("Filter Status", { exact: true }).selectOption("Inactive");
-      await expect(
-        table.getByRole("cell", { name: /^(Product variant )?Box of 6$/ }),
-      ).toBeVisible();
+      await expect(table.getByRole("cell", { name: /^(Unit )?BOX$/ })).toBeVisible();
       await page.screenshot({ path: `playwright-column-filter-results/${mode}-${width}.png` });
       await table.getByRole("button", { name: "Clear filters", exact: true }).click();
       await expect(table.locator("tbody tr")).toHaveCount(10);

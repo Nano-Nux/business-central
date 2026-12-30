@@ -165,6 +165,12 @@ func NewWithDocs(db *pgxpool.Pool, dependencies Dependencies, docsRoot string) *
 		api.backup.RegisterRoutes(protected)
 	}
 	api.catalog.RegisterRoutes(protected)
+	shared := sharedCatalog{authentication: dependencies.Authentication, catalog: dependencies.Catalog, pos: dependencies.POS, operations: dependencies.Operations}
+	protected.Get("/catalog/shared-list", shared.read)
+	versions := changes{authentication: dependencies.Authentication, pool: db}
+	protected.Get("/changes", versions.read)
+	together := &batch{app: api.app}
+	protected.Get("/batch", together.read)
 	api.media.RegisterRoutes(protected)
 	api.pos.RegisterRoutes(protected)
 	api.operations.RegisterRoutes(protected)

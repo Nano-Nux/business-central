@@ -54,19 +54,30 @@ func (s *Service) ListLocations(ctx context.Context, c *authdto.Claims) ([]Locat
 }
 
 func (s *Service) ListCatalog(ctx context.Context, c *authdto.Claims, shopID string) ([]CatalogItem, error) {
+	items, _, err := s.ListCatalogPage(ctx, c, shopID, app.ListQuery{})
+	return items, err
+}
+
+// ListCatalogPage reads one page and the number of all rows. A query without a page
+// size reads every row; searches and filters are not applied here.
+func (s *Service) ListCatalogPage(ctx context.Context, c *authdto.Claims, shopID string, q app.ListQuery) ([]CatalogItem, int, error) {
 	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH x AS (
 		SELECT set_config('app.user_id',$2::text,true),set_config('app.merchant_id',$1::text,true)
 	), shop AS MATERIALIZED (SELECT shop_product_list($1::uuid,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid)) AS list)
+	, page AS MATERIALIZED (SELECT pv.id,count(*) OVER() AS total FROM product_variants pv JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id CROSS JOIN shop
+		WHERE pv.merchant_id=$1::uuid AND p.is_active AND product_in_list(pv.owner_shop_id,shop.list) AND (NULLIF($4,'')::uuid IS NULL OR EXISTS(SELECT 1 FROM shops s WHERE s.merchant_id=$1::uuid AND s.id=NULLIF($4,'')::uuid AND s.is_active)) ORDER BY p.name,pv.name,pv.id LIMIT NULLIF($5::int,0) OFFSET $6::int)
 	SELECT pv.id,p.id,p.name,pv.name,pv.sku,COALESCE((SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.product_id=p.id AND br.is_active ORDER BY br.is_primary DESC,br.created_at LIMIT 1),pv.barcode),pv.base_unit_id,
 		COALESCE(price.amount,0)::text,COALESCE(price.currency_code,m.default_currency_code),
 		COALESCE((SELECT sum(ib.quantity_on_hand) FROM inventory_balances ib JOIN locations il ON il.merchant_id=ib.merchant_id AND il.id=ib.location_id WHERE ib.merchant_id=pv.merchant_id AND ib.variant_id=pv.id AND il.shop_id=COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),NULLIF($4,'')::uuid,il.shop_id)),0)::text,
 		pv.is_stock_tracked,price.amount IS NOT NULL,
-		ARRAY(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.is_active AND br.asset_id IS NULL AND br.batch_id IS NULL AND (br.variant_id=pv.id OR (br.variant_id IS NULL AND br.product_id=p.id)))
-	FROM product_variants pv
+		ARRAY(SELECT br.code FROM barcode_registry br WHERE br.merchant_id=p.merchant_id AND br.is_active AND br.asset_id IS NULL AND br.batch_id IS NULL AND (br.variant_id=pv.id OR (br.variant_id IS NULL AND br.product_id=p.id)) ORDER BY br.is_primary DESC,br.created_at,br.code),
+		ARRAY(SELECT c.id::text FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id ORDER BY c.sort_order,c.name,c.id),
+		ARRAY(SELECT c.name FROM catalog_product_categories pc JOIN catalog_categories c ON c.merchant_id=pc.merchant_id AND c.id=pc.category_id WHERE pc.merchant_id=p.merchant_id AND pc.product_id=p.id ORDER BY c.sort_order,c.name,c.id),
+		page.total
+	FROM page JOIN product_variants pv ON pv.merchant_id=$1::uuid AND pv.id=page.id
 	JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id
 	JOIN merchants m ON m.id=pv.merchant_id
 	CROSS JOIN x
-	CROSS JOIN shop
 	LEFT JOIN LATERAL (
 		SELECT pp.amount,pl.currency_code FROM product_prices pp
 		JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id
@@ -74,20 +85,20 @@ func (s *Service) ListCatalog(ctx context.Context, c *authdto.Claims, shopID str
 		  AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now())
 		ORDER BY pp.valid_from DESC LIMIT 1
 	) price ON true
-		WHERE pv.merchant_id=$1::uuid AND p.is_active AND product_in_list(pv.owner_shop_id,shop.list) AND (NULLIF($4,'')::uuid IS NULL OR EXISTS(SELECT 1 FROM shops s WHERE s.merchant_id=$1::uuid AND s.id=NULLIF($4,'')::uuid AND s.is_active)) ORDER BY p.name,pv.name`, c.MerchantID, c.IdentityID, c.MembershipID, shopID)
+		ORDER BY p.name,pv.name,pv.id`, c.MerchantID, c.IdentityID, c.MembershipID, shopID, q.PageSize, q.PageIndex*q.PageSize)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	items := []CatalogItem{}
+	items, total := []CatalogItem{}, 0
 	for rows.Next() {
 		var item CatalogItem
-		if err := rows.Scan(&item.ID, &item.ProductID, &item.ProductName, &item.Name, &item.SKU, &item.Barcode, &item.BaseUnitID, &item.Price, &item.CurrencyCode, &item.QuantityOnHand, &item.IsStockTracked, &item.HasPrice, &item.Barcodes); err != nil {
-			return nil, err
+		if err := rows.Scan(&item.ID, &item.ProductID, &item.ProductName, &item.Name, &item.SKU, &item.Barcode, &item.BaseUnitID, &item.Price, &item.CurrencyCode, &item.QuantityOnHand, &item.IsStockTracked, &item.HasPrice, &item.Barcodes, &item.CategoryIDs, &item.CategoryNames, &total); err != nil {
+			return nil, 0, err
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 
 func (s *Service) LookupBarcode(ctx context.Context, c *authdto.Claims, barcode, shopID string) ([]CatalogItem, error) {
@@ -152,14 +163,11 @@ func (s *Service) GetInvoice(ctx context.Context, c *authdto.Claims, id string) 
 }
 
 func (s *Service) ListInvoices(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]Invoice, int, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return nil, 0, err
-	}
 	assigned, err := assignedShop(ctx, tx, c)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return []Invoice{}, 0, nil
@@ -403,38 +411,49 @@ func loadSoldItems(ctx context.Context, tx pgx.Tx, merchantID string, invoices [
 	return rows.Err()
 }
 
-const customerSelect = `SELECT cu.id,cu.merchant_id,cu.customer_number,cu.customer_type,cu.display_name,cu.email,cu.phone,cu.loyalty_identifier,cu.metadata,
+const customerSelect = `SELECT ` + customerColumns + ` FROM customers cu`
+
+const customerColumns = `cu.id,cu.merchant_id,cu.customer_number,cu.customer_type,cu.display_name,cu.email,cu.phone,cu.loyalty_identifier,cu.metadata,
 	(SELECT COUNT(*) FROM orders o LEFT JOIN locations l ON l.merchant_id=o.merchant_id AND l.id=o.fulfillment_location_id WHERE o.merchant_id=cu.merchant_id AND o.customer_id=cu.id AND (scope.shop_id IS NULL OR l.shop_id=scope.shop_id)),
 	(SELECT COUNT(*) FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id WHERE ro.merchant_id=cu.merchant_id AND ro.customer_id=cu.id AND (scope.shop_id IS NULL OR so.shop_id=scope.shop_id)),
-	cu.created_at,cu.updated_at FROM customers cu`
+	cu.created_at,cu.updated_at`
 
-func scanCustomer(row pgx.Row) (Customer, error) {
+func scanCustomer(row pgx.Row, more ...any) (Customer, error) {
 	var item Customer
-	err := row.Scan(&item.ID, &item.MerchantID, &item.CustomerNumber, &item.CustomerType, &item.DisplayName, &item.Email, &item.Phone, &item.LoyaltyIdentifier, &item.Metadata, &item.OrderCount, &item.RepairCount, &item.CreatedAt, &item.UpdatedAt)
+	err := row.Scan(append([]any{&item.ID, &item.MerchantID, &item.CustomerNumber, &item.CustomerType, &item.DisplayName, &item.Email, &item.Phone, &item.LoyaltyIdentifier, &item.Metadata, &item.OrderCount, &item.RepairCount, &item.CreatedAt, &item.UpdatedAt}, more...)...)
 	return item, err
 }
 
 func (s *Service) ListCustomers(ctx context.Context, c *authdto.Claims) ([]Customer, error) {
+	items, _, err := s.ListCustomersPage(ctx, c, app.ListQuery{})
+	return items, err
+}
+
+// ListCustomersPage reads one page and the number of all rows. A query without a page
+// size reads every row; searches and filters are not applied here.
+func (s *Service) ListCustomersPage(ctx context.Context, c *authdto.Claims, q app.ListQuery) ([]Customer, int, error) {
 	rows, err := database.Tenant(s.pool, c.IdentityID, c.MerchantID).Query(ctx, `WITH scope AS (
 		SELECT set_config('app.user_id',$2::text,true),set_config('app.merchant_id',$1::text,true),
 		(SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid) shop_id
-	) `+customerSelect+` CROSS JOIN scope WHERE cu.merchant_id=$1::uuid
+	), page AS MATERIALIZED (SELECT cu.id,count(*) OVER() AS total FROM customers cu CROSS JOIN scope WHERE cu.merchant_id=$1::uuid
 	AND (scope.shop_id IS NULL OR EXISTS(SELECT 1 FROM orders o LEFT JOIN locations l ON l.merchant_id=o.merchant_id AND l.id=o.fulfillment_location_id WHERE o.merchant_id=cu.merchant_id AND o.customer_id=cu.id AND l.shop_id=scope.shop_id)
 	OR EXISTS(SELECT 1 FROM repair_orders ro JOIN service_orders so ON so.merchant_id=ro.merchant_id AND so.id=ro.service_order_id WHERE ro.merchant_id=cu.merchant_id AND ro.customer_id=cu.id AND so.shop_id=scope.shop_id))
-	ORDER BY cu.display_name`, c.MerchantID, c.IdentityID, c.MembershipID)
+	ORDER BY cu.display_name,cu.id LIMIT NULLIF($4::int,0) OFFSET $5::int)
+	SELECT `+customerColumns+`,page.total FROM customers cu JOIN page ON page.id=cu.id CROSS JOIN scope WHERE cu.merchant_id=$1::uuid
+	ORDER BY cu.display_name,cu.id`, c.MerchantID, c.IdentityID, c.MembershipID, q.PageSize, q.PageIndex*q.PageSize)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	items := []Customer{}
+	items, total := []Customer{}, 0
 	for rows.Next() {
-		item, scanErr := scanCustomer(rows)
+		item, scanErr := scanCustomer(rows, &total)
 		if scanErr != nil {
-			return nil, scanErr
+			return nil, 0, scanErr
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 
 func (s *Service) GetCustomer(ctx context.Context, c *authdto.Claims, id string) (Customer, error) {
@@ -499,15 +518,46 @@ func selectedPaymentType(ctx context.Context, tx pgx.Tx, merchantID, paymentType
 	return id, name, category, nil
 }
 
+// quotePrices reads the price of every requested line with one query. A line
+// that is missing from the result cannot be sold here; a nil price means the
+// item has no price yet.
+func quotePrices(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r CreateSaleRequest) (map[int]*string, error) {
+	variants := make([]string, len(r.Lines))
+	for index, line := range r.Lines {
+		variants[index] = line.VariantID
+	}
+	unavailable := app.Validation("A sale item is missing, inactive, or unavailable.", nil)
+	rows, err := tx.Query(ctx, `SELECT requested.position,(SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1)::text
+		FROM unnest($2::text[]) WITH ORDINALITY AS requested(id,position)
+		JOIN product_variants pv ON pv.merchant_id=$1::uuid AND pv.id=requested.id::uuid
+		JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id
+		WHERE p.is_active AND shop_lists_product(pv.merchant_id,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),(SELECT shop_id FROM locations WHERE merchant_id=$1::uuid AND id=NULLIF($4,'')::uuid),NULLIF($5,'')::uuid),pv.owner_shop_id)`,
+		c.MerchantID, variants, c.MembershipID, strings.TrimSpace(r.LocationID), strings.TrimSpace(r.ShopID))
+	if err != nil {
+		return nil, unavailable
+	}
+	defer rows.Close()
+	prices := map[int]*string{}
+	for rows.Next() {
+		var position int
+		var price *string
+		if err := rows.Scan(&position, &price); err != nil {
+			return nil, err
+		}
+		prices[position-1] = price
+	}
+	if rows.Err() != nil {
+		return nil, unavailable
+	}
+	return prices, nil
+}
+
 func (s *Service) QuoteSale(ctx context.Context, c *authdto.Claims, r CreateSaleRequest) (SaleQuote, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return SaleQuote{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return SaleQuote{}, err
-	}
 	var currency string
 	if err = tx.QueryRow(ctx, `SELECT default_currency_code FROM merchants WHERE id=$1`, c.MerchantID).Scan(&currency); err != nil {
 		return SaleQuote{}, err
@@ -518,14 +568,17 @@ func (s *Service) QuoteSale(ctx context.Context, c *authdto.Claims, r CreateSale
 	}
 	lines := make([]quoteLine, 0, len(r.Lines))
 	subtotal := 0.0
-	for _, requested := range r.Lines {
+	prices, err := quotePrices(ctx, tx, c, r)
+	if err != nil {
+		return SaleQuote{}, err
+	}
+	for index, requested := range r.Lines {
 		quantity, parseErr := strconv.ParseFloat(requested.Quantity, 64)
 		if parseErr != nil || quantity <= 0 {
 			return SaleQuote{}, app.Validation("Sale quantities must be greater than zero.", nil)
 		}
-		var priceText *string
-		if err = tx.QueryRow(ctx, `SELECT (SELECT pp.amount FROM product_prices pp JOIN price_lists pl ON pl.merchant_id=pp.merchant_id AND pl.id=pp.price_list_id WHERE pp.merchant_id=pv.merchant_id AND pp.variant_id=pv.id AND pl.is_default AND pp.valid_from<=now() AND (pp.valid_until IS NULL OR pp.valid_until>now()) ORDER BY pp.valid_from DESC LIMIT 1)::text FROM product_variants pv JOIN products p ON p.merchant_id=pv.merchant_id AND p.id=pv.product_id WHERE pv.merchant_id=$1::uuid AND pv.id=$2 AND p.is_active
-			AND shop_lists_product(pv.merchant_id,COALESCE((SELECT shop_id FROM user_memberships WHERE merchant_id=$1::uuid AND id=NULLIF($3,'')::uuid),(SELECT shop_id FROM locations WHERE merchant_id=$1::uuid AND id=NULLIF($4,'')::uuid),NULLIF($5,'')::uuid),pv.owner_shop_id)`, c.MerchantID, requested.VariantID, c.MembershipID, strings.TrimSpace(r.LocationID), strings.TrimSpace(r.ShopID)).Scan(&priceText); err != nil {
+		priceText, sellable := prices[index]
+		if !sellable {
 			return SaleQuote{}, app.Validation("A sale item is missing, inactive, or unavailable.", nil)
 		}
 		if priceText == nil {
@@ -549,15 +602,29 @@ func (s *Service) QuoteSale(ctx context.Context, c *authdto.Claims, r CreateSale
 		if subtotal < minimum {
 			return SaleQuote{}, app.Validation("The order does not meet the promotion minimum.", nil)
 		}
+		variants := make([]string, len(lines))
+		for index, line := range lines {
+			variants[index] = line.variantID
+		}
 		eligibleSubtotal := 0.0
-		for _, line := range lines {
+		rows, queryErr := tx.Query(ctx, `SELECT position,promotion_applies_to_variant($1,$2,id) FROM unnest($3::uuid[]) WITH ORDINALITY AS line(id,position) ORDER BY position`, c.MerchantID, r.PromotionID, variants)
+		if queryErr != nil {
+			return SaleQuote{}, queryErr
+		}
+		for rows.Next() {
+			var position int
 			var eligible bool
-			if err = tx.QueryRow(ctx, `SELECT promotion_applies_to_variant($1,$2,$3)`, c.MerchantID, r.PromotionID, line.variantID).Scan(&eligible); err != nil {
+			if err = rows.Scan(&position, &eligible); err != nil {
+				rows.Close()
 				return SaleQuote{}, err
 			}
 			if eligible {
-				eligibleSubtotal += line.gross
+				eligibleSubtotal += lines[position-1].gross
 			}
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return SaleQuote{}, err
 		}
 		if eligibleSubtotal <= 0 {
 			return SaleQuote{}, app.Validation("The promotion does not apply to an item in this order.", nil)
@@ -622,14 +689,11 @@ func (s *Service) QuoteSale(ctx context.Context, c *authdto.Claims, r CreateSale
 }
 
 func (s *Service) CreateSale(ctx context.Context, c *authdto.Claims, r CreateSaleRequest) (SaleOrder, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return SaleOrder{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return SaleOrder{}, err
-	}
 	result, err := CreateSaleWithTx(ctx, tx, c, r)
 	if err != nil {
 		return SaleOrder{}, err
@@ -644,6 +708,47 @@ func (s *Service) CreateSale(ctx context.Context, c *authdto.Claims, r CreateSal
 // caller's transaction. Synchronization uses this entry point so the business
 // mutation, audit record, idempotency result, and ordered changes cannot commit
 // independently after an ambiguous network failure.
+// saleItem is what the catalog knows about one requested line.
+type saleItem struct {
+	name, unitID                string
+	stockTracked, requiresAsset bool
+	listPrice                   *string
+	err                         error
+}
+
+const saleItemQuery = `
+	SELECT pv.name, pv.base_unit_id, pv.is_stock_tracked,
+	       COALESCE(vip.track_serials OR vip.track_unique_assets, false),
+	       (
+	            SELECT pp.amount
+	              FROM product_prices pp
+	              JOIN price_lists pl ON pl.merchant_id = pp.merchant_id AND pl.id = pp.price_list_id
+	             WHERE pp.merchant_id = pv.merchant_id AND pp.variant_id = pv.id AND pl.is_default
+	               AND pp.valid_from <= now() AND (pp.valid_until IS NULL OR pp.valid_until > now())
+	             ORDER BY pp.valid_from DESC LIMIT 1
+	       )::text
+	  FROM product_variants pv
+	  JOIN products p ON p.merchant_id = pv.merchant_id AND p.id = pv.product_id
+	  LEFT JOIN variant_inventory_policies vip ON vip.merchant_id = pv.merchant_id AND vip.variant_id = pv.id
+	 WHERE pv.merchant_id = $1::uuid AND pv.id = $2
+	   AND ($3 OR (p.is_active AND shop_lists_product(pv.merchant_id, $4::uuid, pv.owner_shop_id)))`
+
+// loadSaleItems reads the products of all lines in one round trip.
+func loadSaleItems(ctx context.Context, tx pgx.Tx, merchantID string, r CreateSaleRequest, alreadyHappened bool) []saleItem {
+	batch := &pgx.Batch{}
+	for _, line := range r.Lines {
+		batch.Queue(saleItemQuery, merchantID, line.VariantID, alreadyHappened, r.ShopID)
+	}
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	items := make([]saleItem, len(r.Lines))
+	for index := range items {
+		item := &items[index]
+		item.err = results.QueryRow().Scan(&item.name, &item.unitID, &item.stockTracked, &item.requiresAsset, &item.listPrice)
+	}
+	return items
+}
+
 func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r CreateSaleRequest) (SaleOrder, error) {
 	requestBody, err := json.Marshal(r)
 	if err != nil {
@@ -730,6 +835,7 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 	// and payment types that were switched off since then must not block them.
 	alreadyHappened := r.CorrectionID != "" || r.OccurredAt != nil
 	lines := make([]saleLine, 0, len(r.Lines))
+	items := loadSaleItems(ctx, tx, c.MerchantID, r, alreadyHappened)
 	subtotal := 0.0
 	for position, requested := range r.Lines {
 		quantity, parseErr := strconv.ParseFloat(requested.Quantity, 64)
@@ -739,25 +845,9 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 		var line saleLine
 		line.variantID = requested.VariantID
 		line.quantity = strconv.FormatFloat(quantity, 'f', 6, 64)
-		var requiresAsset bool
-		var listPrice *string
-		err = tx.QueryRow(ctx, `
-			SELECT pv.name, pv.base_unit_id, pv.is_stock_tracked,
-			       COALESCE(vip.track_serials OR vip.track_unique_assets, false),
-			       (
-			            SELECT pp.amount
-			              FROM product_prices pp
-			              JOIN price_lists pl ON pl.merchant_id = pp.merchant_id AND pl.id = pp.price_list_id
-			             WHERE pp.merchant_id = pv.merchant_id AND pp.variant_id = pv.id AND pl.is_default
-			               AND pp.valid_from <= now() AND (pp.valid_until IS NULL OR pp.valid_until > now())
-			             ORDER BY pp.valid_from DESC LIMIT 1
-			       )::text
-			  FROM product_variants pv
-			  JOIN products p ON p.merchant_id = pv.merchant_id AND p.id = pv.product_id
-			  LEFT JOIN variant_inventory_policies vip ON vip.merchant_id = pv.merchant_id AND vip.variant_id = pv.id
-			 WHERE pv.merchant_id = $1::uuid AND pv.id = $2
-			   AND ($3 OR (p.is_active AND shop_lists_product(pv.merchant_id, $4::uuid, pv.owner_shop_id)))`,
-			c.MerchantID, requested.VariantID, alreadyHappened, r.ShopID).Scan(&line.description, &line.unitID, &line.stockTracked, &requiresAsset, &listPrice)
+		item := items[position]
+		line.description, line.unitID, line.stockTracked = item.name, item.unitID, item.stockTracked
+		requiresAsset, listPrice, err := item.requiresAsset, item.listPrice, item.err
 		if err != nil {
 			return SaleOrder{}, app.NewError("VALIDATION_ERROR", "A sale item is missing, inactive, or not available to this merchant.", 400)
 		}
@@ -970,10 +1060,10 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 			return SaleOrder{}, app.Validation("The selected delivery is not available for this shop.", nil)
 		}
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO orders(id,merchant_id,customer_id,fulfillment_location_id,order_number,channel,status,currency_code,subtotal,discount_total,tax_total,shipping_total,grand_total,delivery_id,delivery_name,delivery_contact,note,payment_type_id,payment_type,placed_at,created_at,delivery_payment_status,billing_address) VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,'POS','DRAFT',$6,$7,$8,$9,$10,$11,NULLIF($12,'')::uuid,$13,$14,$15,$16,$17,$19,$19,$18,$20::jsonb)`, orderID, c.MerchantID, r.CustomerID, locationID, orderNumber, currency, money(subtotal), money(discountTotal), taxTotal, shipping, grandTotal, r.DeliveryID, deliveryName, deliveryContact, strings.TrimSpace(r.Note), paymentTypeID, paymentTypeName, deliveryStatus, soldAt, billingAddress)
-	if err != nil {
-		return SaleOrder{}, err
-	}
+	// The writes depend on each other but not on answers from the database, so
+	// they are sent together, in order. The first failure undoes the whole sale.
+	writes := &pgx.Batch{}
+	writes.Queue(`INSERT INTO orders(id,merchant_id,customer_id,fulfillment_location_id,order_number,channel,status,currency_code,subtotal,discount_total,tax_total,shipping_total,grand_total,delivery_id,delivery_name,delivery_contact,note,payment_type_id,payment_type,placed_at,created_at,delivery_payment_status,billing_address) VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,'POS','DRAFT',$6,$7,$8,$9,$10,$11,NULLIF($12,'')::uuid,$13,$14,$15,$16,$17,$19,$19,$18,$20::jsonb)`, orderID, c.MerchantID, r.CustomerID, locationID, orderNumber, currency, money(subtotal), money(discountTotal), taxTotal, shipping, grandTotal, r.DeliveryID, deliveryName, deliveryContact, strings.TrimSpace(r.Note), paymentTypeID, paymentTypeName, deliveryStatus, soldAt, billingAddress)
 	// The order tax is rounded once and shared between the lines, because the
 	// ledger requires the line taxes to add up to it exactly.
 	taxable := make([]float64, len(lines))
@@ -988,28 +1078,22 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 		if r.CorrectionID != "" {
 			lineTax, _ = optionalMoney(r.Lines[index].CorrectionTax)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO order_lines(id,merchant_id,order_id,line_number,variant_id,asset_id,unit_id,description,quantity,unit_price,discount_amount,tax_amount,line_total) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')::uuid,$7,$8,$9,$10,$11,$12,$13)`, lineIDs[index], c.MerchantID, orderID, index+1, line.variantID, line.assetID, line.unitID, line.description, line.quantity, line.unitPrice, money(line.discount), lineTax, money(line.gross-line.discount+lineTax))
-		if err != nil {
-			return SaleOrder{}, err
-		}
+		writes.Queue(`INSERT INTO order_lines(id,merchant_id,order_id,line_number,variant_id,asset_id,unit_id,description,quantity,unit_price,discount_amount,tax_amount,line_total) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')::uuid,$7,$8,$9,$10,$11,$12,$13)`, lineIDs[index], c.MerchantID, orderID, index+1, line.variantID, line.assetID, line.unitID, line.description, line.quantity, line.unitPrice, money(line.discount), lineTax, money(line.gross-line.discount+lineTax))
 	}
 	if strings.TrimSpace(r.PromotionID) != "" {
-		_, err = tx.Exec(ctx, `INSERT INTO order_promotions(merchant_id,order_id,promotion_id,discount_amount) VALUES($1,$2,$3,$4)`, c.MerchantID, orderID, r.PromotionID, money(promotionDiscount))
-		if err != nil {
+		writes.Queue(`INSERT INTO order_promotions(merchant_id,order_id,promotion_id,discount_amount) VALUES($1,$2,$3,$4)`, c.MerchantID, orderID, r.PromotionID, money(promotionDiscount))
+		if err = tx.SendBatch(ctx, writes).Close(); err != nil {
 			return SaleOrder{}, err
 		}
+		writes = &pgx.Batch{}
 		if err = redeemPromotion(ctx, tx, c.MerchantID, orderID, r.PromotionID, nil, alreadyHappened); err != nil {
 			return SaleOrder{}, err
 		}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE orders SET status='PENDING_PAYMENT' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID); err != nil {
-		return SaleOrder{}, err
-	}
+	writes.Queue(`UPDATE orders SET status='PENDING_PAYMENT' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID)
 	// Delivery collection is separate from merchandise payment and order totals.
 	if baseAmount := money(grandTotal - shipping); baseAmount > 0 {
-		if _, err = tx.Exec(ctx, `INSERT INTO payments(merchant_id,order_id,payment_type_id,method,status,amount,idempotency_key,captured_at,purpose) VALUES($1,$2,$3,$4,'CAPTURED',$5,$6,$7,'ORDER')`, c.MerchantID, orderID, paymentTypeID, paymentTypeName, baseAmount, r.IdempotencyKey, soldAt); err != nil {
-			return SaleOrder{}, err
-		}
+		writes.Queue(`INSERT INTO payments(merchant_id,order_id,payment_type_id,method,status,amount,idempotency_key,captured_at,purpose) VALUES($1,$2,$3,$4,'CAPTURED',$5,$6,$7,'ORDER')`, c.MerchantID, orderID, paymentTypeID, paymentTypeName, baseAmount, r.IdempotencyKey, soldAt)
 	}
 	if deliveryStatus == posdomain.DeliveryComplete && shipping > 0 {
 		deliveredAt := soldAt
@@ -1019,47 +1103,28 @@ func CreateSaleWithTx(ctx context.Context, tx pgx.Tx, c *authdto.Claims, r Creat
 				deliveredAt = *r.CorrectionDeliveredAt
 			}
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO payments(merchant_id,order_id,payment_type_id,method,status,amount,idempotency_key,captured_at,purpose) VALUES($1,$2,$3,$4,'CAPTURED',$5,$6,$7,'DELIVERY')`, c.MerchantID, orderID, paymentTypeID, paymentTypeName, shipping, r.IdempotencyKey+":delivery", deliveredAt); err != nil {
-			return SaleOrder{}, err
-		}
+		writes.Queue(`INSERT INTO payments(merchant_id,order_id,payment_type_id,method,status,amount,idempotency_key,captured_at,purpose) VALUES($1,$2,$3,$4,'CAPTURED',$5,$6,$7,'DELIVERY')`, c.MerchantID, orderID, paymentTypeID, paymentTypeName, shipping, r.IdempotencyKey+":delivery", deliveredAt)
 	}
-	if _, err = tx.Exec(ctx, `UPDATE orders SET status='CONFIRMED' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID); err != nil {
-		return SaleOrder{}, err
-	}
+	writes.Queue(`UPDATE orders SET status='CONFIRMED' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID)
 	fulfillmentID := uuid.NewString()
-	if _, err = tx.Exec(ctx, `INSERT INTO fulfillments(id,merchant_id,order_id,location_id,status) VALUES($1,$2,$3,$4,'PENDING')`, fulfillmentID, c.MerchantID, orderID, locationID); err != nil {
-		return SaleOrder{}, err
-	}
+	writes.Queue(`INSERT INTO fulfillments(id,merchant_id,order_id,location_id,status) VALUES($1,$2,$3,$4,'PENDING')`, fulfillmentID, c.MerchantID, orderID, locationID)
 	for index, line := range lines {
-		if _, err = tx.Exec(ctx, `INSERT INTO fulfillment_lines(merchant_id,fulfillment_id,order_line_id,quantity) VALUES($1,$2,$3,$4)`, c.MerchantID, fulfillmentID, lineIDs[index], line.quantity); err != nil {
-			return SaleOrder{}, err
-		}
+		writes.Queue(`INSERT INTO fulfillment_lines(merchant_id,fulfillment_id,order_line_id,quantity) VALUES($1,$2,$3,$4)`, c.MerchantID, fulfillmentID, lineIDs[index], line.quantity)
 		if line.stockTracked {
-			var movementID string
-			if err = tx.QueryRow(ctx, `INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,entered_quantity,order_line_id,event_key,occurred_at) VALUES($1,$2,'SALE',$3,$4,$5,$4,$6,$7,$8) RETURNING id`, c.MerchantID, line.variantID, locationID, line.quantity, line.unitID, lineIDs[index], "pos-sale:"+orderID+":"+strconv.Itoa(index+1), soldAt).Scan(&movementID); err != nil {
-				return SaleOrder{}, err
-			}
+			movementID := uuid.NewString()
+			writes.Queue(`INSERT INTO inventory_movements(merchant_id,variant_id,movement_type,source_location_id,quantity,unit_id,entered_quantity,order_line_id,event_key,occurred_at,id) VALUES($1,$2,'SALE',$3,$4,$5,$4,$6,$7,$8,$9)`, c.MerchantID, line.variantID, locationID, line.quantity, line.unitID, lineIDs[index], "pos-sale:"+orderID+":"+strconv.Itoa(index+1), soldAt, movementID)
 			if line.assetID != "" {
-				if _, err = tx.Exec(ctx, `INSERT INTO inventory_movement_assets(merchant_id,movement_id,asset_id) VALUES($1::uuid,$2::uuid,$3::uuid)`, c.MerchantID, movementID, line.assetID); err != nil {
-					return SaleOrder{}, err
-				}
-				if _, err = tx.Exec(ctx, `UPDATE inventory_assets SET status='SOLD' WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, line.assetID); err != nil {
-					return SaleOrder{}, err
-				}
+				writes.Queue(`INSERT INTO inventory_movement_assets(merchant_id,movement_id,asset_id) VALUES($1::uuid,$2::uuid,$3::uuid)`, c.MerchantID, movementID, line.assetID)
+				writes.Queue(`UPDATE inventory_assets SET status='SOLD' WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, line.assetID)
 			}
 		}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE orders SET status='PROCESSING' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID); err != nil {
-		return SaleOrder{}, err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE fulfillments SET status='DELIVERED',shipped_at=now() WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, fulfillmentID); err != nil {
-		return SaleOrder{}, err
-	}
-	if _, err = tx.Exec(ctx, `UPDATE orders SET status='FULFILLED' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID); err != nil {
-		return SaleOrder{}, err
-	}
+	writes.Queue(`UPDATE orders SET status='PROCESSING' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID)
+	writes.Queue(`UPDATE fulfillments SET status='DELIVERED',shipped_at=now() WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, fulfillmentID)
+	writes.Queue(`UPDATE orders SET status='FULFILLED' WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID)
 	created := time.Now().UTC()
-	if err = tx.QueryRow(ctx, `SELECT created_at FROM orders WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID).Scan(&created); err != nil {
+	writes.Queue(`SELECT created_at FROM orders WHERE merchant_id=$1::uuid AND id=$2`, c.MerchantID, orderID).QueryRow(func(row pgx.Row) error { return row.Scan(&created) })
+	if err = tx.SendBatch(ctx, writes).Close(); err != nil {
 		return SaleOrder{}, err
 	}
 	result := SaleOrder{DeliveryPaymentStatus: deliveryStatus, ID: orderID, OrderNumber: orderNumber, Status: "FULFILLED", CurrencyCode: currency, Subtotal: fmt.Sprintf("%.2f", subtotal), DiscountTotal: fmt.Sprintf("%.2f", discountTotal), TaxTotal: fmt.Sprintf("%.2f", taxTotal), GrandTotal: fmt.Sprintf("%.2f", grandTotal), CreatedAt: created}
@@ -1120,14 +1185,11 @@ func returnSoldStock(ctx context.Context, tx pgx.Tx, c *authdto.Claims, orderID 
 }
 
 func (s *Service) CreateRefund(ctx context.Context, c *authdto.Claims, orderID string, r CreateRefundRequest) (Refund, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return Refund{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return Refund{}, err
-	}
 	requestBody, err := json.Marshal(r)
 	if err != nil {
 		return Refund{}, err
@@ -1266,14 +1328,11 @@ func (s *Service) GetDelivery(ctx context.Context, c *authdto.Claims, id string)
 	return item, err
 }
 func (s *Service) CreateDelivery(ctx context.Context, c *authdto.Claims, r DeliveryRequest) (Delivery, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return Delivery{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := ctxSQL(ctx, tx, c); err != nil {
-		return Delivery{}, err
-	}
 	if err = requireShop(ctx, tx, c, r.ShopID); err != nil {
 		return Delivery{}, err
 	}
@@ -1300,14 +1359,11 @@ func (s *Service) CreateDelivery(ctx context.Context, c *authdto.Claims, r Deliv
 	return item, err
 }
 func (s *Service) UpdateDelivery(ctx context.Context, c *authdto.Claims, id string, r DeliveryRequest) (Delivery, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return Delivery{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err := ctxSQL(ctx, tx, c); err != nil {
-		return Delivery{}, err
-	}
 	if err = requireShop(ctx, tx, c, r.ShopID); err != nil {
 		return Delivery{}, err
 	}
@@ -1334,14 +1390,11 @@ func (s *Service) UpdateDelivery(ctx context.Context, c *authdto.Claims, id stri
 	return item, err
 }
 func (s *Service) DeleteDelivery(ctx context.Context, c *authdto.Claims, id string) error {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err := ctxSQL(ctx, tx, c); err != nil {
-		return err
-	}
 	var deliveryID, shopID string
 	if err := tx.QueryRow(ctx, `UPDATE deliveries SET is_active=FALSE,updated_at=now() WHERE merchant_id=$1::uuid AND id=$2::uuid`+memberShop("deliveries.shop_id", "$3")+` RETURNING id,shop_id`, c.MerchantID, id, c.MembershipID).Scan(&deliveryID, &shopID); err != nil {
 		return err
@@ -1397,14 +1450,11 @@ func (s *Service) CreateShop(ctx context.Context, c *authdto.Claims, r ShopReque
 	if len(a) == 0 {
 		a = json.RawMessage(`{}`)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return Shop{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return Shop{}, err
-	}
 	var v Shop
 	err = tx.QueryRow(ctx, `INSERT INTO shops(merchant_id,business_type_id,name,code,address,timezone,is_active,share_merchant_products) VALUES($1,$2::uuid,$3,$4,$5,$6,COALESCE($7,true),COALESCE($8,true)) RETURNING id,merchant_id,business_type_id,name,code,address,timezone,is_active,share_merchant_products`, c.MerchantID, r.BusinessTypeID, strings.TrimSpace(r.Name), strings.TrimSpace(r.Code), string(a), r.Timezone, r.IsActive, r.ShareMerchantProducts).Scan(&v.ID, &v.MerchantID, &v.BusinessTypeID, &v.Name, &v.Code, &v.Address, &v.Timezone, &v.IsActive, &v.ShareMerchantProducts)
 	if err != nil {
@@ -1447,14 +1497,11 @@ func (s *Service) UpdateShop(ctx context.Context, c *authdto.Claims, id string, 
 	if len(a) == 0 {
 		a = json.RawMessage(`{}`)
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return Shop{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return Shop{}, err
-	}
 	if r.ShareMerchantProducts != nil && !c.PlatformAdmin {
 		var current bool
 		if err = tx.QueryRow(ctx, `SELECT share_merchant_products FROM shops WHERE merchant_id=$1::uuid AND id=$2::uuid`, c.MerchantID, id).Scan(&current); err != nil {
@@ -1569,14 +1616,11 @@ func replaceShopModules(ctx context.Context, tx pgx.Tx, merchantID, shopID strin
 	return nil
 }
 func (s *Service) DeleteShop(ctx context.Context, c *authdto.Claims, id string) error {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return err
-	}
 	if _, err = tx.Exec(ctx, `DELETE FROM locations WHERE merchant_id=$1::uuid AND shop_id=$2::uuid`, c.MerchantID, id); err != nil {
 		return err
 	}
@@ -1610,14 +1654,11 @@ func (s *Service) CreateTerminal(ctx context.Context, c *authdto.Claims, r Termi
 	if !valid(r.ShopID) || !valid(r.Name) {
 		return Terminal{}, pgx.ErrNoRows
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return Terminal{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return Terminal{}, err
-	}
 	if err = requireShop(ctx, tx, c, r.ShopID); err != nil {
 		return Terminal{}, err
 	}
@@ -1680,14 +1721,11 @@ func (s *Service) CreateSession(ctx context.Context, c *authdto.Claims, r Sessio
 	if cash == "" {
 		cash = "0"
 	}
-	tx, err := s.pool.Begin(ctx)
+	tx, err := database.BeginTenant(ctx, s.pool, c.IdentityID, c.MerchantID)
 	if err != nil {
 		return Session{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = ctxSQL(ctx, tx, c); err != nil {
-		return Session{}, err
-	}
 	if err = requireShop(ctx, tx, c, r.ShopID); err != nil {
 		return Session{}, err
 	}

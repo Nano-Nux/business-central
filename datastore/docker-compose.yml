@@ -6,10 +6,10 @@ services:
     container_name: business-central-postgres
     restart: unless-stopped
     init: true
-    # Hard RAM limit requested for PostgreSQL. memswap_limit allows up to
-    # another 80 MB in host swap instead of making an immediate OOM kill.
-    mem_limit: 80m
-    memswap_limit: 160m
+    # Hard RAM limit for PostgreSQL on a 1 GB server. memswap_limit allows up to
+    # another 320 MB in host swap instead of making an immediate OOM kill.
+    mem_limit: 640m
+    memswap_limit: 960m
     shm_size: 16m
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-business_central}
@@ -24,15 +24,15 @@ services:
       - -c
       - max_connections=20
       - -c
-      - shared_buffers=16MB
+      - shared_buffers=160MB
       - -c
-      - effective_cache_size=48MB
+      - effective_cache_size=400MB
       - -c
-      - work_mem=1MB
+      - work_mem=4MB
       - -c
-      - maintenance_work_mem=8MB
+      - maintenance_work_mem=64MB
       - -c
-      - autovacuum_work_mem=4MB
+      - autovacuum_work_mem=32MB
       - -c
       - max_worker_processes=2
       - -c
@@ -42,7 +42,7 @@ services:
       - -c
       - wal_buffers=1MB
       - -c
-      - max_wal_size=128MB
+      - max_wal_size=512MB
       - -c
       - min_wal_size=32MB
       - -c

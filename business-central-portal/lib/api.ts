@@ -1,6 +1,9 @@
 import type { ApiEnvelope, Session } from "./types";
+import { batchableRead, batchedRead } from "./batch-reads";
 import { nativeLocalApi } from "./native-local-api";
 import { usingFullyOfflineNativeDatabase } from "./native-database";
+import { invalidateSharedCatalog, readShared, sharedRequest } from "./shared-catalog";
+import { invalidateSharedLists, readSharedList, sharedList } from "./shared-lists";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080/api/v1";
 
@@ -189,7 +192,29 @@ async function request<T>(
   return body;
 }
 
+/** Reads that a screen is waiting for. */
+let screenReads = 0;
 const inFlightReads = new Map<string, Promise<ApiEnvelope<unknown>>>();
+
+/** A screen opened just after another one does not check the shared copy again. */
+const SCREEN_AGE = 2_000;
+/** The offline download reads the shared copy once, then derives many lists from it. */
+const DOWNLOAD_AGE = 60_000;
+
+/**
+ * Product, stock and small lists come from the copy that all screens share.
+ * Other lists that are read at the same moment go to the server together.
+ */
+function load<T>(path: string, maxAge: number): Promise<ApiEnvelope<T>> {
+  if (usingFullyOfflineNativeDatabase()) return request<T>(path);
+  if (sharedList(path)) return readSharedList<T>(path, request, maxAge);
+  if (batchableRead(path)) return batchedRead<T>(path, request);
+  if (!sharedRequest(path)) return request<T>(path);
+  return readShared<T>(path, request, maxAge).then((shared) => shared ?? request<T>(path));
+}
+
+/** Calls that send data but change nothing that the screens show. */
+const CHANGES_NOTHING = /^\/(pos\/quote|sync\/(handshake|pull)|auth\/)/;
 
 // A save refreshes the same lists from more than one place. Identical reads that
 // are still waiting for an answer share one request.
@@ -197,7 +222,9 @@ function read<T>(path: string): Promise<ApiEnvelope<T>> {
   const key = `${token()}:${path}`;
   const existing = inFlightReads.get(key);
   if (existing) return existing as Promise<ApiEnvelope<T>>;
-  const pending = request<T>(path).finally(() => {
+  screenReads += 1;
+  const pending = load<T>(path, SCREEN_AGE).finally(() => {
+    screenReads -= 1;
     if (inFlightReads.get(key) === pending) inFlightReads.delete(key);
   });
   inFlightReads.set(key, pending);
@@ -214,7 +241,26 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
   }
   // A read that started before this change may answer with the old data.
   inFlightReads.clear();
-  if (init.body instanceof FormData) return (await request<T>(path, init, retried)).data;
+  const changes = !CHANGES_NOTHING.test(path);
+  // A check that runs during the save may read the old data, so also afterwards.
+  const changed = () => {
+    if (!changes) return;
+    invalidateSharedCatalog();
+    invalidateSharedLists();
+    if (typeof window !== "undefined" && window.dispatchEvent)
+      window.dispatchEvent(new Event("bc-saved"));
+  };
+  if (changes) {
+    invalidateSharedCatalog();
+    invalidateSharedLists();
+  }
+  if (init.body instanceof FormData) {
+    try {
+      return (await request<T>(path, init, retried)).data;
+    } finally {
+      changed();
+    }
+  }
   const key = `${method}:${path}:${typeof init.body === "string" ? init.body : ""}`;
   const existing = inFlightMutations.get(key);
   if (existing) return (await existing).data as T;
@@ -223,12 +269,22 @@ export async function api<T>(path: string, init: RequestInit = {}, retried = fal
   try {
     return (await pending).data;
   } finally {
+    changed();
     if (inFlightMutations.get(key) === pending) inFlightMutations.delete(key);
   }
 }
 
 export function apiPage<T>(path: string) {
   return read<T>(path);
+}
+
+/** Reads for later use, and only while no screen is waiting for the connection. */
+export async function backgroundPage<T>(path: string) {
+  // A screen that never stops loading must not hold this back for ever.
+  for (let waited = 0; screenReads > 0 && waited < 10_000; waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return load<T>(path, DOWNLOAD_AGE);
 }
 
 export function list<T>(path: string) {

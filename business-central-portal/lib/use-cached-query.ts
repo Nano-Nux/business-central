@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { setsOfPath, type DataSet } from "./change-watch";
+import { keepIfEqual } from "./keep-if-equal";
 import { useAuth } from "./auth";
 import { cachedApi } from "./offline-resource";
 
@@ -19,9 +21,11 @@ export function useCachedQuery<T>(path: string, cacheKey = path) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cachedAt, setCachedAt] = useState<string | null>(null);
+  const merchantId = user?.merchant_id;
+  const membershipId = user?.membership_id;
   const scope = useMemo(
-    () => (user ? { merchantId: user.merchant_id, membershipId: user.membership_id } : null),
-    [user],
+    () => (merchantId && membershipId ? { merchantId, membershipId } : null),
+    [merchantId, membershipId],
   );
 
   const reload = useCallback(async () => {
@@ -51,13 +55,32 @@ export function useCachedQuery<T>(path: string, cacheKey = path) {
   useEffect(() => {
     const initialLoad = window.setTimeout(() => void reload(), 0);
     const refreshOnline = () => void reload();
+    // Another device changed something: read again without a loading state, which
+    // would close a form that is open on the page.
+    let current = true;
+    const changed = (event: Event) => {
+      const sets = (event as CustomEvent<{ sets: DataSet[] }>).detail?.sets ?? [];
+      if (!path || !setsOfPath(path).some((set) => sets.includes(set))) return;
+      cachedApi<T>(scope, path, cacheKey)
+        .then((result) => {
+          if (!current) return;
+          setData((shown) => keepIfEqual(shown, result.data));
+          setCachedAt(result.cachedAt);
+          reportCacheState(instanceId, path, result.cachedAt);
+        })
+        // What is on screen stays; the next change or reload tries again.
+        .catch(() => undefined);
+    };
     window.addEventListener("bc-resource-refresh", refreshOnline);
+    window.addEventListener("bc-data-changed", changed);
     return () => {
+      current = false;
       window.clearTimeout(initialLoad);
       window.removeEventListener("bc-resource-refresh", refreshOnline);
+      window.removeEventListener("bc-data-changed", changed);
       reportCacheState(instanceId, path, null);
     };
-  }, [instanceId, path, reload]);
+  }, [cacheKey, instanceId, path, reload, scope]);
 
   return { data, loading, error, cachedAt, reload };
 }

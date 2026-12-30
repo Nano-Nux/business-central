@@ -415,6 +415,20 @@ with a local Swagger UI viewer at
 It contains reusable schemas and conventions plus the implemented health,
 authentication, platform-admin merchant, and user membership paths.
 
+## Shared reads, combined reads and change check (2026-12-30)
+
+All are read-only, need the same sign-in as other calls, and keep shop scope and cost hiding. A portal that finds them missing (404 or 405) uses the older calls.
+
+| Call | Answer |
+| --- | --- |
+| `GET /catalog/shared-list?shop_id&page_index&page_size&fingerprint` | `{fingerprint, products, variants, pos, storage, assets}`; page size up to 500 (default 500). Sending the fingerprint of an unchanged answer gives `{fingerprint, not_modified: true}`. |
+| `GET /changes` | `{versions: {catalog, stock, history, lists, customers, sales, repairs}}`. A version is an opaque text; a different text means "read this set again". Staff of a shop see their shop and merchant-wide changes only. |
+| `GET /batch?get=<path>&get=<path>` | `[{path, status, body}]`; 1 to 40 reads. Only small lists, repair ticket lists and service order lists are accepted. Each runs with the permissions of the single call, and `body` is that call's answer. |
+| `GET /transaction-history-details?ids=a,b` | The `GET /transaction-history/{id}` answers for up to 50 records. Unknown records and records outside the person's reach are left out. |
+| `GET /inventory/movement-details?ids=a,b` | The same for `GET /inventory/movements/{id}`. |
+
+The address of a request and its headers must fit in 4 KB together, which limits the number of ids and paths in one call.
+
 ## Route coverage index
 
 `docs/openapi.yaml` covers every route registered in the backend HTTP adapters
@@ -758,7 +772,7 @@ retain their existing request/response behavior.
 
 ## Rule changes of 2026-12-24
 
-- Collections return 10 records unless `page_size` (1 to 100) is sent. Clients that
+- Collections return 10 records unless `page_size` (1 to 500) is sent. Clients that
   need the whole list must read every page until `meta.total`; the portal does this.
 - A sale may have a total of `0.00`. It moves stock and creates no payment.
 - `PATCH` and `DELETE /pos/orders/{orderId}` return `409 REFUND_EXISTS` when the sale

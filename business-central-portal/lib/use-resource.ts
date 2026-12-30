@@ -5,7 +5,10 @@ import { apiPage, NetworkUnavailableError } from "./api";
 import { loadResourcePages, wantsWholeList } from "./resource-pages";
 import type { ApiEnvelope } from "./types";
 import { useAuth } from "./auth";
-import { getCachedResource, putCachedResource } from "./offline-db";
+import { getCachedResource, putCachedResource, type OfflineScope } from "./offline-db";
+import { readSavedShared } from "./shared-catalog";
+import { setsOfPath, type DataSet } from "./change-watch";
+import { keepIfEqual } from "./keep-if-equal";
 
 function reportCacheState(id: string, path: string, cachedAt: string | null) {
   if (typeof window === "undefined") return;
@@ -30,6 +33,14 @@ function reportStorageError(error: unknown) {
   );
 }
 
+/** The saved list, or the same rows taken from the shared copy of the shop. */
+async function savedRows<T>(scope: OfflineScope, path: string, cacheKey: string) {
+  const own = await getCachedResource<T[]>(scope, cacheKey).catch(() => null);
+  if (own) return own;
+  const shared = await readSavedShared<T[]>(path).catch(() => null);
+  return shared && { data: shared.data, meta: shared.meta, cachedAt: new Date().toISOString() };
+}
+
 export function useResource<T>(path: string, cacheKey = path, everyPage = false) {
   const { user } = useAuth();
   const allPages = everyPage || (path !== "" && wantsWholeList(path));
@@ -42,9 +53,11 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
   const [error, setError] = useState("");
   const [meta, setMeta] = useState<ApiEnvelope<T[]>["meta"]>();
   const [cachedAt, setCachedAt] = useState<string | null>(null);
+  const merchantId = user?.merchant_id;
+  const membershipId = user?.membership_id;
   const scope = useMemo(
-    () => (user ? { merchantId: user.merchant_id, membershipId: user.membership_id } : null),
-    [user],
+    () => (merchantId && membershipId ? { merchantId, membershipId } : null),
+    [merchantId, membershipId],
   );
   const reload = useCallback(async () => {
     if (!path) {
@@ -61,8 +74,9 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
     try {
       const response = await loadResourcePages<T>(path, allPages, apiPage);
       shownPath.current = path;
-      setData(response.data);
-      setMeta(response.meta);
+      // The same rows keep their identity, so open forms are not reset.
+      setData((current) => keepIfEqual(current, response.data));
+      setMeta((current) => keepIfEqual(current, response.meta));
       setCachedAt(null);
       if (scope) {
         await putCachedResource(scope, cacheKey, response.data, response.meta).catch(
@@ -73,7 +87,7 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
     } catch (reason) {
       const cached =
         reason instanceof NetworkUnavailableError && scope
-          ? await getCachedResource<T[]>(scope, cacheKey).catch(() => null)
+          ? await savedRows<T>(scope, path, cacheKey)
           : null;
       if (cached) {
         shownPath.current = path;
@@ -112,8 +126,22 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
         reportCacheState(instanceId, path, null);
       };
     }
+    // Show what this device saved while the server is asked.
+    let answered = false;
+    if (scope && shownPath.current !== path) {
+      void getCachedResource<T[]>(scope, cacheKey)
+        .catch(() => null)
+        .then((saved) => {
+          if (!current || answered || !saved) return;
+          shownPath.current = path;
+          setData(saved.data);
+          setMeta(saved.meta);
+          setLoading(false);
+        });
+    }
     loadResourcePages<T>(path, allPages, apiPage)
       .then((response) => {
+        answered = true;
         if (current) {
           shownPath.current = path;
           setData(response.data);
@@ -128,10 +156,11 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
         }
       })
       .catch(async (reason) => {
+        answered = true;
         if (!current) return;
         const cached =
           reason instanceof NetworkUnavailableError && scope
-            ? await getCachedResource<T[]>(scope, cacheKey).catch(() => null)
+            ? await savedRows<T>(scope, path, cacheKey)
             : null;
         if (!current) return;
         if (cached) {
@@ -156,8 +185,17 @@ export function useResource<T>(path: string, cacheKey = path, everyPage = false)
 
   useEffect(() => {
     const refreshOnline = () => void reload();
+    // Another device changed something: only the lists that show it are read again.
+    const changed = (event: Event) => {
+      const sets = (event as CustomEvent<{ sets: DataSet[] }>).detail?.sets ?? [];
+      if (setsOfPath(path).some((set) => sets.includes(set))) void reload();
+    };
     window.addEventListener("bc-resource-refresh", refreshOnline);
-    return () => window.removeEventListener("bc-resource-refresh", refreshOnline);
-  }, [reload]);
+    window.addEventListener("bc-data-changed", changed);
+    return () => {
+      window.removeEventListener("bc-resource-refresh", refreshOnline);
+      window.removeEventListener("bc-data-changed", changed);
+    };
+  }, [path, reload]);
   return { data, loading, error, meta, reload, updateLocal, cachedAt };
 }

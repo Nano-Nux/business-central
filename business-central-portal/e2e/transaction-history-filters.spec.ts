@@ -89,6 +89,8 @@ for (const width of [1280, 390]) {
     );
     await page.goto("/transaction-history");
     const table = page.locator(".history-table");
+    // Phones keep the column filters behind a button.
+    if (width <= 640) await page.getByRole("button", { name: "Column filters" }).click();
     await expect(table.locator("thead input")).toHaveCount(10);
     for (const input of await table.locator("thead input").all()) await expect(input).toBeVisible();
     await expect(table.locator("tbody tr")).toHaveCount(10);

@@ -13,6 +13,7 @@ type POS interface {
 	DeleteTransaction(context.Context, *authdto.Claims, string, posdto.TransactionDeleteRequest) error
 
 	ListCatalog(context.Context, *authdto.Claims, string) ([]posdto.CatalogItem, error)
+	ListCatalogPage(context.Context, *authdto.Claims, string, app.ListQuery) ([]posdto.CatalogItem, int, error)
 	LookupBarcode(context.Context, *authdto.Claims, string, string) ([]posdto.CatalogItem, error)
 	CreateSale(context.Context, *authdto.Claims, posdto.CreateSaleRequest) (posdto.SaleOrder, error)
 	UpdateDeliveryPayment(context.Context, *authdto.Claims, string, posdto.DeliveryPaymentRequest) (posdto.DeliveryPaymentResult, error)
@@ -21,6 +22,7 @@ type POS interface {
 	ListInvoices(context.Context, *authdto.Claims, app.ListQuery) ([]posdto.Invoice, int, error)
 	GetInvoice(context.Context, *authdto.Claims, string) (posdto.Invoice, error)
 	ListCustomers(context.Context, *authdto.Claims) ([]posdto.Customer, error)
+	ListCustomersPage(context.Context, *authdto.Claims, app.ListQuery) ([]posdto.Customer, int, error)
 	GetCustomer(context.Context, *authdto.Claims, string) (posdto.Customer, error)
 	UpdateCustomer(context.Context, *authdto.Claims, string, posdto.CustomerRequest) (posdto.Customer, error)
 	ListShops(context.Context, *authdto.Claims) ([]posdto.Shop, error)

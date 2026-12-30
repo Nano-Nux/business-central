@@ -99,12 +99,12 @@ describe("shared reads", () => {
     const answer = (index: number) =>
       answers[index](new Response(JSON.stringify({ data: index }), { status: 200 }));
 
-    const first = apiPage("/units");
-    const second = apiPage("/units");
+    const first = apiPage("/invoices");
+    const second = apiPage("/invoices");
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    const saved = post("/units", { name: "Box" });
-    const afterSave = apiPage("/units");
+    const saved = post("/invoices", { name: "Box" });
+    const afterSave = apiPage("/invoices");
     expect(fetchMock).toHaveBeenCalledTimes(3);
 
     [0, 1, 2].forEach(answer);

@@ -70,6 +70,8 @@ export type CatalogImage = {
 
 export type StorageItem = {
   id: string;
+  /** Not sent by servers released before the Products screen grouped stock by it. */
+  product_id?: string;
   base_unit_id?: string;
   allows_decimal?: boolean;
   is_stock_tracked?: boolean;

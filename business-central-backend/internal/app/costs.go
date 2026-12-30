@@ -14,17 +14,21 @@ var costKeys = map[string]bool{
 	"cost_of_goods_sold": true, "gross_margin_percent": true, "profit": true,
 }
 
+// MentionsCosts reports whether a JSON document may contain cost or profit fields.
+func MentionsCosts(document []byte) bool {
+	for key := range costKeys {
+		if bytes.Contains(document, []byte(`"`+key+`"`)) {
+			return true
+		}
+	}
+	return false
+}
+
 // WithoutCosts returns a JSON document without cost and profit fields, for
 // users who lack the reports.read permission. Repair and service records are
 // kept as they are: their total_cost is the price the customer pays.
 func WithoutCosts(document []byte) ([]byte, error) {
-	found := false
-	for key := range costKeys {
-		if found = bytes.Contains(document, []byte(`"`+key+`"`)); found {
-			break
-		}
-	}
-	if !found {
+	if !MentionsCosts(document) {
 		return document, nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(document))
