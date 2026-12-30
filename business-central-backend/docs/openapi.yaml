@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Business Central Backend API
-  version: 2.0.7
+  version: 2.0.10
   description: |
     Contract-first OpenAPI documentation for the Business Central backend.
 
@@ -3619,6 +3619,90 @@ paths:
         '200': { description: "Merchant usage_count, usage_limit, remaining and is_limit_reached" }
         '403': { description: Permission or AI feature denied }
 
+  /api/v1/catalog/shared-list:
+    get:
+      tags: [Synchronization]
+      summary: Products, variants, sale items, stock and serialized items of a shop together
+      operationId: getSharedCatalog
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: shop_id, in: query, required: false, description: 'Shop; staff of a shop always get their own', schema: { type: string, format: uuid } }
+        - { name: page_index, in: query, required: false, description: 'Zero-based page', schema: { type: integer, minimum: 0 } }
+        - { name: page_size, in: query, required: false, description: 'Default and largest 500', schema: { type: integer, minimum: 1, maximum: 500 } }
+        - { name: fingerprint, in: query, required: false, description: 'Fingerprint of the saved answer; unchanged data answers not_modified', schema: { type: string } }
+      responses:
+        '200':
+          description: Products, variants, sale items, stock and serialized items of a shop together
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { fingerprint: { type: string }, not_modified: { type: boolean }, products: { type: array, items: { type: object } }, variants: { type: array, items: { type: object } }, pos: { type: array, items: { type: object } }, storage: { type: array, items: { type: object } }, assets: { type: array, items: { type: object } } } }, meta: { type: object } } }
+        '401': { description: Not signed in }
+        '403': { description: Permission missing }
+  /api/v1/changes:
+    get:
+      tags: [Synchronization]
+      summary: One version per data set; a different value means read that set again
+      operationId: getChangeVersions
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: One version per data set; a different value means read that set again
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: object, properties: { versions: { type: object, additionalProperties: { type: string } } } }, meta: { type: object } } }
+        '401': { description: Not signed in }
+        '403': { description: Permission missing }
+  /api/v1/batch:
+    get:
+      tags: [Synchronization]
+      summary: Several list reads in one call, each with its own permission check
+      operationId: getBatch
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: get, in: query, required: true, description: 'Repeat 1 to 40 times; only small lists, repair ticket lists and service order lists', schema: { type: string } }
+      responses:
+        '200':
+          description: Several list reads in one call, each with its own permission check
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: array, items: { type: object, properties: { path: { type: string }, status: { type: integer }, body: { type: object } } } }, meta: { type: object } } }
+        '401': { description: Not signed in }
+        '403': { description: Permission missing }
+        '400': { description: A read that cannot be combined }
+  /api/v1/transaction-history-details:
+    get:
+      tags: [Synchronization]
+      summary: Details of up to 50 history entries
+      operationId: getTransactionHistoryDetails
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: ids, in: query, required: true, description: 'Comma-separated ids, at most 50; unknown or unreachable ones are left out', schema: { type: string } }
+      responses:
+        '200':
+          description: Details of up to 50 history entries
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: array, items: { type: object } }, meta: { type: object } } }
+        '401': { description: Not signed in }
+        '403': { description: Permission missing }
+        '400': { description: Invalid or too many ids }
+  /api/v1/inventory/movement-details:
+    get:
+      tags: [Synchronization]
+      summary: Details of up to 50 stock movements
+      operationId: getMovementDetails
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: ids, in: query, required: true, description: 'Comma-separated ids, at most 50; unknown or unreachable ones are left out', schema: { type: string } }
+      responses:
+        '200':
+          description: Details of up to 50 stock movements
+          content:
+            application/json:
+              schema: { type: object, properties: { data: { type: array, items: { type: object } }, meta: { type: object } } }
+        '401': { description: Not signed in }
+        '403': { description: Permission missing }
+        '400': { description: Invalid or too many ids }
 components:
   securitySchemes:
     ReceptionistSession:
@@ -4488,6 +4572,7 @@ components:
       required: [id, catalog, product_name, variant_name, unit, stock_count]
       properties:
         id: { $ref: '#/components/schemas/UUID' }
+        product_id: { $ref: '#/components/schemas/UUID' }
         base_unit_id: { type: string, format: uuid, nullable: true }
         allows_decimal: { type: boolean }
         is_stock_tracked: { type: boolean }

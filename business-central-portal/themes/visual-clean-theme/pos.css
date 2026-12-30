@@ -43,7 +43,7 @@
   transform: translateY(-2px);
 }
 
-[data-theme="visual-clean-theme"] .product-tile-main > span {
+[data-theme="visual-clean-theme"] .product-tile-icon {
   background: #eff6ff;
   color: #2563eb;
   border: 1px solid #dbeafe;

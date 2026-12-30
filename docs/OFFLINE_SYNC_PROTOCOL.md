@@ -151,6 +151,10 @@ dependency to be applied on the same tenant-scoped device, and persists the
 authoritative result payload/version so an idempotent replay returns the same
 business result instead of the original client projection.
 
+## Seeing changes of other devices (2026-12-30)
+
+The `sync_changes` feed does not carry every write (stock conversions, Telegram orders and customer edits do not publish to it, and scheduled prices change with time), so freshness does not depend on it. `GET /changes` reads counters that database triggers keep for every write. The portal asks while it is visible and online, about every 20 seconds, on return to the app, shortly after its own save and before payment. It stops when hidden or offline. Changed lists are read again; unsent local changes stay applied on top of them, and the server still checks price, stock and permission on every sale. One item sold twice while offline is refused for the second sale and goes to the review screen, as before. FULLY_OFFLINE never calls the server.
+
 ## Local database
 
 The Drift database is currently schema version 13. It includes the canonical

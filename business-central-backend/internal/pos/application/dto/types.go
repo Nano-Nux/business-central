@@ -146,7 +146,9 @@ type CatalogItem struct {
 	StockAssetID *string `json:"stock_asset_id,omitempty"`
 	BarcodeMatch string  `json:"barcode_match,omitempty"`
 	// Barcodes holds every code of the item, so that a device can scan offline.
-	Barcodes []string `json:"barcodes,omitempty"`
+	Barcodes      []string `json:"barcodes,omitempty"`
+	CategoryIDs   []string `json:"category_ids,omitempty"`
+	CategoryNames []string `json:"category_names,omitempty"`
 }
 
 type SaleLineRequest struct {

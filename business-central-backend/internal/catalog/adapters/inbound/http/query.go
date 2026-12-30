@@ -44,3 +44,16 @@ func catalogMatches(q app.ListQuery, fields map[string]string) bool {
 	}
 	return true
 }
+
+// databasePage answers with a page the database cut out. It reports false when
+// the rows have to be searched or filtered here, or the page is past the end.
+func databasePage[T any](c fiber.Ctx, q app.ListQuery, read func(app.ListQuery) ([]T, int, error)) (bool, error) {
+	if !q.Everything() {
+		return false, nil
+	}
+	items, total, err := read(q)
+	if err != nil || (len(items) == 0 && q.PageIndex > 0) {
+		return false, err
+	}
+	return true, c.JSON(app.PageOf(items, total, q))
+}

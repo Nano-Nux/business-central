@@ -317,3 +317,7 @@ erDiagram
 - Change numbers for synchronization are assigned at commit, one merchant transaction at a time, so a device never passes a change that is not yet visible.
 - Customers of one merchant with the same phone number and name were merged into the oldest record. Records that could not be merged safely were left unchanged.
 - Exact duplicate indexes and foreign keys were removed, and missing indexes were added.
+
+## Change counters (migration 0063)
+
+`data_change_counters(merchant_id, data_set, scope_id, writer, changes)` counts writes per data set for `GET /changes`. `scope_id` is the shop, or zero for merchant-wide data. `writer` is the database connection that wrote, so that two sales never wait for the same row; rows of closed connections are folded into `writer = 0`. Statement-level triggers (`count_insert`, `count_update`, `count_delete`) on the tables behind the lists call `count_data_change()`. The table holds no business data and has no foreign key, so deleting a merchant does not depend on it. Row-level security limits it to the merchant.

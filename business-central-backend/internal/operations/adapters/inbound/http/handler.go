@@ -55,6 +55,8 @@ func (h *Handler) RegisterRoutes(r fiber.Router) {
 	r.Get("/inventory/assets", h.listStockAssets)
 	r.Get("/inventory/storage", h.listStorage)
 	r.Get("/inventory/movements/:id", h.getMovementDetail)
+	r.Get("/inventory/movement-details", h.getMovementDetails)
+	r.Get("/transaction-history-details", h.getTransactionHistoryDetails)
 	r.Get("/transaction-history", h.listTransactionHistory)
 	r.Get("/transaction-history/:id", h.getTransactionHistoryDetail)
 	r.Get("/inventory/receivable-lines", h.listReceivableLines)
@@ -248,6 +250,13 @@ func (h *Handler) listPrices(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if done, err := databasePage(c, listQuery(c), func(q app.ListQuery) ([]operationsdto.ProductPrice, int, error) {
+		return h.Operations.ListPricesPage(ctx, claims(c), c.Params("id"), shopID, q)
+	}); err != nil {
+		return app.Internal(err)
+	} else if done {
+		return nil
+	}
 	v, err := h.Operations.ListPrices(ctx, claims(c), c.Params("id"), shopID)
 	if err != nil {
 		return app.Internal(err)
@@ -392,6 +401,13 @@ func (h *Handler) listMovements(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
+	if done, err := databasePage(c, listQuery(c), func(q app.ListQuery) ([]operationsdto.Movement, int, error) {
+		return h.Operations.ListMovementsPage(ctx, claims(c), shopID, q)
+	}); err != nil {
+		return app.Internal(err)
+	} else if done {
+		return nil
+	}
 	v, err := h.Operations.ListMovements(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)
@@ -430,6 +446,15 @@ func (h *Handler) listStorage(c fiber.Ctx) error {
 	}
 	ctx, cancel := contextWithTimeout(c)
 	defer cancel()
+	if sortKey, _ := storageSort(c.Query("sort")); sortKey == "" {
+		if done, err := databasePage(c, listQuery(c), func(q app.ListQuery) ([]operationsdto.StorageItem, int, error) {
+			return h.Operations.ListStoragePage(ctx, claims(c), shopID, q)
+		}); err != nil {
+			return app.Internal(err)
+		} else if done {
+			return nil
+		}
+	}
 	items, err := h.Operations.ListStorage(ctx, claims(c), shopID)
 	if err != nil {
 		return app.Internal(err)
@@ -546,6 +571,34 @@ func (h *Handler) getMovementDetail(c fiber.Ctx) error {
 		return noResource(err, "Stock movement")
 	}
 	return c.JSON(map[string]any{"data": detail, "meta": map[string]any{}})
+}
+
+// getMovementDetails and getTransactionHistoryDetails answer many records at
+// once (?ids=a,b,c). Records that are unknown or out of reach are left out.
+func (h *Handler) getMovementDetails(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "tenant.read"); err != nil {
+		return err
+	}
+	ctx, cancel := contextWithTimeout(c)
+	defer cancel()
+	details, err := h.Operations.GetMovementDetails(ctx, claims(c), strings.Split(c.Query("ids"), ","))
+	if err != nil {
+		return noResource(err, "Stock movement")
+	}
+	return c.JSON(map[string]any{"data": details, "meta": map[string]any{}})
+}
+
+func (h *Handler) getTransactionHistoryDetails(c fiber.Ctx) error {
+	if err := h.requirePermission(c, "tenant.read"); err != nil {
+		return err
+	}
+	ctx, cancel := contextWithTimeout(c)
+	defer cancel()
+	details, err := h.Operations.GetTransactionHistoryDetails(ctx, claims(c), strings.Split(c.Query("ids"), ","))
+	if err != nil {
+		return noResource(err, "Transaction")
+	}
+	return c.JSON(map[string]any{"data": details, "meta": map[string]any{}})
 }
 
 func (h *Handler) listTransactionHistory(c fiber.Ctx) error {

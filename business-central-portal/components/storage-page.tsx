@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import { projectStorageStock } from "@/lib/offline-stock";
 import { useShop } from "@/lib/shop";
+import { useSettled } from "@/lib/use-settled";
 import { useResource } from "@/lib/use-resource";
 import type { Shop, StorageItem } from "@/lib/types";
 import { Icon } from "./icons";
@@ -98,7 +99,7 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [sort, setSort] = useState<[keyof StorageItem, boolean]>(["product_name", true]);
   const visibleColumns = columns.filter((column) => isMerchant || !column.merchantOnly);
-  const filterQuery = useMemo(
+  const typedFilters = useMemo(
     () =>
       Object.entries(filters)
         .filter(([, value]) => value.trim())
@@ -106,13 +107,15 @@ function ShopStoragePage({ shop }: { shop: Shop }) {
         .join(","),
     [filters],
   );
+  const search = useSettled(query.trim());
+  const filterQuery = useSettled(typedFilters);
   const params = new URLSearchParams({
     page_index: String(pageIndex),
     page_size: String(pageSize),
     shop_id: shop.id,
     sort: `${sort[0]}:${sort[1] ? "asc" : "desc"}`,
   });
-  if (query.trim()) params.set("query", query.trim());
+  if (search) params.set("query", search);
   if (filterQuery) params.set("filter", filterQuery);
   const resource = useResource<StorageItem>(`/inventory/storage?${params.toString()}`);
   const items = projectStorageStock(resource.data, offline.operations, shop.id);

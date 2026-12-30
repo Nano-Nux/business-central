@@ -11,6 +11,7 @@ import { formatShopAddress } from "@/lib/shop-address";
 import { api, post } from "@/lib/api";
 import { useResource } from "@/lib/use-resource";
 import { useShop } from "@/lib/shop";
+import { checkForChanges } from "@/lib/change-watch";
 import { useAuth } from "@/lib/auth";
 import { useOffline } from "@/lib/offline";
 import {
@@ -45,6 +46,8 @@ type SaleItem = Variant & {
   barcode_match?: string;
   barcodes?: string[];
   has_price?: boolean;
+  category_ids?: string[];
+  category_names?: string[];
 };
 type CartItem = { item: SaleItem; quantity: number };
 function addToCart(cart: CartItem[], item: SaleItem): CartItem[] {
@@ -84,6 +87,7 @@ export function PosPage() {
   );
   const paymentTypes = useResource<PaymentType>("/payment-types?active_only=true");
   const [query, setQuery] = useState("");
+  const [categoryId, setCategoryId] = useState("");
   const [barcodeMatches, setBarcodeMatches] = useState<SaleItem[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
@@ -200,10 +204,20 @@ export function PosPage() {
     paymentType,
     promotionId,
   ]);
-  const visible = catalog.data.filter((item) =>
-    `${item.name} ${item.product_name ?? ""} ${item.sku} ${item.barcode ?? ""} ${item.barcodes?.join(" ") ?? ""}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
+  const categories = new Map(
+    catalog.data.flatMap((item) =>
+      (item.category_ids ?? []).map((id, index) => [id, item.category_names?.[index] ?? ""]),
+    ),
+  );
+  const categoryOptions = [...categories].sort((a, b) => a[1].localeCompare(b[1]));
+  // Another shop may not sell the chosen category, so fall back to all of them.
+  const activeCategoryId = categories.has(categoryId) ? categoryId : "";
+  const visible = catalog.data.filter(
+    (item) =>
+      (!activeCategoryId || item.category_ids?.includes(activeCategoryId)) &&
+      `${item.name} ${item.product_name ?? ""} ${item.sku} ${item.barcode ?? ""} ${item.barcodes?.join(" ") ?? ""}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
   );
   const subtotal = cart.reduce((sum, row) => sum + Number(row.item.price ?? 0) * row.quantity, 0);
   const promotion = promotions.data.find((item) => item.id === promotionId);
@@ -365,6 +379,8 @@ export function PosPage() {
 
   async function previewInvoice() {
     setBusy(true);
+    // Prices and stock of other devices are read before the person takes payment.
+    void checkForChanges();
     setError("");
     try {
       setQuote(await requestQuote());
@@ -628,12 +644,26 @@ export function PosPage() {
             </div>
           </div>
         </header>
-        <BarcodeScanner
-          value={query}
-          onChange={setQuery}
-          onScan={(code) => void lookupBarcode(code)}
-          placeholder="Search or scan barcode"
-        />
+        <div className="pos-search-row">
+          <BarcodeScanner
+            value={query}
+            onChange={setQuery}
+            onScan={(code) => void lookupBarcode(code)}
+            placeholder="Search or scan barcode"
+          />
+          <select
+            aria-label={t("pos.filter_category", "Filter by category")}
+            value={activeCategoryId}
+            onChange={(event) => setCategoryId(event.target.value)}
+          >
+            <option value="">{t("pos.all_categories", "All categories")}</option>
+            {categoryOptions.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="pos-search legacy-search">
           <Icon name="search" />
           <input
@@ -672,8 +702,13 @@ export function PosPage() {
                     }
                     onClick={() => add(item)}
                   >
-                    <span>
-                      <Icon name="box" />
+                    <span className="product-tile-head">
+                      <span className="product-tile-icon">
+                        <Icon name="box" />
+                      </span>
+                      {Boolean(item.category_names?.length) && (
+                        <small>{item.category_names!.join(", ")}</small>
+                      )}
                     </span>
                     <div>
                       <strong>{simple ? displayName : (item.product_name ?? item.name)}</strong>

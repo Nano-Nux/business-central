@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 
+	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
 	catalogdto "business-central-backend/internal/catalog/application/dto"
 )
@@ -13,11 +14,13 @@ type Repository interface {
 	DeleteBarcode(context.Context, *authdto.Claims, string) error
 	AuthorizeCatalogRecord(context.Context, *authdto.Claims, string, string) error
 	ListProducts(context.Context, *authdto.Claims, string) ([]catalogdto.Product, error)
+	ListProductsPage(context.Context, *authdto.Claims, string, app.ListQuery) ([]catalogdto.Product, int, error)
 	GetProduct(context.Context, *authdto.Claims, string) (catalogdto.Product, error)
 	CreateProduct(context.Context, *authdto.Claims, catalogdto.ProductRequest) (catalogdto.Product, error)
 	UpdateProduct(context.Context, *authdto.Claims, string, catalogdto.ProductRequest) (catalogdto.Product, error)
 	DeleteProduct(context.Context, *authdto.Claims, string) error
 	ListVariants(context.Context, *authdto.Claims, string) ([]catalogdto.Variant, error)
+	ListShopVariantsPage(context.Context, *authdto.Claims, string, app.ListQuery) ([]catalogdto.Variant, int, error)
 	GetVariant(context.Context, *authdto.Claims, string) (catalogdto.Variant, error)
 	CreateVariant(context.Context, *authdto.Claims, string, catalogdto.VariantRequest) (catalogdto.Variant, error)
 	UpdateVariant(context.Context, *authdto.Claims, string, catalogdto.VariantRequest) (catalogdto.Variant, error)

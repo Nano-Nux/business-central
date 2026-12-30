@@ -39,6 +39,7 @@ describe("complete resource reads", () => {
     );
     expect(result.data.map((item) => item.id)).toEqual(["variant-0", "variant-1", "variant-2"]);
     expect(paths).toHaveLength(3);
+    expect(paths.every((path) => path.includes("page_size=500"))).toBe(true);
   });
 
   it("rejects an incomplete stock read when a later page fails", async () => {

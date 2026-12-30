@@ -9,6 +9,7 @@ import (
 
 	"business-central-backend/internal/app"
 	authdto "business-central-backend/internal/auth/application/dto"
+	"business-central-backend/internal/database"
 	"business-central-backend/internal/reports/application/dto"
 	"business-central-backend/internal/reports/ports/outbound"
 	"github.com/google/uuid"
@@ -23,15 +24,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: po
 var _ outbound.Repository = (*Repository)(nil)
 
 func begin(ctx context.Context, pool *pgxpool.Pool, claims *authdto.Claims) (pgx.Tx, error) {
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.auth_mode','',true),set_config('app.user_id',$1,true),set_config('app.merchant_id',$2,true)", claims.IdentityID, claims.MerchantID); err != nil {
-		tx.Rollback(ctx)
-		return nil, err
-	}
-	return tx, nil
+	return database.BeginTenant(ctx, pool, claims.IdentityID, claims.MerchantID)
 }
 
 // Report definitions (see docs/REPORTS.md):

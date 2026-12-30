@@ -122,6 +122,7 @@ type StockAsset struct {
 
 type StorageItem struct {
 	ID              string     `json:"id"`
+	ProductID       string     `json:"product_id"`
 	BaseUnitID      *string    `json:"base_unit_id,omitempty"`
 	AllowsDecimal   bool       `json:"allows_decimal"`
 	IsStockTracked  bool       `json:"is_stock_tracked"`
