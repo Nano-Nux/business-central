@@ -8,6 +8,8 @@ import {
   getActivePrinter,
   scanPrinter,
   storedPrinterFontSizePx,
+  storePrinterFontSizePx,
+  storePrinterPaperWidthMm,
   storedPrinterPaperWidthMm,
   storedPrintMode,
   toBitmap,
@@ -16,6 +18,7 @@ import {
 import type { Invoice } from "./types";
 
 vi.mock("./invoice", () => ({
+  invoiceTextBlocks: async () => [{ text: "TOTAL 24", bold: true, tall: false }],
   invoiceCanvas: async () => ({
     width: 16,
     height: 400,
@@ -62,11 +65,20 @@ describe("native thermal printer bridge", () => {
 });
 
 describe("shop printer settings", () => {
-  it("reads the persisted values from the selected shop", () => {
-    Object.defineProperty(globalThis, "window", {
+  function deviceStorage() {
+    const values = new Map<string, string>();
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+    Object.defineProperty(globalThis, "localStorage", {
       configurable: true,
-      value: {},
+      value: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+      },
     });
+  }
+
+  it("uses the shop's values on a device with no choice of its own", () => {
+    deviceStorage();
     const shop = {
       id: "shop-a",
       address: {
@@ -77,6 +89,19 @@ describe("shop printer settings", () => {
 
     expect(storedPrinterFontSizePx(shop)).toBe(19);
     expect(storedPrinterPaperWidthMm(shop)).toBe(58);
+  });
+
+  it("keeps this device's choice over the shop's values", () => {
+    deviceStorage();
+    const shop = {
+      id: "shop-a",
+      address: { printer_font_size_px: "19", printer_paper_width_mm: "58" },
+    };
+    storePrinterFontSizePx(12, shop.id);
+    storePrinterPaperWidthMm(80, shop.id);
+
+    expect(storedPrinterFontSizePx(shop)).toBe(12);
+    expect(storedPrinterPaperWidthMm(shop)).toBe(80);
   });
 });
 
@@ -264,5 +289,28 @@ describe("sending print jobs", () => {
     await expect(printInvoice(printer, invoice, 14, 58, "buffered")).rejects.toThrow("lost");
     await expect(printInvoice(printer, invoice, 14, 58, "buffered")).resolves.toBeUndefined();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("text printing", () => {
+  it("sends characters to the printer instead of an image", async () => {
+    let sent = "";
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        BusinessCentralNativePrinter: {
+          print: async (bytes: string) => {
+            sent = atob(bytes);
+            return true;
+          },
+        },
+      },
+    });
+    const printer = { id: "AA:BB", name: "POS-58", native: true };
+
+    await printInvoice(printer, {} as Invoice, 14, 58, "standard", "text");
+
+    expect(sent).toContain("TOTAL 24\n");
+    expect(sent).not.toContain("\x1dv0");
   });
 });

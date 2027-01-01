@@ -2,6 +2,7 @@ import type { Invoice } from "./types";
 import { formatMoney, formatQuantity } from "./currency";
 import { dateOnlyDaysBetween, formatDateOnly, formatShopDateTime } from "./date-time";
 import { resolveMediaURL } from "./media-url";
+import { saveFile, savedFileMessage } from "./save-file";
 
 export const INVOICE_FOOTER_PROMOTION = "More business solution? Contact to https://nanonux.com";
 
@@ -16,6 +17,11 @@ function paymentStatus(invoice: Invoice) {
   if (invoice.status === "Refunded") return "Refunded";
   if (invoice.status === "Pending") return "Pending";
   return "Unpaid";
+}
+
+function graphemes(value: string) {
+  if (typeof Intl.Segmenter !== "function") return Array.from(value);
+  return Array.from(new Intl.Segmenter().segment(value), (part) => part.segment);
 }
 
 function loadLogo(invoice: Invoice): Promise<HTMLImageElement | null> {
@@ -77,10 +83,22 @@ class ReceiptPainter {
       let line = "";
       for (const word of words) {
         const candidate = line ? `${line} ${word}` : word;
-        if (this.ctx.measureText(candidate).width <= maxWidth || !line) line = candidate;
-        else {
-          result.push(line);
+        if (this.ctx.measureText(candidate).width <= maxWidth) {
+          line = candidate;
+          continue;
+        }
+        if (line) result.push(line);
+        line = "";
+        if (this.ctx.measureText(word).width <= maxWidth) {
           line = word;
+          continue;
+        }
+        for (const character of graphemes(word)) {
+          if (line && this.ctx.measureText(line + character).width > maxWidth) {
+            result.push(line);
+            line = "";
+          }
+          line += character;
         }
       }
       if (line) result.push(line);
@@ -179,6 +197,174 @@ class ReceiptPainter {
   heading(value: string) {
     this.text(value.toUpperCase(), { size: 11, bold: true, gap: 2 });
   }
+
+  logo(image: HTMLImageElement) {
+    const maxWidth = Math.min(96 * this.scale, this.width * 0.34);
+    const maxHeight = 64 * this.scale;
+    const ratio = Math.min(maxWidth / image.naturalWidth, maxHeight / image.naturalHeight, 1);
+    const width = image.naturalWidth * ratio;
+    const height = image.naturalHeight * ratio;
+    this.ctx.drawImage(image, (this.width - width) / 2, this.y, width, height);
+    this.y += height + Math.round(8 * this.scale);
+  }
+}
+
+/** One printed piece of a text receipt: characters for the printer's font, or a picture. */
+export type ReceiptBlock =
+  { text: string; bold: boolean; tall: boolean } | { canvas: HTMLCanvasElement };
+
+// Punctuation the receipt uses that printer fonts lack, and its plain equivalent.
+const PLAIN: Record<string, string> = {
+  "×": "x",
+  "−": "-",
+  "–": "-",
+  "—": "-",
+  "·": "-",
+  "…": "...",
+  "‘": "'",
+  "’": "'",
+  "“": '"',
+  "”": '"',
+  "\u00a0": " ",
+  "\u202f": " ",
+};
+
+function plainText(value: string) {
+  return value.replace(/[×−–—·…‘’“”\u00a0\u202f]/g, (character) => PLAIN[character]);
+}
+
+/** Printer fonts only hold ASCII reliably; anything else has to be printed as a picture. */
+function printerCanSpell(value: string) {
+  return /^[\x20-\x7e\r\n\t]*$/.test(value);
+}
+
+function wrapColumns(value: string, columns: number) {
+  const lines: string[] = [];
+  for (const paragraph of value.split(/\r?\n/)) {
+    let line = "";
+    for (let word of paragraph.trim().split(/\s+/).filter(Boolean)) {
+      if (line && line.length + 1 + word.length <= columns) {
+        line += ` ${word}`;
+        continue;
+      }
+      if (line) lines.push(line);
+      while (word.length > columns) {
+        lines.push(word.slice(0, columns));
+        word = word.slice(columns);
+      }
+      line = word;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+// The standard printer font is 12 dots wide.
+const PRINTER_CHARACTER_DOTS = 12;
+
+/**
+ * Lays the same receipt out as lines of text. Lines the printer cannot spell, such as
+ * Myanmar or Thai, are drawn by this device, which shapes them correctly.
+ */
+class TextPainter extends ReceiptPainter {
+  readonly blocks: ReceiptBlock[] = [];
+  private readonly columns: number;
+
+  constructor(width: number, scale: number) {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = 1;
+    super(canvas, scale, 0);
+    this.columns = Math.floor(width / PRINTER_CHARACTER_DOTS);
+  }
+
+  private line(text: string, bold = false, tall = false) {
+    this.blocks.push({ text, bold, tall });
+  }
+
+  /** Runs an ordinary painter method on its own small canvas. */
+  private picture(height: number, draw: (painter: ReceiptPainter) => void) {
+    const canvas = document.createElement("canvas");
+    canvas.width = this.width;
+    canvas.height = height;
+    const painter = new ReceiptPainter(canvas, this.scale, 0);
+    painter.y = 0;
+    draw(painter);
+    this.blocks.push({ canvas });
+  }
+
+  private pictureHeight(value: string, size: number, width: number, bold?: boolean) {
+    this.font(size, bold);
+    // Stacked Myanmar and Thai marks reach above and below the usual line.
+    return (
+      this.wrappedLines(value, width).length * this.lineHeight(size) +
+      Math.ceil(this.lineHeight(size) * 0.4)
+    );
+  }
+
+  override text(value: string, options: Parameters<ReceiptPainter["text"]>[1] = {}) {
+    const plain = plainText(value);
+    const size = options.size ?? 14;
+    if (!printerCanSpell(plain)) {
+      this.picture(this.pictureHeight(value, size, this.width, options.bold), (painter) =>
+        painter.text(value, {
+          ...options,
+          x: options.align === "center" ? this.width / 2 : 0,
+          width: this.width,
+        }),
+      );
+      return 0;
+    }
+    for (const line of wrapColumns(plain, this.columns)) {
+      const indent = options.align === "center" ? Math.floor((this.columns - line.length) / 2) : 0;
+      this.line(" ".repeat(indent) + line, options.bold, size >= 18);
+    }
+    return 0;
+  }
+
+  override row(label: string, value: string, options: Parameters<ReceiptPainter["row"]>[2] = {}) {
+    const size = options.size ?? 14;
+    const left = plainText(label);
+    const right = plainText(value);
+    if (!printerCanSpell(left + right)) {
+      const valueWidth = Math.round(this.width * 0.55);
+      const height = Math.max(
+        this.pictureHeight(label, size, this.width - valueWidth),
+        this.pictureHeight(value, size, valueWidth, options.bold),
+      );
+      this.picture(height, (painter) => painter.row(label, value, options));
+      return;
+    }
+    const tall = size >= 18;
+    if (left.length + 1 + right.length <= this.columns) {
+      this.line(left + right.padStart(this.columns - left.length), options.bold, tall);
+      return;
+    }
+    const labelColumns = Math.floor(this.columns * 0.42);
+    const valueColumns = this.columns - labelColumns - 1;
+    const labels = wrapColumns(left, labelColumns);
+    const values = wrapColumns(right, valueColumns);
+    for (let index = 0; index < Math.max(labels.length, values.length); index += 1)
+      this.line(
+        `${(labels[index] ?? "").padEnd(labelColumns)} ${(values[index] ?? "").padStart(valueColumns)}`,
+        options.bold,
+        tall,
+      );
+  }
+
+  override rule() {
+    this.line("-".repeat(this.columns));
+  }
+
+  override dottedBox(drawContent: () => void) {
+    this.rule();
+    drawContent();
+    this.rule();
+  }
+
+  override logo(image: HTMLImageElement) {
+    this.picture(Math.ceil(72 * this.scale), (painter) => painter.logo(image));
+  }
 }
 
 function estimatedHeight(invoice: Invoice, scale: number) {
@@ -218,24 +404,13 @@ function estimatedHeight(invoice: Invoice, scale: number) {
   );
 }
 
-function drawLogo(painter: ReceiptPainter, logo: HTMLImageElement | null) {
-  if (!logo) return;
-  const maxWidth = Math.min(96 * painter.scale, painter.width * 0.34);
-  const maxHeight = 64 * painter.scale;
-  const ratio = Math.min(maxWidth / logo.naturalWidth, maxHeight / logo.naturalHeight, 1);
-  const width = logo.naturalWidth * ratio;
-  const height = logo.naturalHeight * ratio;
-  painter.ctx.drawImage(logo, (painter.width - width) / 2, painter.y, width, height);
-  painter.y += height + Math.round(8 * painter.scale);
-}
-
 function drawHeader(
   painter: ReceiptPainter,
   invoice: Invoice,
   title: string,
   logo: HTMLImageElement | null,
 ) {
-  drawLogo(painter, logo);
+  if (logo) painter.logo(logo);
   painter.text(invoice.shopName || "Shop", {
     x: painter.width / 2,
     width: painter.width - painter.padding * 2,
@@ -517,6 +692,15 @@ export async function invoiceCanvas(
   return cropped;
 }
 
+export async function invoiceTextBlocks(invoice: Invoice, fontScale = 1, width = 576) {
+  const logo = await loadLogo(invoice);
+  const painter = new TextPainter(width, fontScale);
+  if (invoice.kind === "repair") drawRepairInvoice(painter, invoice, logo);
+  else drawPosInvoice(painter, invoice, logo);
+  return painter.blocks;
+}
+
+/** Returns what to tell the person, if anything. */
 export async function downloadInvoicePDF(invoice: Invoice, fontScale = 1) {
   const [{ jsPDF }, canvas] = await Promise.all([
     import("jspdf"),
@@ -528,5 +712,6 @@ export async function downloadInvoicePDF(invoice: Invoice, fontScale = 1) {
     format: [80, Math.max(110, (canvas.height * 80) / canvas.width)],
   });
   pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 80, (canvas.height * 80) / canvas.width);
-  pdf.save(`${invoice.number}.pdf`);
+  const name = `${invoice.number}.pdf`;
+  return savedFileMessage(await saveFile(pdf.output("blob"), name), name);
 }

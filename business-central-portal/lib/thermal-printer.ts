@@ -1,4 +1,4 @@
-import { invoiceCanvas } from "./invoice";
+import { invoiceCanvas, invoiceTextBlocks } from "./invoice";
 import type { Invoice, Shop } from "./types";
 
 export type PrinterDevice = {
@@ -26,17 +26,31 @@ export function printerPaperWidthPixels(paperWidthMm: number) {
 
 type PrinterSettingsShop = Pick<Shop, "id" | "address">;
 
-function shopSetting(shop: PrinterSettingsShop | null | undefined, key: string) {
-  return shop?.address?.[key];
+// Paper width and font size belong to the printer beside this device. The value chosen
+// here wins; the shop's saved value is only the default for a device with no choice yet.
+function printerSetting(name: string, shop: PrinterSettingsShop | null | undefined, key: string) {
+  return (
+    (shop?.id ? localStorage.getItem(`bc.printer.${name}.${shop.id}`) : null) ??
+    shop?.address?.[key] ??
+    localStorage.getItem(`bc.printer.${name}`)
+  );
+}
+
+function storePrinterSetting(name: string, value: number, shopId?: string) {
+  localStorage.setItem(`bc.printer.${name}${shopId ? `.${shopId}` : ""}`, String(value));
+}
+
+export function storePrinterFontSizePx(value: number, shopId?: string) {
+  storePrinterSetting("fontSizePx", value, shopId);
+}
+
+export function storePrinterPaperWidthMm(value: number, shopId?: string) {
+  storePrinterSetting("paperWidthMm", value, shopId);
 }
 
 export function storedPrinterFontSizePx(shop?: PrinterSettingsShop | null) {
   if (typeof window === "undefined") return DEFAULT_PRINTER_FONT_SIZE_PX;
-  const storedPixels = Number(
-    shopSetting(shop, "printer_font_size_px") ??
-      (shop?.id ? localStorage.getItem(`bc.printer.fontSizePx.${shop.id}`) : null) ??
-      localStorage.getItem("bc.printer.fontSizePx"),
-  );
+  const storedPixels = Number(printerSetting("fontSizePx", shop, "printer_font_size_px"));
   if (storedPixels >= 10 && storedPixels <= 24) return storedPixels;
 
   // Preserve the equivalent size for users who previously selected a percentage scale.
@@ -48,11 +62,7 @@ export function storedPrinterFontSizePx(shop?: PrinterSettingsShop | null) {
 
 export function storedPrinterPaperWidthMm(shop?: PrinterSettingsShop | null) {
   if (typeof window === "undefined") return DEFAULT_PRINTER_PAPER_WIDTH_MM;
-  const storedWidth = Number(
-    shopSetting(shop, "printer_paper_width_mm") ??
-      (shop?.id ? localStorage.getItem(`bc.printer.paperWidthMm.${shop.id}`) : null) ??
-      localStorage.getItem("bc.printer.paperWidthMm"),
-  );
+  const storedWidth = Number(printerSetting("paperWidthMm", shop, "printer_paper_width_mm"));
   return printableWidthPixels[storedWidth] ? storedWidth : DEFAULT_PRINTER_PAPER_WIDTH_MM;
 }
 
@@ -74,6 +84,23 @@ export function storedPrintMode(): PrintMode {
 
 export function storePrintMode(mode: PrintMode) {
   localStorage.setItem(PRINT_MODE_KEY, mode);
+}
+
+/**
+ * What is sent to the printer, stored per device:
+ * - image: the whole receipt as one picture; looks the same on every printer.
+ * - text: English in the printer's own font, which is faster; other scripts as pictures.
+ */
+export type PrintType = "image" | "text";
+const PRINT_TYPE_KEY = "bc.printer.printType";
+
+export function storedPrintType(): PrintType {
+  if (typeof window === "undefined") return "image";
+  return localStorage.getItem(PRINT_TYPE_KEY) === "text" ? "text" : "image";
+}
+
+export function storePrintType(type: PrintType) {
+  localStorage.setItem(PRINT_TYPE_KEY, type);
 }
 
 export function getActivePrinter() {
@@ -328,7 +355,11 @@ export function encodeReceipt(bitmap: Bitmap, mode: PrintMode) {
       : mode === "fast"
         ? encodeRaster(halveHeight(bitmap), true)
         : encodeRaster(bitmap);
-  return concatBytes([[0x1b, 0x40], image, [0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]]);
+  return printJob([image]);
+}
+
+function printJob(parts: ArrayLike<number>[]) {
+  return concatBytes([[0x1b, 0x40], ...parts, [0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x00]]);
 }
 
 function canvasBitmap(canvas: HTMLCanvasElement) {
@@ -338,6 +369,23 @@ function canvasBitmap(canvas: HTMLCanvasElement) {
     ctx.getImageData(0, 0, canvas.width, canvas.height).data,
     canvas.width,
     canvas.height,
+  );
+}
+
+async function textReceipt(invoice: Invoice, fontScale: number, width: number) {
+  const encoder = new TextEncoder();
+  const blocks = await invoiceTextBlocks(invoice, fontScale, width);
+  return printJob(
+    blocks.map((block) =>
+      "canvas" in block
+        ? encodeRaster(canvasBitmap(block.canvas))
+        : // ESC E sets bold and GS ! double height; both are set for every line.
+          concatBytes([
+            [0x1b, 0x45, block.bold ? 1 : 0, 0x1d, 0x21, block.tall ? 1 : 0],
+            encoder.encode(block.text),
+            [0x0a],
+          ]),
+    ),
   );
 }
 
@@ -379,13 +427,15 @@ export async function printInvoice(
   fontSizePx = DEFAULT_PRINTER_FONT_SIZE_PX,
   paperWidthMm = DEFAULT_PRINTER_PAPER_WIDTH_MM,
   mode: PrintMode = storedPrintMode(),
+  type: PrintType = storedPrintType(),
 ) {
   const fontScale = fontSizePx / DEFAULT_PRINTER_FONT_SIZE_PX;
   // The complete job is built before the first byte is sent.
-  const bytes = encodeReceipt(
-    canvasBitmap(await invoiceCanvas(invoice, fontScale, printerPaperWidthPixels(paperWidthMm), 0)),
-    mode,
-  );
+  const width = printerPaperWidthPixels(paperWidthMm);
+  const bytes =
+    type === "text"
+      ? await textReceipt(invoice, fontScale, width)
+      : encodeReceipt(canvasBitmap(await invoiceCanvas(invoice, fontScale, width, 0)), mode);
   // Jobs run one at a time so two receipts never interleave on the printer.
   const job = lastJob.then(async () => {
     if (printer.native) {

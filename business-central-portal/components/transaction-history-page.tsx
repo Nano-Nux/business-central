@@ -9,6 +9,7 @@ import { InvoiceDetailModal } from "./invoice-detail-modal";
 import { Icon } from "./icons";
 import { Button, EmptyState, Loading, PageHeader, Pagination, StatusBadge } from "./ui";
 import { useAuth } from "@/lib/auth";
+import { printPage } from "@/lib/print-page";
 import { useShop } from "@/lib/shop";
 import { useSettled } from "@/lib/use-settled";
 import { useResource } from "@/lib/use-resource";
@@ -80,6 +81,7 @@ export function TransactionHistoryPage() {
   const [search, setSearch] = useState("");
   const [range, setRange] = useState("30");
   const [sort, setSort] = useState("occurred_at:desc");
+  const [printError, setPrintError] = useState("");
   const [pageIndex, setPageIndex] = useState(0);
   const [columnFilters, setColumnFilters] = useState<TransactionColumnFilters>({});
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -149,11 +151,12 @@ export function TransactionHistoryPage() {
         title="Transaction history"
         description="One entry per order. Open order details to review items, payments and refunds."
         action={
-          <Button variant="secondary" onClick={() => window.print()}>
+          <Button variant="secondary" onClick={() => printPage(setPrintError)}>
             Print view
           </Button>
         }
       />
+      {printError && <div className="form-error no-print">{printError}</div>}
       {shopsLoading ? (
         <Loading />
       ) : !shopId ? (

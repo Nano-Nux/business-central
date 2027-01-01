@@ -2,6 +2,26 @@
 
 This is the chronological record of meaningful repository and feature changes. Use project-level `IMPLEMENTATION_STATUS.md` for current state and this file for history.
 
+## 2026-12-31
+
+- **Online shops dated a repair's waiting period by the UTC day.** It now uses the shop's own day (`shops.timezone`, UTC when missing or unknown). Shops ahead of UTC (Myanmar, Thailand) no longer get yesterday as the start and one day too many in the morning; shops behind UTC can save a same-day ticket in the evening. No migration. Release the backend and portal; the app's built-in offline shop was already correct.
+  - A ticket saved while offline now carries `received_at`, so one synced later is dated from when it was taken in, not when it arrived. Tickets synchronized through `/sync` use the device's `client_created_at`. A ticket queued by an older portal has neither and is dated from its end date and day count.
+  - Existing rows are not rewritten. Tickets saved earlier can keep a start date one day early (shops ahead of UTC, before 06:30–07:00 local) or one day late (shops behind UTC, evening), and late-synced ones can start on the sync day.
+
+## 2026-12-31
+
+Found while testing the Android app on a phone.
+
+- **The sold products came back into the cart** (app only): after a sale the app opened Transaction history before the empty cart was saved, so the next sale sold them again, with the previous customer's name. The empty cart is now saved at once.
+- **Every offline sale showed an error on Android** and kept the cart, although the sale was queued: the app's native copy read the quantity text as a number. Fixed in the app and in the portal, so installed apps are also covered by a portal update.
+- **Successful offline changes were recorded as `CONFLICT` on the server**, and a device that lost the first answer showed a conflict. **Migration `0064_sync_operation_status` is new**; release the backend first.
+- **The Profit column showed 0.00 in the fully offline app** (Storage and POS rows): it now shows retail price minus original price, or 0 when there is no original price.
+- **Download PDF did nothing in the Android app:** the web view ignores downloads made by the page. The app now saves invoice PDFs (and the unsent-changes backup) to Downloads, or opens the share sheet on iOS and Android 9 or older. An app without this needs updating; a portal update alone only shows that message.
+- **A new fully offline shop was always on `UTC`:** it now takes the phone's time zone, and a shop left on the automatic `UTC` takes it once. A zone the owner saved is kept.
+- **A fully offline repair ticket could be refused** ("Waiting days and end date must agree") when the shop's day differed from the UTC day. The waiting start is now the shop's day.
+- **Print did nothing in the mobile app** (invoice, repair invoice, stock history, transaction history): the web view ignores `window.print()`. The app now opens the system print screen, which also offers "Save as PDF". Browsers print as before, and the thermal printer buttons are unchanged. An installed app without this needs updating and says so. 
+- **Printed invoices lost their end or came out blank** (browsers and app): a long invoice lost its last items and total, and in the app one opened from a repair ticket was blank. An invoice in a pop-up now prints alone on as many pages as it needs.
+
 ## 2026-12-30
 
 - One-call loading and changes from other devices. **Migration `0063_data_change_counters` is new**; release the backend first. Older apps keep working: no existing call or field changed.

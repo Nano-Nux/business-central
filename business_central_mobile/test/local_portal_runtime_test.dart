@@ -75,6 +75,132 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  Future<Map<String, dynamic>> shopRecord() async =>
+      ((await request('/shops')) as List).single as Map<String, dynamic>;
+
+  Future<void> signIn(String zone) async {
+    final session = await bridge.localRequestForTesting({
+      'path': '/auth/login',
+      'method': 'POST',
+      'body': {
+        'email': 'owner@example.test',
+        'password': 'correct-password-123',
+        'device_timezone': zone,
+      },
+    });
+    token = (session['data'] as Map)['access_token'] as String;
+  }
+
+  test('a UTC shop from an older version takes the device zone once', () async {
+    // setUp sends no zone, as older versions did.
+    expect((await shopRecord())['timezone'], 'UTC');
+    await signIn('Asia/Yangon');
+    expect((await shopRecord())['timezone'], 'Asia/Yangon');
+    await signIn('Asia/Bangkok');
+    expect((await shopRecord())['timezone'], 'Asia/Yangon');
+  });
+
+  test('UTC chosen by the owner is kept', () async {
+    await request('/shops/$shop', method: 'PATCH', body: {'timezone': 'UTC'});
+    await signIn('Asia/Yangon');
+    expect((await shopRecord())['timezone'], 'UTC');
+  });
+
+  // The portal counts both values from the shop's day, which can be a day
+  // before or after the UTC day, whatever zone this device is in.
+  for (final ahead in [-1, 0, 1]) {
+    test('a repair waits from the shop day, $ahead days from UTC', () async {
+      String day(int offset) => DateTime.now()
+          .toUtc()
+          .add(Duration(days: offset))
+          .toIso8601String()
+          .substring(0, 10);
+      final created =
+          await request(
+                '/repairs/tickets',
+                method: 'POST',
+                body: {
+                  'idempotency_key': 'waiting-$ahead',
+                  'order_number': 'REP-WAIT',
+                  'shop_id': shop,
+                  'work_items': [
+                    {
+                      'id': 'waiting-work',
+                      'device': {'device_type': 'Phone'},
+                      'issues': ['Screen broken'],
+                      'waiting_days': 3,
+                      'waiting_end_date': day(ahead + 3),
+                    },
+                  ],
+                },
+              )
+              as Map;
+      final work = (created['work_items'] as List).single as Map;
+      expect(work['waiting_start_date'], day(ahead));
+      expect(work['waiting_end_date'], day(ahead + 3));
+    });
+  }
+
+  test('waiting days that do not fit the end date are refused', () async {
+    final end = DateTime.now()
+        .toUtc()
+        .add(const Duration(days: 9))
+        .toIso8601String()
+        .substring(0, 10);
+    await expectLater(
+      request(
+        '/repairs/tickets',
+        method: 'POST',
+        body: {
+          'idempotency_key': 'waiting-wrong',
+          'order_number': 'REP-WRONG',
+          'shop_id': shop,
+          'work_items': [
+            {
+              'id': 'wrong-work',
+              'device': {'device_type': 'Phone'},
+              'issues': ['Screen broken'],
+              'waiting_days': 3,
+              'waiting_end_date': end,
+            },
+          ],
+        },
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          'Waiting days and end date must agree.',
+        ),
+      ),
+    );
+  });
+
+  test('a new shop starts in the time zone of its device', () async {
+    final other = AppDatabase(
+      executor: NativeDatabase(File('${directory.path}/new.sqlite')),
+    );
+    addTearDown(other.close);
+    final fresh = NativeDatabaseBridge(database: other);
+    final session = await fresh.localRequestForTesting({
+      'path': '/local/setup',
+      'method': 'POST',
+      'body': {
+        'merchant_name': 'New merchant',
+        'shop_name': 'Main',
+        'email': 'owner@example.test',
+        'password': 'correct-password-123',
+        'currency_code': 'MMK',
+        'device_timezone': 'Asia/Yangon',
+      },
+    });
+    final shops = await fresh.localRequestForTesting({
+      'path': '/shops',
+      'access_token': (session['data'] as Map)['access_token'],
+    });
+    expect(((shops['data'] as List).single as Map)['timezone'], 'Asia/Yangon');
+  });
+
   Future<Map<String, dynamic>> product() async {
     final created =
         await request(

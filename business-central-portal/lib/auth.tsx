@@ -14,6 +14,7 @@ import {
   updateDeviceAccess,
 } from "./device-access";
 import { setCurrencyDefinitions } from "./currency";
+import { deviceTimezone } from "./date-time";
 import type { Currency, Merchant, Session, User } from "./types";
 import {
   clearOfflineScope,
@@ -53,7 +54,11 @@ function usesDeviceAccess() {
 async function signIn(email: string, password: string, merchantId?: string) {
   const body = { email, password, merchant_id: merchantId || undefined };
   if (!usesDeviceAccess()) {
-    return { session: await post<Session>("/auth/login", body), offline: false };
+    // The fully offline app keeps the shop's time zone itself; servers ignore it.
+    const request = usingFullyOfflineNativeDatabase()
+      ? { ...body, device_timezone: deviceTimezone() }
+      : body;
+    return { session: await post<Session>("/auth/login", request), offline: false };
   }
   // Shop Wi-Fi often stays up while the internet is down, so do not wait long
   // when the saved sign-in can be used. Otherwise allow a sleeping server to wake.

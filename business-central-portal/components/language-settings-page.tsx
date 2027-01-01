@@ -23,7 +23,7 @@ export function LanguageSettingsPage() {
       <div style={{ marginBottom: "0.75rem" }}>
         <Link
           href="/settings"
-          className="button secondary"
+          className="button button-secondary"
           style={{ display: "inline-flex", gap: "0.4rem", alignItems: "center" }}
         >
           <span style={{ transform: "rotate(180deg)", display: "inline-block" }}>
@@ -251,14 +251,14 @@ export function LanguageSettingsPage() {
               </button>
               <button
                 type="button"
-                className="button secondary"
+                className="button button-secondary"
                 style={{ padding: "0.3rem 0.6rem", fontSize: "0.85rem" }}
               >
                 {t("common.cancel", "Cancel")}
               </button>
               <button
                 type="button"
-                className="button secondary"
+                className="button button-secondary"
                 style={{ padding: "0.3rem 0.6rem", fontSize: "0.85rem" }}
               >
                 {t("common.print", "Print")}

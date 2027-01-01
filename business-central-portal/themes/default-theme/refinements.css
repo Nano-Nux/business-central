@@ -989,6 +989,50 @@
   }
 }
 
+/*
+ * An invoice printed from its pop-up was cut off where the page behind ended.
+ * Print only the invoice then, in the browser and in the phone app.
+ */
+@media print {
+  /* A dark or tinted theme background would fill the rest of the last page. */
+  html,
+  html body {
+    background: var(--theme-white) !important;
+  }
+  body:has(.modal .invoice-print) *:not(:has(.invoice-print), .invoice-print, .invoice-print *) {
+    display: none !important;
+  }
+  /* The invoice keeps its own absolute place, which lets it run over pages. */
+  body:has(.modal .invoice-print) .invoice-print {
+    overflow: visible !important;
+    /* Any space above the tall canvas moves it to page two, leaving page one blank. */
+    padding: 0 !important;
+  }
+  /* A canvas in a line of text moves to page two and leaves page one blank. */
+  body:has(.modal .invoice-print) .invoice-print canvas {
+    display: block !important;
+  }
+  body:has(.modal .invoice-print) :has(.invoice-print) {
+    position: static !important;
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    transform: none !important;
+    animation: none !important;
+    /* The blurred backdrop would otherwise still hold the invoice inside it. */
+    backdrop-filter: none !important;
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+  }
+}
+
 @media (max-width: 800px) {
   .catalog-grid,
   .settings-grid,

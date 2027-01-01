@@ -444,6 +444,8 @@ type CreateRepairTicketRequest struct {
 	PaymentMethod    string                     `json:"payment_method,omitempty"`
 	Parts            []RepairTicketPartRequest  `json:"parts,omitempty"`
 	Images           []RepairImageRequest       `json:"images,omitempty"`
+	// ReceivedAt is set by a device that saved the ticket before sending it.
+	ReceivedAt *time.Time `json:"received_at,omitempty"`
 }
 
 type RepairTicket struct {

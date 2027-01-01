@@ -8,6 +8,7 @@ import { BrandIcon } from "@/components/brand-icon";
 import { Button } from "@/components/ui";
 import type { User } from "@/lib/types";
 import { api, post } from "@/lib/api";
+import { deviceTimezone } from "@/lib/date-time";
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 import type { Session } from "@/lib/types";
 
@@ -83,6 +84,7 @@ export default function LoginPage() {
               merchant_name: merchantName,
               shop_name: shopName,
               currency_code: currency,
+              device_timezone: deviceTimezone(),
               email: email.trim(),
               password,
             });

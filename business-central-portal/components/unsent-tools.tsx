@@ -2,8 +2,10 @@
 
 import { ChangeEvent, useState } from "react";
 import { formatMoney } from "@/lib/currency";
+import { currentDateOnly, deviceTimezone } from "@/lib/date-time";
 import { useOffline } from "@/lib/offline";
 import { createBackup, restoreBackup } from "@/lib/offline-backup";
+import { saveFile } from "@/lib/save-file";
 
 /** Sales made on this device that the server does not have yet. */
 export function UnsentSales() {
@@ -44,12 +46,19 @@ export function UnsentBackup() {
       setMessage("There are no unsent changes to save.");
       return;
     }
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-    link.download = `unsent-changes-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(link.href);
-    setMessage(`Saved ${count} unsent change(s) to a file. Keep it private.`);
+    try {
+      const saved = await saveFile(
+        new Blob([text], { type: "application/json" }),
+        `unsent-changes-${currentDateOnly(deviceTimezone())}.json`,
+      );
+      setMessage(
+        saved === "cancelled"
+          ? "The file was not saved."
+          : `Saved ${count} unsent change(s) to a file. Keep it private.`,
+      );
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "The file could not be saved.");
+    }
   }
 
   async function restore(event: ChangeEvent<HTMLInputElement>) {

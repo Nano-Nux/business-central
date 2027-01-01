@@ -412,11 +412,14 @@ export async function queueOfflineCheckout(input: QueueOfflineCheckoutInput) {
     projection,
   );
   if (usingNativeDatabaseBridge()) {
+    // The sale is already queued above. A failure of this second copy must not
+    // be shown as a failed sale, or the cashier sells the cart again. This also
+    // protects installed apps whose native part rejects the copy.
     const nativeOrder = await callNativeDatabase<{ order_number?: string }>("checkout", {
       projection: { ...projection, merchant_id: input.scope.merchantId },
       payload,
-    });
-    projection.order_number = nativeOrder.order_number;
+    }).catch(() => null);
+    projection.order_number = nativeOrder?.order_number;
   }
   requestBackgroundSync();
   return { operation, projection };

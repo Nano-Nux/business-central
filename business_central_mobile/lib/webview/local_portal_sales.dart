@@ -523,6 +523,8 @@ extension LocalPortalSales on NativeDatabaseBridge {
         final product = productsById[variant['product_id']];
         if (product == null || product['is_active'] != true) continue;
         final stock = (balances[variant['id']] ?? 0).toStringAsFixed(6);
+        final price = double.tryParse('${variant['price']}');
+        final cost = double.tryParse('${product['original_price']}') ?? 0;
         rows.add({
           ...variant,
           'product_name': product['name'],
@@ -535,7 +537,10 @@ extension LocalPortalSales on NativeDatabaseBridge {
           'unit': variant['unit_of_measure'],
           'sell_price': variant['price'],
           'original_price': product['original_price'] ?? '0',
-          'profit': '0',
+          // Unknown without a cost.
+          'profit': price != null && cost > 0
+              ? (price - cost).toStringAsFixed(2)
+              : '0',
           'expired_date': product['expired_date'],
           'manufacture_date': product['manufacture_date'],
         });

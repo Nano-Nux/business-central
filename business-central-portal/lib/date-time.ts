@@ -1,3 +1,8 @@
+/** The time zone name of this device, such as Asia/Yangon. */
+export function deviceTimezone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+}
+
 export function formatShopDateTime(value: string | Date, timezone?: string) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "Not recorded";
@@ -24,15 +29,29 @@ export function formatShopDateTime(value: string | Date, timezone?: string) {
   }
 }
 
+/** The calendar day (YYYY-MM-DD) of an instant in the shop's zone; UTC if the zone is unusable. */
+export function dateOnlyInZone(value: string | Date, timezone?: string) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const format = (timeZone: string) =>
+    new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      timeZone,
+    }).formatToParts(date);
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = format(timezone?.trim() || "UTC");
+  } catch {
+    parts = format("UTC");
+  }
+  const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${byType.year}-${byType.month}-${byType.day}`;
+}
+
 export function currentDateOnly(timezone?: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: timezone?.trim() || "UTC",
-  }).formatToParts(new Date());
-  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${value.year}-${value.month}-${value.day}`;
+  return dateOnlyInZone(new Date(), timezone);
 }
 
 export function addDateOnlyDays(value: string, days: number) {
