@@ -11,5 +11,13 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             UpdateNotification.CHANNEL_NAME,
         ).setMethodCallHandler(UpdateNotification(this))
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FileSaver.CHANNEL_NAME,
+        ).setMethodCallHandler(FileSaver(this))
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PagePrinter.CHANNEL_NAME,
+        ).setMethodCallHandler(PagePrinter(this, flutterEngine))
     }
 }

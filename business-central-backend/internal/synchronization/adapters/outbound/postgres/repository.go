@@ -2479,6 +2479,11 @@ func (r *Repository) applyRepairTicketOperation(ctx context.Context, tx pgx.Tx, 
 	if _, err := tx.Exec(ctx, `INSERT INTO service_orders(id,merchant_id,customer_id,shop_id,order_id,order_number,service_type,status,priority) VALUES($1::uuid,$2::uuid,NULLIF($3,'')::uuid,$4::uuid,$5::uuid,$6,'REPAIR','OPEN',$7)`, serviceOrderID, claims.MerchantID, customerID, payload.ShopID, orderID, payload.OrderNumber, priority); err != nil {
 		return dto.OperationResult{}, err
 	}
+	received := database.RepairReceivedAt(operation.ClientCreatedAt)
+	receivedDay, err := database.ShopDay(ctx, tx, claims.MerchantID, payload.ShopID, received)
+	if err != nil {
+		return dto.OperationResult{}, err
+	}
 	deviceIDs := make([]string, 0, len(items))
 	workItemIDs := make([]string, 0, len(items))
 	waitingStarts := make([]string, 0, len(items))
@@ -2523,14 +2528,14 @@ func (r *Repository) applyRepairTicketOperation(ctx context.Context, tx pgx.Tx, 
 		conditionsJSON, _ := json.Marshal(item.Conditions)
 		var waitingStart, waitingEnd string
 		var waitingDays int
-		if err := tx.QueryRow(ctx, `INSERT INTO repair_work_item_devices(merchant_id,work_item_id,repair_device_id,issue_description,issues,conditions,notes,waiting_end_date,custom_fields) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::jsonb,$6::jsonb,$7,COALESCE(NULLIF($8::text,'')::date,CURRENT_DATE+COALESCE($9::int,0)),$10::jsonb) RETURNING waiting_start_date::text,waiting_end_date::text,(waiting_end_date-waiting_start_date)::int`, claims.MerchantID, workItemID, deviceIDValue, item.IssueDescription, issuesJSON, conditionsJSON, item.Note, item.WaitingEndDate, item.WaitingDays, fieldsJSON).Scan(&waitingStart, &waitingEnd, &waitingDays); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO repair_work_item_devices(merchant_id,work_item_id,repair_device_id,issue_description,issues,conditions,notes,waiting_end_date,custom_fields,waiting_start_date) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5::jsonb,$6::jsonb,$7,COALESCE(NULLIF($8::text,'')::date,$11::date+COALESCE($9::int,0)),$10::jsonb,$11::date) RETURNING waiting_start_date::text,waiting_end_date::text,(waiting_end_date-waiting_start_date)::int`, claims.MerchantID, workItemID, deviceIDValue, item.IssueDescription, issuesJSON, conditionsJSON, item.Note, item.WaitingEndDate, item.WaitingDays, fieldsJSON, database.RepairWaitingStart(receivedDay, item.WaitingDays, item.WaitingEndDate, operation.ClientCreatedAt != nil)).Scan(&waitingStart, &waitingEnd, &waitingDays); err != nil {
 			return dto.OperationResult{}, err
 		}
 		waitingStarts = append(waitingStarts, waitingStart)
 		waitingEnds = append(waitingEnds, waitingEnd)
 		waitingDayCounts = append(waitingDayCounts, waitingDays)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO repair_orders(id,merchant_id,service_order_id,device_id,order_number,status,issue_description,customer_id,customer_name,customer_phone,labor_fee,additional_fee,tax_amount,total_cost,note,form_version,deposit_paid,payment_status) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,'RECEIVED',$6,NULLIF($7,'')::uuid,$8,$9,0,$10,$11,$12,$13,$14,0,'UNPAID')`, operation.EntityID, claims.MerchantID, serviceOrderID, deviceIDs[0], payload.OrderNumber, items[0].IssueDescription, customerID, nullableSyncString(payload.CustomerName), nullableSyncString(payload.CustomerPhone), additional, tax, total, payload.Note, ticketVersion); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO repair_orders(id,merchant_id,service_order_id,device_id,order_number,status,issue_description,customer_id,customer_name,customer_phone,labor_fee,additional_fee,tax_amount,total_cost,note,form_version,deposit_paid,payment_status,received_at) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,'RECEIVED',$6,NULLIF($7,'')::uuid,$8,$9,0,$10,$11,$12,$13,$14,0,'UNPAID',$15)`, operation.EntityID, claims.MerchantID, serviceOrderID, deviceIDs[0], payload.OrderNumber, items[0].IssueDescription, customerID, nullableSyncString(payload.CustomerName), nullableSyncString(payload.CustomerPhone), additional, tax, total, payload.Note, ticketVersion, received); err != nil {
 		return dto.OperationResult{}, err
 	}
 	var serverID, currencyCode string
@@ -2572,7 +2577,7 @@ func (r *Repository) applyRepairTicketOperation(ctx context.Context, tx pgx.Tx, 
 		"order_number": payload.OrderNumber, "status": "RECEIVED", "payment_status": "UNPAID", "currency_code": currencyCode,
 		"priority": priority, "issue_description": items[0].IssueDescription, "device": items[0].Device,
 		"device_id": deviceIDs[0], "customer_name": nullableSyncString(payload.CustomerName),
-		"customer_phone": nullableSyncString(payload.CustomerPhone), "note": payload.Note, "received_at": time.Now().UTC().Format(time.RFC3339),
+		"customer_phone": nullableSyncString(payload.CustomerPhone), "note": payload.Note, "received_at": received.Format(time.RFC3339),
 		"waiting_start_date": ticketWaitingStart, "waiting_end_date": ticketWaitingEnd, "waiting_days": int(ticketEndDate.Sub(ticketStartDate).Hours() / 24),
 		"additional_fee": fmt.Sprintf("%.2f", additional), "tax_amount": fmt.Sprintf("%.2f", tax), "total_cost": fmt.Sprintf("%.2f", total), "form_version": ticketVersion, "fields": ticketFields, "work_items": workPayload,
 	})

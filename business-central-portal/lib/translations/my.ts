@@ -483,7 +483,7 @@ export const my = {
     per_day: "နေ့အလိုက်",
     per_week: "အပတ်အလိုက်",
     per_month: "လအလိုက်",
-    per_year: "?????????????",
+    per_year: "နှစ်အလိုက်",
     gross_sales: "စုစုပေါင်း ရောင်းရငွေ",
     cost_of_goods_sold: "ရောင်းချရသော ကုန်ကျစရိတ်",
     gross_profit: "စုစုပေါင်း အမြတ်",

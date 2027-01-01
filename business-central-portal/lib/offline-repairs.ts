@@ -11,7 +11,7 @@ import {
 import { queueDeferredMutation } from "./offline-deferred";
 import { PORTAL_IMAGE_UPLOADS, type OfflineImageUpload } from "./offline-images";
 import type { RepairDevice, RepairOrder, RepairWorkItem } from "./types";
-import { addDateOnlyDays, dateOnlyDaysBetween } from "./date-time";
+import { addDateOnlyDays, dateOnlyDaysBetween, dateOnlyInZone } from "./date-time";
 
 export async function editQueuedRepairTicket(
   operation: OfflineOperation,
@@ -125,7 +125,11 @@ export async function queueRepairTicketCreate(
   shopId: string,
   body: Record<string, unknown>,
   projection: RepairOrder,
-  options: { offlineImageUploads?: OfflineImageUpload[]; localImages?: unknown[] } = {},
+  options: {
+    offlineImageUploads?: OfflineImageUpload[];
+    localImages?: unknown[];
+    timezone?: string;
+  } = {},
 ) {
   const id = projection.id;
   const requestedWorkItems = Array.isArray(body.work_items) ? body.work_items : [];
@@ -135,17 +139,27 @@ export async function queueRepairTicketCreate(
       ...item,
       id: typeof item.id === "string" && item.id ? item.id : crypto.randomUUID(),
     }));
-  const requestBody = normalizedWorkItems.length
-    ? { ...body, work_items: normalizedWorkItems }
-    : body;
+  // The server dates the ticket from when it was taken in, not when it syncs.
+  const requestBody = {
+    ...body,
+    received_at: projection.received_at,
+    ...(normalizedWorkItems.length ? { work_items: normalizedWorkItems } : {}),
+  };
   const projectedWorkItems = normalizedWorkItems.map((item, index) => {
     const itemRecord = item as Record<string, unknown>;
-    const waitingStartDate = projection.received_at.slice(0, 10);
+    let waitingStartDate = dateOnlyInZone(projection.received_at, options.timezone);
     const waitingDays = Math.max(0, Number(itemRecord.waiting_days ?? 0));
     const waitingEndDate =
       typeof itemRecord.waiting_end_date === "string" && itemRecord.waiting_end_date
         ? itemRecord.waiting_end_date
         : addDateOnlyDays(waitingStartDate, waitingDays);
+    // A form left open past midnight ends before today; count from the day it was filled in.
+    if (waitingEndDate < waitingStartDate) {
+      const [year, month, day] = waitingEndDate.split("-").map(Number);
+      waitingStartDate = new Date(Date.UTC(year, month - 1, day - waitingDays))
+        .toISOString()
+        .slice(0, 10);
+    }
     return {
       id: String(itemRecord.id),
       service_order_id: projection.service_order_id,

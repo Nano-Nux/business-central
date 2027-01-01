@@ -591,10 +591,9 @@ class NativeDatabaseBridge {
             rawLine['variant_name']?.toString() ??
             'Item';
         final unitPrice = rawLine['unit_price']?.toString() ?? '0.00';
+        // The portal sends quantities as text, such as "1".
         final quantity =
-            (rawLine['quantity'] as num?)?.toInt() ??
-            int.tryParse(rawLine['quantity']?.toString() ?? '1') ??
-            1;
+            double.tryParse(rawLine['quantity']?.toString() ?? '')?.toInt() ?? 1;
         final discountAmount = rawLine['discount_amount']?.toString() ?? '0.00';
         final taxAmount = rawLine['tax_amount']?.toString() ?? '0.00';
         final lineTotal =

@@ -521,7 +521,8 @@ test.describe("phone interactions", () => {
     });
     await page.goto("/transaction-history");
 
-    const historyRow = page.locator(".history-table tbody tr");
+    // The loading row is also a table row until the data arrives.
+    const historyRow = page.locator(".history-table tbody tr", { hasText: "May Thu" });
     await expect(historyRow).toBeVisible();
     const historyLayout = await historyRow.evaluate((element) => {
       const tableRow = element as HTMLTableRowElement;
@@ -598,9 +599,7 @@ test.describe("phone interactions", () => {
     });
     expect(storageLayout.primaryLabel).toBe("Product item");
     // Storage cards also name their text values, such as brand, unit and dates.
-    expect(storageLayout.visibleCaptions).toBe(
-      storageLayout.metricCount + storageLayout.metaCount,
-    );
+    expect(storageLayout.visibleCaptions).toBe(storageLayout.metricCount + storageLayout.metaCount);
     expect(storageLayout.visibleCaptions).toBeLessThan(storageLayout.cellCount);
     // Storage now includes a separate row of touch-sized stock actions.
     // The captions on those text values add about one line to the card.

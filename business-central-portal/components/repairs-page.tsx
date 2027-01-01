@@ -1,6 +1,7 @@
 "use client";
 
 import { saveRecord } from "@/lib/offline-records";
+import { printPage } from "@/lib/print-page";
 
 import { usingFullyOfflineNativeDatabase } from "@/lib/native-database";
 
@@ -502,6 +503,17 @@ function TicketDetails({
     ticketFieldDefinitions: ticketDefinitions,
     workItemFieldDefinitions: workItemDefinitions,
   });
+  async function downloadPDF() {
+    setThermalPrintMessage("");
+    setThermalPrintError("");
+    try {
+      setThermalPrintMessage(await downloadInvoicePDF(repairInvoice));
+    } catch (reason) {
+      setThermalPrintError(
+        reason instanceof Error ? reason.message : "The PDF could not be saved.",
+      );
+    }
+  }
   async function thermalPrint() {
     setThermalPrintMessage("");
     setThermalPrintError("");
@@ -1422,10 +1434,14 @@ function TicketDetails({
           <InvoiceReceipt invoice={repairInvoice} variant="repair" />
         </div>
         <div className="modal-actions no-print">
-          <Button variant="secondary" icon="printer" onClick={() => window.print()}>
+          <Button
+            variant="secondary"
+            icon="printer"
+            onClick={() => printPage(setThermalPrintError)}
+          >
             Print
           </Button>
-          <Button variant="secondary" onClick={() => downloadInvoicePDF(repairInvoice)}>
+          <Button variant="secondary" onClick={downloadPDF}>
             Download PDF
           </Button>
           <Button icon="printer" onClick={thermalPrint} disabled={thermalPrintBusy}>
@@ -1528,9 +1544,7 @@ export function RepairsPage() {
       (location) => location.id === asset.location_id && location.shop_id === currentShop?.id,
     ),
   );
-  const brands = useResource<Brand>(
-    open ? "/catalog/brands?page_index=0&page_size=200" : "",
-  );
+  const brands = useResource<Brand>(open ? "/catalog/brands?page_index=0&page_size=200" : "");
   const promotions = useResource<Promotion>(
     // The stock item dialog offers promotions too.
     open || partOpen ? "/promotions?page_index=0&page_size=100&filter=is_active:true" : "",
@@ -1877,7 +1891,7 @@ export function RepairsPage() {
             payment_status: requestedPaymentStatus,
             note: String(form.get("note") || "") || undefined,
           },
-          { offlineImageUploads, localImages },
+          { offlineImageUploads, localImages, timezone: currentShop.timezone },
         );
         repairs.updateLocal((items) => [
           queued.projectedRepair,
@@ -2226,6 +2240,17 @@ export function RepairsPage() {
       }),
     ],
   };
+  async function downloadPreviewPDF() {
+    setThermalPreviewMessage("");
+    setThermalPreviewError("");
+    try {
+      setThermalPreviewMessage(await downloadInvoicePDF(repairInvoice));
+    } catch (reason) {
+      setThermalPreviewError(
+        reason instanceof Error ? reason.message : "The PDF could not be saved.",
+      );
+    }
+  }
   async function thermalPrintPreview() {
     setThermalPreviewMessage("");
     setThermalPreviewError("");
@@ -4772,10 +4797,14 @@ export function RepairsPage() {
           <InvoiceReceipt invoice={repairInvoice} variant="repair" />
         </div>
         <div className="modal-actions no-print">
-          <Button variant="secondary" icon="printer" onClick={() => window.print()}>
+          <Button
+            variant="secondary"
+            icon="printer"
+            onClick={() => printPage(setThermalPreviewError)}
+          >
             {t("common.print")}
           </Button>
-          <Button variant="secondary" onClick={() => downloadInvoicePDF(repairInvoice)}>
+          <Button variant="secondary" onClick={downloadPreviewPDF}>
             {t("repairs.download_pdf")}
           </Button>
           <Button icon="printer" onClick={thermalPrintPreview} disabled={thermalPreviewBusy}>

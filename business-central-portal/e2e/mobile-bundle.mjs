@@ -177,11 +177,19 @@ try {
   await expect(page.getByRole("cell", { name: "Screen cracked", exact: true })).toBeVisible();
   const repairs = await nativeRequest("/repairs/orders");
   expect(repairs[0].total_cost).toBe("25.00");
-  expect(repairs[0].status).toBe("COMPLETED");
+  expect(repairs[0].status).toBe("RECEIVED");
   await page.goto(`${portal}/repairs/${repairs[0].id}/edit`);
   await expect(
     page.getByRole("heading", { name: `Edit ${repairs[0].order_number}`, exact: true }),
   ).toBeVisible();
+  // Paying in advance never finishes a repair: closing it is its own step.
+  await page.goto(`${portal}/repairs`);
+  await page.locator('button[title="Open ticket"]').first().click();
+  await page.locator("label.repair-status-option", { hasText: "Complete and closed" }).click();
+  await page.locator(".repair-status-actions button").last().click();
+  await expect
+    .poll(async () => (await nativeRequest("/repairs/orders"))[0].status)
+    .toBe("COMPLETED");
   await page.goto(`${portal}/reports`);
   await expect(page.getByRole("heading", { name: "Financial Reports", exact: true })).toBeVisible();
   const allModulesSummary = await nativeRequest("/reports/sales-summary");

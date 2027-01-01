@@ -13,12 +13,17 @@ import {
   connectPrinter,
   storedPrinterFontSizePx,
   storedPrinterPaperWidthMm,
+  storePrinterFontSizePx,
+  storePrinterPaperWidthMm,
   scanPrinter,
   getActivePrinter,
   printInvoice,
   storedPrintMode,
   storePrintMode,
+  storedPrintType,
+  storePrintType,
   type PrintMode,
+  type PrintType,
   usingNativePrinterBridge,
   type PrinterDevice,
 } from "@/lib/thermal-printer";
@@ -322,11 +327,21 @@ export function OperationalSettingsPage({
     [landingPageGroups],
   );
 
+  // A background sync replaces the shop object. Depending on the saved values, not the
+  // object, keeps edits that are not saved yet.
+  const shopId = currentShop?.id;
+  const savedView = currentShop?.default_view || currentShop?.address?.default_view;
+  const savedStatus = currentShop?.default_status ?? currentShop?.address?.default_status;
+  const savedConfirmation = currentShop?.confirmation ?? currentShop?.address?.confirmation;
+  const savedIncludeTax = Boolean(currentShop?.include_tax);
+  const savedTaxRate = currentShop?.tax_rate;
+  const savedTaxLabel = currentShop?.tax_label;
+  const savedReceiptNote = currentShop?.receipt_note;
+
   useEffect(() => {
-    if (!currentShop) return;
+    if (!shopId) return;
     const timer = window.setTimeout(() => {
       if (section === "application") {
-        const savedView = currentShop.default_view || currentShop.address?.default_view;
         const saved = savedView
           ? getCanonicalWorkspaceHref(savedView, merchant?.pos_complexity_level)
           : undefined;
@@ -345,21 +360,35 @@ export function OperationalSettingsPage({
         });
       } else if (section === "staff") {
         setValues({
-          defaultStatus:
-            currentShop.default_status ?? currentShop.address?.default_status ?? "DIAGNOSING",
-          confirmation: currentShop.confirmation ?? currentShop.address?.confirmation ?? "always",
+          defaultStatus: savedStatus ?? "DIAGNOSING",
+          confirmation: savedConfirmation ?? "always",
         });
       } else if (section === "tax-notes") {
         setValues({
-          includeTax: String(Boolean(currentShop.include_tax)),
-          taxRate: currentShop.tax_rate ?? "0",
-          taxLabel: currentShop.tax_label ?? "Tax",
-          receiptNote: currentShop.receipt_note ?? "",
+          includeTax: String(savedIncludeTax),
+          // The server sends four decimals, such as "7.0000".
+          taxRate: String(Number(savedTaxRate ?? 0)),
+          taxLabel: savedTaxLabel ?? "Tax",
+          receiptNote: savedReceiptNote ?? "",
         });
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [currentShop, section, merchant?.pos_complexity_level, allLandingHrefs, isMerchant, can]);
+  }, [
+    shopId,
+    savedView,
+    savedStatus,
+    savedConfirmation,
+    savedIncludeTax,
+    savedTaxRate,
+    savedTaxLabel,
+    savedReceiptNote,
+    section,
+    merchant?.pos_complexity_level,
+    allLandingHrefs,
+    isMerchant,
+    can,
+  ]);
 
   if (section === "repair-specs") return <RepairFormSettingsPage />;
 
@@ -612,26 +641,40 @@ function RepairFormSettingsPage() {
     "/services/forms/definitions?page_index=0&page_size=200&filter=service_type:REPAIR",
   );
   const [message, setMessage] = useState("");
+  const [fieldMessage, setFieldMessage] = useState("");
   const [showDeviceType, setShowDeviceType] = useState(false);
   const [showDeviceBrand, setShowDeviceBrand] = useState(false);
   const [showRepairTicketId, setShowRepairTicketId] = useState(false);
   const [showFullCustomerLabels, setShowFullCustomerLabels] = useState(false);
   const [showModelLabel, setShowModelLabel] = useState(true);
   const [waitingTimeFormat, setWaitingTimeFormat] = useState<"DAYS" | "DATE_RANGE">("DAYS");
+  const shopId = currentShop?.id;
+  const savedDeviceType = currentShop?.show_device_type_in_repair_invoice === true;
+  const savedDeviceBrand = currentShop?.show_device_brand_in_repair_invoice === true;
+  const savedTicketId = currentShop?.show_repair_ticket_id === true;
+  const savedFullLabels = currentShop?.show_full_customer_labels === true;
+  const savedModelLabel = currentShop?.show_model_label !== false;
+  const savedWaitingFormat =
+    currentShop?.waiting_time_format === "DATE_RANGE" ? "DATE_RANGE" : "DAYS";
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setShowDeviceType(currentShop?.show_device_type_in_repair_invoice === true);
-      setShowDeviceBrand(currentShop?.show_device_brand_in_repair_invoice === true);
-      setShowRepairTicketId(currentShop?.show_repair_ticket_id === true);
-      setShowFullCustomerLabels(currentShop?.show_full_customer_labels === true);
-      setShowModelLabel(currentShop?.show_model_label !== false);
-      setWaitingTimeFormat(
-        (currentShop?.waiting_time_format === "DATE_RANGE" ? "DATE_RANGE" : "DAYS") as
-          "DAYS" | "DATE_RANGE",
-      );
+      setShowDeviceType(savedDeviceType);
+      setShowDeviceBrand(savedDeviceBrand);
+      setShowRepairTicketId(savedTicketId);
+      setShowFullCustomerLabels(savedFullLabels);
+      setShowModelLabel(savedModelLabel);
+      setWaitingTimeFormat(savedWaitingFormat);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [currentShop]);
+  }, [
+    shopId,
+    savedDeviceType,
+    savedDeviceBrand,
+    savedTicketId,
+    savedFullLabels,
+    savedModelLabel,
+    savedWaitingFormat,
+  ]);
   async function saveInvoiceDisplaySetting(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!currentShop) return;
@@ -703,7 +746,7 @@ function RepairFormSettingsPage() {
         (item) => item.entity_type === entity && item.field_code.toLowerCase() === code,
       )
     ) {
-      setMessage("A field with this code already exists.");
+      setFieldMessage("A field with this code already exists.");
       return;
     }
     try {
@@ -729,19 +772,21 @@ function RepairFormSettingsPage() {
         },
       });
       formElement.reset();
-      setMessage("Form field created. New tickets will use the updated form version.");
+      setFieldMessage("Form field created. New tickets will use the updated form version.");
       await definitions.reload();
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : "Form field could not be created.");
+      setFieldMessage(
+        reason instanceof Error ? reason.message : "Form field could not be created.",
+      );
     }
   }
   async function deactivate(id: string) {
     try {
       await saveRecord(offline.scope, { ...formFieldRecords, method: "DELETE", id });
-      setMessage("Field deactivated. Existing ticket values remain unchanged.");
+      setFieldMessage("Field deactivated. Existing ticket values remain unchanged.");
       await definitions.reload();
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : "Field could not be deactivated.");
+      setFieldMessage(reason instanceof Error ? reason.message : "Field could not be deactivated.");
     }
   }
   return (
@@ -760,10 +805,10 @@ function RepairFormSettingsPage() {
           gap: "0.5rem",
         }}
       >
-        <Link href="/repairs/issue-presets" className="button secondary">
+        <Link href="/repairs/issue-presets" className="button button-secondary">
           Manage Issue Presets
         </Link>
-        <Link href="/repairs/condition-presets" className="button secondary">
+        <Link href="/repairs/condition-presets" className="button button-secondary">
           Manage Condition Presets
         </Link>
       </div>
@@ -942,7 +987,7 @@ function RepairFormSettingsPage() {
           </label>
         </div>
         <Button type="submit">Add form field</Button>
-        {message && <div className="notice">{message}</div>}
+        {fieldMessage && <div className="notice">{fieldMessage}</div>}
       </Form>
       <section className="card settings-stack">
         <div className="card-head">
@@ -999,6 +1044,8 @@ export function MerchantSettingsPage() {
     merchantOverride?.id === authenticatedMerchant?.id ? merchantOverride : authenticatedMerchant;
   const loading = !merchant;
   const [message, setMessage] = useState("");
+  // Which shop's card the last shop result belongs to.
+  const [shopNotice, setShopNotice] = useState<{ id: string; text: string } | null>(null);
   async function saveMerchant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
@@ -1110,13 +1157,16 @@ export function MerchantSettingsPage() {
       if (queued && !navigator.onLine && offline.scope && offline.storageAvailable) {
         await putCachedResource(offline.scope, shopsPath, nextShops, shops.meta);
       }
-      setMessage(`${String(values.get("name"))} saved.`);
+      setShopNotice({ id: shop.id, text: `${String(values.get("name"))} saved.` });
       if (navigator.onLine) {
         if (queued) await offline.syncNow();
         await shops.reload();
       }
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : "Shop details could not be saved.");
+      setShopNotice({
+        id: shop.id,
+        text: reason instanceof Error ? reason.message : "Shop details could not be saved.",
+      });
     }
   }
   return (
@@ -1166,6 +1216,7 @@ export function MerchantSettingsPage() {
                   Save merchant
                 </Button>
               </div>
+              {message && <div className="notice">{message}</div>}
             </Form>
           )
         )}
@@ -1239,10 +1290,10 @@ export function MerchantSettingsPage() {
                   Save shop
                 </Button>
               </div>
+              {shopNotice?.id === shop.id && <div className="notice">{shopNotice.text}</div>}
             </Form>
           ))
         )}
-        {message && <div className="notice">{message}</div>}
       </section>
     </>
   );
@@ -1253,10 +1304,15 @@ export function PrinterSettingsPage() {
   const { merchant, isMerchant, can } = useAuth();
   const offline = useOffline();
   const [available, setAvailable] = useState<boolean | null>(null);
-  const [devices, setDevices] = useState<PrinterDevice[]>([]);
-  const [connected, setConnected] = useState("");
+  // The connection outlives this page, so show the connected printer again on return.
+  const [devices, setDevices] = useState<PrinterDevice[]>(() => {
+    const active = getActivePrinter();
+    return active ? [active] : [];
+  });
+  const [connected, setConnected] = useState(() => getActivePrinter()?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [nativeBridge, setNativeBridge] = useState(false);
+  const [deviceMessage, setDeviceMessage] = useState("");
   const [message, setMessage] = useState("");
   const [showLogo, setShowLogo] = useState(true);
   const [showDeviceCompletionStatus, setShowDeviceCompletionStatus] = useState(false);
@@ -1266,22 +1322,39 @@ export function PrinterSettingsPage() {
   const [paperWidthMm, setPaperWidthMm] = useState(storedPrinterPaperWidthMm);
   const [fontSizePx, setFontSizePx] = useState(storedPrinterFontSizePx);
   const [printMode, setPrintMode] = useState<PrintMode>("standard");
+  const [printType, setPrintType] = useState<PrintType>("image");
+  const canEditShop = isMerchant || can("membership.manage");
+  const shopId = currentShop?.id;
+  const savedFooterNote = currentShop?.footer_note ?? currentShop?.address?.footer_note ?? "";
+  const savedShowLogo = currentShop?.show_logo_in_printed_invoice !== false;
+  const savedShowStatus = currentShop?.show_device_completion_status === true;
+  const savedPaperWidth = currentShop?.address?.printer_paper_width_mm;
+  const savedFontSize = currentShop?.address?.printer_font_size_px;
   useEffect(() => {
-    if (!currentShop) return;
+    if (!shopId) return;
     const timer = window.setTimeout(() => {
-      setFooterNote(currentShop.footer_note ?? currentShop.address?.footer_note ?? "");
-      setShowLogo(currentShop.show_logo_in_printed_invoice !== false);
-      setShowDeviceCompletionStatus(currentShop.show_device_completion_status === true);
-      setPaperWidthMm(storedPrinterPaperWidthMm(currentShop));
-      setFontSizePx(storedPrinterFontSizePx(currentShop));
+      setFooterNote(savedFooterNote);
+      setShowLogo(savedShowLogo);
+      setShowDeviceCompletionStatus(savedShowStatus);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [currentShop]);
+  }, [shopId, savedFooterNote, savedShowLogo, savedShowStatus]);
+  useEffect(() => {
+    if (!shopId) return;
+    const address: Record<string, string> = {};
+    if (savedPaperWidth) address.printer_paper_width_mm = savedPaperWidth;
+    if (savedFontSize) address.printer_font_size_px = savedFontSize;
+    const timer = window.setTimeout(() => {
+      setPaperWidthMm(storedPrinterPaperWidthMm({ id: shopId, address }));
+      setFontSizePx(storedPrinterFontSizePx({ id: shopId, address }));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [shopId, savedPaperWidth, savedFontSize]);
   async function checkBluetooth(notify = true) {
-    const next = await bluetoothAvailable();
+    const next = await bluetoothAvailable().catch(() => false);
     setAvailable(next);
     if (notify)
-      setMessage(
+      setDeviceMessage(
         next
           ? "Bluetooth is available. Scanning will request device permission."
           : "Bluetooth is unavailable. Use Chrome or Edge over HTTPS and enable Bluetooth.",
@@ -1291,7 +1364,10 @@ export function PrinterSettingsPage() {
     const refresh = () => {
       setNativeBridge(usingNativePrinterBridge());
       setPrintMode(storedPrintMode());
-      bluetoothAvailable().then(setAvailable);
+      setPrintType(storedPrintType());
+      bluetoothAvailable()
+        .then(setAvailable)
+        .catch(() => setAvailable(false));
     };
     refresh();
     window.addEventListener("business-central-native-printer-ready", refresh);
@@ -1299,14 +1375,14 @@ export function PrinterSettingsPage() {
   }, []);
   async function scan() {
     setBusy(true);
-    setMessage("");
+    setDeviceMessage("");
     try {
       const device = await scanPrinter();
       setDevices((current) =>
         current.some((item) => item.id === device.id) ? current : [...current, device],
       );
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : "No printer selected.");
+      setDeviceMessage(reason instanceof Error ? reason.message : "No printer selected.");
     } finally {
       setBusy(false);
     }
@@ -1317,9 +1393,9 @@ export function PrinterSettingsPage() {
       await connectPrinter(device);
       setConnected(device.id);
       localStorage.setItem("bc.printer.name", device.name);
-      setMessage(`${device.name} is connected and ready.`);
+      setDeviceMessage(`${device.name} is connected and ready.`);
     } catch (reason) {
-      setMessage(reason instanceof Error ? reason.message : "Connection failed.");
+      setDeviceMessage(reason instanceof Error ? reason.message : "Connection failed.");
     } finally {
       setBusy(false);
     }
@@ -1333,7 +1409,7 @@ export function PrinterSettingsPage() {
     setBusy(true);
     setMessage("");
     try {
-      await printInvoice(printer, repairPreview, fontSizePx, paperWidthMm, printMode);
+      await printInvoice(printer, repairPreview, fontSizePx, paperWidthMm, printMode, printType);
       setMessage("Test receipt sent to the printer.");
     } catch (reason) {
       setMessage(reason instanceof Error ? reason.message : "Printing failed.");
@@ -1345,26 +1421,24 @@ export function PrinterSettingsPage() {
     setPrintMode(value);
     storePrintMode(value);
   }
+  function changePrintType(value: PrintType) {
+    setPrintType(value);
+    storePrintType(value);
+  }
   function changePaperWidth(value: number) {
     setPaperWidthMm(value);
-    if (currentShop)
-      localStorage.setItem(`bc.printer.paperWidthMm.${currentShop.id}`, String(value));
+    storePrinterPaperWidthMm(value, currentShop?.id);
   }
   function changeFontSize(value: number) {
     setFontSizePx(value);
-    if (currentShop) localStorage.setItem(`bc.printer.fontSizePx.${currentShop.id}`, String(value));
+    storePrinterFontSizePx(value, currentShop?.id);
   }
   async function savePrinterSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!currentShop) return;
     localStorage.setItem(`bc.printer.footerNote.${currentShop.id}`, footerNote);
-    localStorage.setItem(`bc.printer.paperWidthMm.${currentShop.id}`, String(paperWidthMm));
-    localStorage.setItem(`bc.printer.fontSizePx.${currentShop.id}`, String(fontSizePx));
-
-    if (!isMerchant && !can("membership.manage")) {
-      setMessage("Printer preferences saved on this device.");
-      return;
-    }
+    storePrinterPaperWidthMm(paperWidthMm, currentShop.id);
+    storePrinterFontSizePx(fontSizePx, currentShop.id);
     try {
       if (offline.status === "offline" && (!offline.scope || !offline.storageAvailable)) {
         throw new Error("Offline storage is required to save the footer note while disconnected.");
@@ -1548,7 +1622,7 @@ export function PrinterSettingsPage() {
               ))
             )}
           </div>
-          {message && <div className="notice">{message}</div>}
+          {deviceMessage && <div className="notice">{deviceMessage}</div>}
         </section>
         <aside className="card">
           <div className="card-head">
@@ -1591,22 +1665,39 @@ export function PrinterSettingsPage() {
                 <option value={210}>210 mm (≈ 8.3 in) — mobile A4 document printers</option>
               </select>
             </Field>
-            <Field label="Print mode (this device)">
+            <Field label="Print type (this device)">
               <select
-                value={printMode}
-                onChange={(event) => changePrintMode(event.target.value as PrintMode)}
+                value={printType}
+                onChange={(event) => changePrintType(event.target.value as PrintType)}
               >
-                <option value="standard">Standard — works with every printer</option>
-                <option value="buffered">
-                  Smooth — printer loads the receipt, then prints slowly and steadily
-                </option>
-                <option value="fast">Fast — less detail, for slow Bluetooth</option>
+                <option value="image">Image — the receipt prints exactly as previewed</option>
+                <option value="text">Text — faster, in the printer&apos;s own font</option>
               </select>
-              <small>
-                If printing stutters, try Smooth. If the test receipt is blank, cut off or shows
-                random characters, your printer does not support it; use Fast instead.
-              </small>
+              {printType === "text" && (
+                <small>
+                  English prints as text. Myanmar, Thai and the logo still print as small images,
+                  because printers have no font for them. Font size applies to those images only.
+                </small>
+              )}
             </Field>
+            {printType === "image" && (
+              <Field label="Print mode (this device)">
+                <select
+                  value={printMode}
+                  onChange={(event) => changePrintMode(event.target.value as PrintMode)}
+                >
+                  <option value="standard">Standard — works with every printer</option>
+                  <option value="buffered">
+                    Smooth — printer loads the receipt, then prints slowly and steadily
+                  </option>
+                  <option value="fast">Fast — less detail, for slow Bluetooth</option>
+                </select>
+                <small>
+                  If printing stutters, try Smooth. If the test receipt is blank, cut off or shows
+                  random characters, your printer does not support it; use Fast instead.
+                </small>
+              </Field>
+            )}
             <Button type="button" variant="secondary" onClick={printTest} disabled={busy}>
               Print test receipt
             </Button>
@@ -1625,50 +1716,60 @@ export function PrinterSettingsPage() {
                 <small>24 px</small>
               </div>
             </Field>
-            <label className="check-field">
-              <input
-                type="checkbox"
-                checked={showLogo}
-                onChange={(event) => setShowLogo(event.target.checked)}
-              />
-              <span>
-                <strong>Show shop logo on printed invoices</strong>
-                <small>Applies to sales and repair ticket invoices for this shop.</small>
-              </span>
-            </label>
-            <label className="check-field">
-              <input
-                type="checkbox"
-                checked={showDeviceCompletionStatus}
-                onChange={(event) => setShowDeviceCompletionStatus(event.target.checked)}
-              />
-              <span>
-                <strong>Show device completion status</strong>
-                <small>
-                  Applies to each device on printed repair ticket invoices. Off by default.
-                </small>
-              </span>
-            </label>
-            <Field label="Footer note">
-              <textarea
-                rows={3}
-                value={footerNote}
-                onChange={(event) => setFooterNote(event.target.value)}
-                placeholder="Thank you for shopping with us."
-              />
-            </Field>
-            <Button
-              type="submit"
-              disabled={offline.status === "offline" && !offline.storageAvailable}
-            >
-              Save printer settings
-            </Button>
+            <small>
+              Paper width, font size and print mode are saved on this device as soon as you change
+              them.
+            </small>
+            {canEditShop && (
+              <>
+                <label className="check-field">
+                  <input
+                    type="checkbox"
+                    checked={showLogo}
+                    onChange={(event) => setShowLogo(event.target.checked)}
+                  />
+                  <span>
+                    <strong>Show shop logo on printed invoices</strong>
+                    <small>Applies to sales and repair ticket invoices for this shop.</small>
+                  </span>
+                </label>
+                <label className="check-field">
+                  <input
+                    type="checkbox"
+                    checked={showDeviceCompletionStatus}
+                    onChange={(event) => setShowDeviceCompletionStatus(event.target.checked)}
+                  />
+                  <span>
+                    <strong>Show device completion status</strong>
+                    <small>
+                      Applies to each device on printed repair ticket invoices. Off by default.
+                    </small>
+                  </span>
+                </label>
+                <Field label="Footer note">
+                  <textarea
+                    rows={3}
+                    value={footerNote}
+                    onChange={(event) => setFooterNote(event.target.value)}
+                    placeholder="Thank you for shopping with us."
+                  />
+                </Field>
+                <Button
+                  type="submit"
+                  disabled={offline.status === "offline" && !offline.storageAvailable}
+                >
+                  Save printer settings
+                </Button>
+              </>
+            )}
             {message && <div className="notice">{message}</div>}
           </Form>
-          <div className="notice">
-            The complete invoice is rendered to a high-contrast monochrome image before
-            transmission, preserving layout across compatible printer models.
-          </div>
+          {printType === "image" && (
+            <div className="notice">
+              The complete invoice is rendered to a high-contrast monochrome image before
+              transmission, preserving layout across compatible printer models.
+            </div>
+          )}
         </aside>
       </div>
       <section className="printer-previews">
@@ -2393,7 +2494,7 @@ export function ThemeSettingsPage() {
         title="Theme & Layout"
         description="Customize your workspace appearance. Theme controls colors, while Layout controls workspace structure and density. Both operate independently."
         action={
-          <Link href="/settings" className="btn btn-secondary">
+          <Link href="/settings" className="button button-secondary">
             Back to settings
           </Link>
         }

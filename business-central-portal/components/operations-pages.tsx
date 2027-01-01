@@ -1,6 +1,7 @@
 "use client";
 
 import { saveRecord } from "@/lib/offline-records";
+import { printPage } from "@/lib/print-page";
 
 import { FormEvent, useMemo, useState } from "react";
 import Link from "next/link";
@@ -325,6 +326,7 @@ function ShopMovementsPage({ shop }: { shop: Shop }) {
   const [query, setQuery] = useState("");
   const [type, setType] = useState("");
   const [movementSort, setMovementSort] = useState("NEWEST");
+  const [printError, setPrintError] = useState("");
   const variantNames = useMemo(
     () => new Map(variants.data.map((item) => [item.id, item.name])),
     [variants.data],
@@ -363,11 +365,12 @@ function ShopMovementsPage({ shop }: { shop: Shop }) {
         title={t("inventory.stock_history_title")}
         description={t("inventory.stock_history_desc")}
         action={
-          <Button variant="secondary" onClick={() => window.print()}>
+          <Button variant="secondary" onClick={() => printPage(setPrintError)}>
             {t("common.print")}
           </Button>
         }
       />
+      {printError && <div className="form-error no-print">{printError}</div>}
       <div className="toolbar">
         <div className="search-box">
           <Icon name="search" size={17} />
