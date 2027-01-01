@@ -44,6 +44,9 @@ var finiteNumbers string
 //go:embed 0063_data_change_counters.sql
 var dataChangeCounters string
 
+//go:embed 0064_sync_operation_status.sql
+var syncOperationStatus string
+
 //go:embed 0062_audit_events_insert.sql
 var auditEventsInsert string
 
@@ -1564,6 +1567,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		{version: "0061_finite_numbers", sql: finiteNumbers},
 		{version: "0062_audit_events_insert", sql: auditEventsInsert},
 		{version: "0063_data_change_counters", sql: dataChangeCounters},
+		{version: "0064_sync_operation_status", sql: syncOperationStatus},
 	}
 	for _, migration := range migrations {
 		var applied bool

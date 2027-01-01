@@ -76,6 +76,14 @@ heartbeat. The portal owns login, refresh and logout.
   Injected as `window.BusinessCentralNativeScanner`. Launches native camera scanning via `mobile_scanner`, avoiding browser secure-context camera limitations on local HTTP origins.
 - **Native File Selector**:
   The Android WebView file input uses the native file picker. Encrypted backup export uses the device share sheet.
+- **Files made by the portal (`BusinessCentralFileChannel`)**:
+  The web view ignores page downloads, so the portal hands invoice PDFs and the unsent-changes backup to the app. Android 10 or newer saves them to Downloads; iOS and older Android open the share sheet. An installed app without this channel reports that it must be updated.
+- **Printing a portal page (`BusinessCentralPrintChannel`)**:
+  The web view ignores `window.print()`, so the Print buttons ask the app, which opens the system print screen (Android `PrintManager`, iOS `UIPrintInteractionController`) with the page's print styles. An installed app without this channel reports that it must be updated. The iOS side has not been compiled or tried on a device.
+
+## Shop time zone (FULLY_OFFLINE)
+
+A new shop takes the device's time zone. A shop left on `UTC` by an older version takes it once, at the next sign-in (the app asks for the password again after it was closed). A zone the owner saves, `UTC` included, is kept.
 
 ## ONLINE services and recovery status
 

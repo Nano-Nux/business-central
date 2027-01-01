@@ -397,6 +397,13 @@ export function PosPage() {
   /** Nothing about one customer may carry over to the next one. */
   function startNextSale() {
     attempt.current = null;
+    // Saved here too: opening another screen closes this one before the effect
+    // above can save the empty cart, and the sold products would come back.
+    if (offline.scope && currentShop) {
+      void putMetadata(offline.scope, `pos-draft:${currentShop.id}`, { cart: [] }).catch(
+        () => undefined,
+      );
+    }
     setCart([]);
     setCustomerName("");
     setCustomerPhone("");

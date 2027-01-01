@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import { Button, EmptyState, Loading, Modal } from "./ui";
 import { useTranslation } from "@/lib/i18n";
+import { printPage } from "@/lib/print-page";
 import { downloadInvoicePDF, invoiceCanvas } from "@/lib/invoice";
 import {
   getActivePrinter,
@@ -277,6 +278,15 @@ export function InvoiceDetailModal({
     invoices.find(
       (item) => item.id === invoiceId && (!currentShop || item.shopId === currentShop.id),
     ) ?? null;
+  async function downloadPDF() {
+    if (!selected) return;
+    try {
+      setMessage(await downloadInvoicePDF(selected));
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "The PDF could not be saved.");
+    }
+  }
+
   async function thermal() {
     if (!selected) return;
     const printer = getActivePrinter();
@@ -325,10 +335,10 @@ export function InvoiceDetailModal({
           </div>
           {message && <div className="notice">{message}</div>}
           <div className="modal-actions no-print">
-            <Button variant="secondary" icon="printer" onClick={() => window.print()}>
+            <Button variant="secondary" icon="printer" onClick={() => printPage(setMessage)}>
               {t("common.print")}
             </Button>
-            <Button variant="secondary" onClick={() => downloadInvoicePDF(selected)}>
+            <Button variant="secondary" onClick={downloadPDF}>
               {t("repairs.download_pdf")}
             </Button>
             <Button icon="printer" onClick={thermal}>

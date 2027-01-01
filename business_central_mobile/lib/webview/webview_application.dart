@@ -10,7 +10,9 @@ import '../core/database/app_database.dart';
 import '../core/network/network_boundary.dart';
 import '../core/security/silent_license_validator.dart';
 import 'native_database_bridge.dart';
+import 'native_file_bridge.dart';
 import 'native_file_selector_bridge.dart';
+import 'native_print_bridge.dart';
 import 'native_printer_bridge.dart';
 import 'native_refresh_bridge.dart';
 import 'native_scanner_bridge.dart';
@@ -380,6 +382,8 @@ class _PortalWebViewState extends State<_PortalWebView> {
   final NativeDatabaseBridge _databaseBridge = NativeDatabaseBridge();
   final NativeFileSelectorBridge _fileSelectorBridge =
       NativeFileSelectorBridge();
+  final NativeFileBridge _fileBridge = NativeFileBridge();
+  final NativePrintBridge _printBridge = NativePrintBridge();
   NativeUpdateBridge? _updateBridge;
   SilentLicenseValidator? _licenseValidator;
   bool _isLockedDown = false;
@@ -481,6 +485,14 @@ class _PortalWebViewState extends State<_PortalWebView> {
           ..addJavaScriptChannel(
             NativeRefreshBridge.channelName,
             onMessageReceived: _refreshBridge.handleMessage,
+          )
+          ..addJavaScriptChannel(
+            NativeFileBridge.channelName,
+            onMessageReceived: _fileBridge.handleMessage,
+          )
+          ..addJavaScriptChannel(
+            NativePrintBridge.channelName,
+            onMessageReceived: _printBridge.handleMessage,
           );
     if (widget.updates case final updates?) {
       final bridge = _updateBridge = NativeUpdateBridge(
@@ -534,6 +546,8 @@ class _PortalWebViewState extends State<_PortalWebView> {
     _storageBridge.attach(_controller, licenseValidator: _licenseValidator);
     _databaseBridge.attach(_controller);
     _fileSelectorBridge.attach(_controller);
+    _fileBridge.attach(_controller);
+    _printBridge.attach(_controller);
   }
 
   Future<void> _injectBridgeScripts() async {

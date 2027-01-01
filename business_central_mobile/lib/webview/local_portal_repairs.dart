@@ -394,6 +394,29 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
     await _putRecord(merchant, 'REPAIR_ORDER', repair);
   }
 
+  /// Dates are compared as UTC midnights, so that a clock change on this device
+  /// cannot make a day longer or shorter.
+  DateTime? _utcDate(String date) => DateTime.tryParse('${date}T00:00:00Z');
+
+  /// The day a new work item's waiting starts: the shop's own day. The portal
+  /// counts both values it sends from that day, and the shop's zone need not be
+  /// this device's. No zone is more than a day away from UTC.
+  String _waitingStartDate(String receivedAt, Map<String, dynamic> body) {
+    final received = DateTime.parse(receivedAt);
+    final days = body['waiting_days'];
+    final end = _utcDate(body['waiting_end_date']?.toString() ?? '');
+    if (days is int && days >= 0 && days <= 36500 && end != null) {
+      final start = end.subtract(Duration(days: days));
+      final utcDay = _utcDate(
+        received.toUtc().toIso8601String().substring(0, 10),
+      )!;
+      if (start.difference(utcDay).inDays.abs() <= 1) {
+        return start.toIso8601String().substring(0, 10);
+      }
+    }
+    return received.toLocal().toIso8601String().substring(0, 10);
+  }
+
   Future<Map<String, dynamic>> _repairWork(
     String merchant,
     Map<String, dynamic> repair,
@@ -441,7 +464,7 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
     }
     final start =
         current?['waiting_start_date']?.toString() ??
-        repair['received_at'].toString().substring(0, 10);
+        _waitingStartDate(repair['received_at'].toString(), body);
     final days = body['waiting_days'] ?? current?['waiting_days'] ?? 0;
     if (days is! int || days < 0 || days > 36500) {
       throw StateError('Waiting days must be a nonnegative whole number.');
@@ -449,19 +472,19 @@ extension LocalPortalRepairs on NativeDatabaseBridge {
     final end =
         body['waiting_end_date']?.toString() ??
         (body.containsKey('waiting_days') || current == null
-            ? DateTime.parse(
+            ? _utcDate(
                 start,
-              ).add(Duration(days: days)).toIso8601String().substring(0, 10)
+              )!.add(Duration(days: days)).toIso8601String().substring(0, 10)
             : current['waiting_end_date'].toString());
-    final endDate = DateTime.tryParse(end);
+    final endDate = _utcDate(end);
     if (endDate == null ||
         endDate.toIso8601String().substring(0, 10) != end ||
-        endDate.isBefore(DateTime.parse(start))) {
+        endDate.isBefore(_utcDate(start)!)) {
       throw StateError('Waiting end date must follow its start.');
     }
     if (body.containsKey('waiting_days') &&
         body.containsKey('waiting_end_date') &&
-        endDate.difference(DateTime.parse(start)).inDays != days) {
+        endDate.difference(_utcDate(start)!).inDays != days) {
       throw StateError('Waiting days and end date must agree.');
     }
     final fields = Map<String, dynamic>.from(

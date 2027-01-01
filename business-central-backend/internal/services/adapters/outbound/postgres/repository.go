@@ -1370,7 +1370,7 @@ func resolveRepairServiceItems(ctx context.Context, tx pgx.Tx, merchantID string
 	return items, serviceMoney(gross), nil
 }
 
-func (r *Repository) createRepairWorkItem(ctx context.Context, tx pgx.Tx, c *authdto.Claims, serviceOrderID string, sequence int, item dto.RepairWorkItemRequest, device dto.RepairDevice) (dto.RepairWorkItem, error) {
+func (r *Repository) createRepairWorkItem(ctx context.Context, tx pgx.Tx, c *authdto.Claims, serviceOrderID string, sequence int, item dto.RepairWorkItemRequest, device dto.RepairDevice, waitingStart string) (dto.RepairWorkItem, error) {
 	fields := item.Fields
 	if fields == nil {
 		fields = map[string]json.RawMessage{}
@@ -1403,8 +1403,8 @@ func (r *Repository) createRepairWorkItem(ctx context.Context, tx pgx.Tx, c *aut
 	issuesJSON, _ := json.Marshal(item.Issues)
 	conditionsJSON, _ := json.Marshal(item.Conditions)
 	if _, err = tx.Exec(ctx, `
-		INSERT INTO repair_work_item_devices(merchant_id,work_item_id,repair_device_id,issue_description,issues,conditions,notes,additional_fee,waiting_end_date,custom_fields)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE(NULLIF($9::text,'')::date,CURRENT_DATE+COALESCE($10::int,0)),$11)`, c.MerchantID, workItem.ID, device.ID, item.IssueDescription, issuesJSON, conditionsJSON, item.Note, item.AdditionalFee, item.WaitingEndDate, item.WaitingDays, customFields); err != nil {
+		INSERT INTO repair_work_item_devices(merchant_id,work_item_id,repair_device_id,issue_description,issues,conditions,notes,additional_fee,waiting_end_date,custom_fields,waiting_start_date)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE(NULLIF($9::text,'')::date,$12::date+COALESCE($10::int,0)),$11,$12::date)`, c.MerchantID, workItem.ID, device.ID, item.IssueDescription, issuesJSON, conditionsJSON, item.Note, item.AdditionalFee, item.WaitingEndDate, item.WaitingDays, customFields, waitingStart); err != nil {
 		return dto.RepairWorkItem{}, err
 	}
 	formVersion, err := validateAndStoreCustomFields(ctx, tx, c.MerchantID, "REPAIR_WORK_ITEM", "WORK_ITEM", "REPAIR", workItem.ID, fields)
@@ -1524,6 +1524,11 @@ func (r *Repository) CreateRepairTicket(ctx context.Context, c *authdto.Claims, 
 			return dto.RepairTicket{}, app.NewError("REQUEST_IN_PROGRESS", "This repair ticket request is already being processed.", 409)
 		}
 
+		received := database.RepairReceivedAt(x.ReceivedAt)
+		receivedDay, err := database.ShopDay(ctx, tx, c.MerchantID, x.ShopID, received)
+		if err != nil {
+			return dto.RepairTicket{}, err
+		}
 		txCtx := context.WithValue(ctx, transactionContextKey{}, tx)
 		resolvedServiceItems, serviceGross, resolveErr := resolveRepairServiceItems(ctx, tx, c.MerchantID, serviceItemRequests)
 		if resolveErr != nil {
@@ -1555,7 +1560,7 @@ func (r *Repository) CreateRepairTicket(ctx context.Context, c *authdto.Claims, 
 			Status: "RECEIVED", IssueDescription: workItems[0].IssueDescription,
 			CustomerID: x.CustomerID, CustomerName: x.CustomerName, CustomerPhone: x.CustomerPhone,
 			PromotionID: x.PromotionID, ServiceID: nil, LaborFee: serviceLaborFee, AdditionalFee: x.AdditionalFee,
-			Note: x.Note, PaymentStatus: "UNPAID",
+			Note: x.Note, PaymentStatus: "UNPAID", ReceivedAt: &received,
 		})
 		if err != nil {
 			return dto.RepairTicket{}, err
@@ -1616,7 +1621,8 @@ func (r *Repository) CreateRepairTicket(ctx context.Context, c *authdto.Claims, 
 					return dto.RepairTicket{}, err
 				}
 			}
-			workItem, workItemErr := r.createRepairWorkItem(ctx, tx, c, serviceOrder.ID, index+1, item, itemDevice)
+			waitingStart := database.RepairWaitingStart(receivedDay, item.WaitingDays, item.WaitingEndDate, x.ReceivedAt != nil)
+			workItem, workItemErr := r.createRepairWorkItem(ctx, tx, c, serviceOrder.ID, index+1, item, itemDevice, waitingStart)
 			if workItemErr != nil {
 				return dto.RepairTicket{}, workItemErr
 			}

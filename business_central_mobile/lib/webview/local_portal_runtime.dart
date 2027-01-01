@@ -238,6 +238,26 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
     return _localUser(membership);
   }
 
+  /// The time zone name of this device, which only the web view knows.
+  String? _deviceTimezone(Object? value) {
+    final zone = value?.toString().trim() ?? '';
+    return zone.isEmpty ? null : zone;
+  }
+
+  /// Shops set up by older versions were always given UTC. They take the zone of
+  /// this device once; a zone the owner chose, UTC included, is kept.
+  Future<void> _correctShopTimezones(String merchant, String? zone) async {
+    if (zone == null) return;
+    for (final shop in await _records(merchant, 'SHOP')) {
+      if (shop['timezone_chosen'] == true) continue;
+      await _putRecord(merchant, 'SHOP', {
+        ...shop,
+        if ((shop['timezone'] ?? 'UTC') == 'UTC') 'timezone': zone,
+        'timezone_chosen': true,
+      });
+    }
+  }
+
   Future<Map<String, dynamic>> _setupLocal(Map<String, dynamic> body) async {
     final merchantName = _required(body, 'merchant_name');
     final shopName = _required(body, 'shop_name');
@@ -372,7 +392,8 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
         'id': shop,
         'name': shopName,
         'code': 'MAIN',
-        'timezone': 'UTC',
+        'timezone': _deviceTimezone(body['device_timezone']) ?? 'UTC',
+        'timezone_chosen': _deviceTimezone(body['device_timezone']) != null,
         'module_codes': <String>['repair'],
         'include_tax': false,
         'tax_rate': '0',
@@ -525,13 +546,17 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
       throw StateError('Invalid email or password.');
     }
     final memberships = await _sql(
-      'SELECT id FROM user_memberships WHERE identity_id=? AND is_active=1',
+      'SELECT id,merchant_id FROM user_memberships WHERE identity_id=? AND is_active=1',
       [rows.single['id']],
     );
     if (memberships.length != 1) {
       throw StateError('No active local membership.');
     }
     await _saveSetting({'key': throttle, 'value': '{"count":0,"until":0}'});
+    await _correctShopTimezones(
+      memberships.single['merchant_id'] as String,
+      _deviceTimezone(body['device_timezone']),
+    );
     return _envelope(await _sessionFor(memberships.single['id'] as String));
   }
 
@@ -749,6 +774,7 @@ extension LocalPortalRuntime on NativeDatabaseBridge {
                   .where((code) => code == 'repair')
                   .toList()
             : current['module_codes'],
+        if (body.containsKey('timezone')) 'timezone_chosen': true,
       };
       final tax = double.tryParse(next['tax_rate'].toString());
       if (tax == null || !tax.isFinite || tax < 0 || tax > 100) {
